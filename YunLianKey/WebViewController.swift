@@ -16,10 +16,6 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         config.preferences.javaScriptCanOpenWindowsAutomatically = true
         config.defaultWebpagePreferences.allowsContentJavaScript = true
 
-        // 安卓 WebView 默认允许 file:// 页面跨域请求，iOS 默认禁止，这里放开
-        config.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")
-        config.preferences.setValue(true, forKey: "allowUniversalAccessFromFileURLs")
-
         // 原生 HTTP 桥：跨域被拦时由 Swift 代发请求
         let content = WKUserContentController()
         content.add(self, name: "iosHttp")
