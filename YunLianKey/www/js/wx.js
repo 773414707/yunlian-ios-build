@@ -6,6 +6,26 @@
   var WAIT = {};
   var SEQ = 0;
 
+  /* iOS 原生 HTTP 桥：WKWebView 里 file:// 页面直接请求 https 会被跨域拦，
+     这里交给 Swift 用 URLSession 去请求，结果再回填给 JS。 */
+  var IOS_SEQ = 0;
+  var IOS_WAIT = {};
+  window.__iosHttpDone = function (id, status, text) {
+    var cb = IOS_WAIT[id];
+    if (!cb) return;
+    delete IOS_WAIT[id];
+    cb(status, text);
+  };
+  if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.iosHttp) {
+    window.iosHttpRequest = function (method, url, headers, body, cb) {
+      var id = String(++IOS_SEQ);
+      IOS_WAIT[id] = cb;
+      window.webkit.messageHandlers.iosHttp.postMessage({
+        id: id, method: method, url: url, headers: headers || {}, body: body || null
+      });
+    };
+  }
+
   window.__blecb = function (id, ok, data) {
     var o = WAIT[id];
     if (!o) return;
@@ -231,6 +251,11 @@
           httpPost(o.url, h, body).then(function (t) { done(t, 200); }, function (e) {
             o.fail && o.fail({ errMsg: 'request:fail ' + (e.message || msg) });
             o.complete && o.complete({});
+          });
+        } else if (window.iosHttpRequest) {
+          window.iosHttpRequest(method, o.url, h, body, function (status, text) {
+            if (status > 0) { done(text, status); }
+            else { o.fail && o.fail({ errMsg: 'request:fail ' + msg }); o.complete && o.complete({}); }
           });
         } else {
           o.fail && o.fail({ errMsg: 'request:fail ' + msg });
