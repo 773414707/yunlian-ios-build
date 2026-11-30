@@ -1,0 +1,403 @@
+/* 微信小程序 API 的网页版替身（只实现这个工程用得到的部分）
+   蓝牙部分转发给 APK 注入的原生桥 AndroidBle。 */
+(function () {
+  'use strict';
+
+  var WAIT = {};
+  var SEQ = 0;
+
+  window.__blecb = function (id, ok, data) {
+    var o = WAIT[id];
+    if (!o) return;
+    delete WAIT[id];
+    var d = data;
+    if (typeof data === 'string') {
+      try { d = JSON.parse(data); } catch (e) { d = data; }
+    }
+    if (ok) {
+      o.success && o.success(d);
+      o.complete && o.complete(d);
+    } else {
+      var err = { errMsg: (d && (d.errMsg || d.message)) || String(d) };
+      o.fail && o.fail(err);
+      o.complete && o.complete(err);
+    }
+  };
+
+  var EV = {};
+  window.__bleev = function (type, o) {
+    var fns = EV[type];
+    if (!fns) return;
+    fns.forEach(function (f) { try { f(o); } catch (e) {} });
+  };
+  function on(type, fn) {
+    (EV[type] = EV[type] || []).push(fn);
+  }
+
+  function ble(action, arg) {
+    return new Promise(function (res, rej) {
+      if (!window.AndroidBle) { rej(new Error('当前不是 APK 环境，蓝牙用不了')); return; }
+      var id = 'c' + (++SEQ);
+      WAIT[id] = { success: res, fail: rej };
+      try { window.AndroidBle.call(action, JSON.stringify(arg || {}), id); }
+      catch (e) { delete WAIT[id]; rej(e); }
+    });
+  }
+
+  /** 系统蓝牙配对（原厂 303457 之后由手机发起配对） */
+  window.__bondDevice = function (deviceId, pin) { return ble('bond', { deviceId: deviceId, pin: pin || '' }); };
+  window.__bondState = function (deviceId) { return ble('bondState', { deviceId: deviceId }); };
+  window.__unpairDevice = function (deviceId) { return ble('unpair', { deviceId: deviceId }); };
+  window.__onBleEvent = on;
+  window.__openBtSettings = function () { return ble('openBtSettings', {}); };
+  window.__openLocationSettings = function () { return ble('openLocationSettings', {}); };
+  window.__openAppSettings = function () { return ble('openAppSettings', {}); };
+  /** 当前连着的车机信号强度（原厂“当前信号强度”那一行） */
+  window.__bleRssi = function () { return ble('rssi', {}); };
+  /** 调系统分享面板（把文字发到微信/QQ，或者复制） */
+  window.__shareText = function (text, subject) { return ble('share', { text: text, subject: subject || '' }); };
+  /** 蓝牙状态 / 授权 / 定位状态 / 定位授权（原厂蓝牙扫描页那几行） */
+  window.__bleStatus = function () { return ble('status', {}); };
+
+  // ---------- 二进制工具 ----------
+  function ab2hex(buf) {
+    var u8 = new Uint8Array(buf);
+    var s = '';
+    for (var i = 0; i < u8.length; i++) s += ('0' + u8[i].toString(16)).slice(-2);
+    return s.toUpperCase();
+  }
+  function hex2ab(hex) {
+    var s = String(hex).replace(/[^0-9a-fA-F]/g, '');
+    var u8 = new Uint8Array(s.length / 2);
+    for (var i = 0; i < u8.length; i++) u8[i] = parseInt(s.substr(i * 2, 2), 16);
+    return u8.buffer;
+  }
+
+  // ---------- 存储 ----------
+  function getStore(k) {
+    try { var v = localStorage.getItem('kc_' + k); return v === null ? '' : JSON.parse(v); }
+    catch (e) { return ''; }
+  }
+  function setStore(k, v) {
+    try { localStorage.setItem('kc_' + k, JSON.stringify(v === undefined ? '' : v)); } catch (e) {}
+  }
+  function delStore(k) { try { localStorage.removeItem('kc_' + k); } catch (e) {} }
+
+  // ---------- 界面提示 ----------
+  var toastEl, toastTimer;
+  function toast(title, icon) {
+    if (!toastEl) {
+      toastEl = document.createElement('div');
+      toastEl.className = 'kc-toast';
+      document.body.appendChild(toastEl);
+    }
+    toastEl.textContent = title;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toastEl.classList.remove('show'); }, 1800);
+  }
+
+  var loadEl;
+  var loadTimer = null;
+  function loading(title) {
+    if (!loadEl) {
+      loadEl = document.createElement('div');
+      loadEl.className = 'kc-loading';
+      loadEl.innerHTML = '<div class="kc-loading-box"><div class="kc-spin"></div><span></span></div>';
+      document.body.appendChild(loadEl);
+    }
+    loadEl.querySelector('span').textContent = title || '处理中';
+    loadEl.classList.add('show');
+    if (loadTimer) clearTimeout(loadTimer);
+    loadTimer = setTimeout(function () { loadTimer = null; hideLoading(); }, 6000);
+  }
+  function hideLoading() {
+    if (loadTimer) { clearTimeout(loadTimer); loadTimer = null; }
+    if (loadEl) loadEl.classList.remove('show');
+  }
+
+  function modal(o) {
+    var mask = document.createElement('div');
+    mask.className = 'kc-mask';
+    var cancel = o.showCancel === false ? '' : '<button class="kc-btn-plain" data-x="0">' + (o.cancelText || '取消') + '</button>';
+    mask.innerHTML = '<div class="kc-modal"><div class="kc-modal-t">' + (o.title || '提示') +
+      '</div><div class="kc-modal-c">' + (o.content || '') + '</div><div class="kc-modal-b">' +
+      cancel + '<button class="kc-btn-main" data-x="1">' + (o.confirmText || '确定') + '</button></div></div>';
+    document.body.appendChild(mask);
+    mask.addEventListener('click', function (e) {
+      var b = e.target.closest('button');
+      if (!b) return;
+      var yes = b.getAttribute('data-x') === '1';
+      mask.remove();
+      var r = { confirm: yes, cancel: !yes };
+      if (yes && o.success) o.success(r);
+      if (!yes && o.cancel) o.cancel(r);
+      o.complete && o.complete(r);
+    });
+  }
+
+  // ---------- Java 直连兜底 ----------
+  var HTTPW = {}, HS = 0;
+  function httpPost(url, header, body) {
+    return new Promise(function (res, rej) {
+      if (!window.AndroidHttp) { rej(new Error('没有直连通道')); return; }
+      var id = 'h' + (++HS);
+      HTTPW[id] = { ok: res, no: rej };
+      try { window.AndroidHttp.post(url, JSON.stringify(header || {}), body || '', id); }
+      catch (e) { delete HTTPW[id]; rej(e); }
+    });
+  }
+  window.__httpcb = function (id, ok, text) {
+    var p = HTTPW[id];
+    if (!p) return;
+    delete HTTPW[id];
+    if (ok) p.ok(text); else p.no(new Error(text || '直连失败'));
+  };
+
+  // ---------- wx ----------
+  var wx = {
+    // 存储
+    getStorageSync: getStore,
+    setStorageSync: setStore,
+    removeStorageSync: delStore,
+    clearStorageSync: function () { try { localStorage.clear(); } catch (e) {} },
+    getStorageInfoSync: function () { return { keys: [], currentSize: 0, limitSize: 10240 }; },
+
+    // 提示
+    showToast: function (o) { toast(o.title || '', o.icon); o.success && o.success({}); o.complete && o.complete({}); },
+    hideToast: function () {},
+    showLoading: function (o) {
+      loading(o.title);
+      try {
+        if (window.__lgT) clearTimeout(window.__lgT);
+        window.__lgT = setTimeout(function () {
+          window.__lgT = null;
+          try { hideLoading(); } catch (e) {}
+          try { wx.showToast({ title: '操作超时了，再试一次', icon: 'none', duration: 2500 }); } catch (e) {}
+        }, 30000);
+      } catch (e) {}
+    },
+    hideLoading: function () {
+      try { if (window.__lgT) { clearTimeout(window.__lgT); window.__lgT = null; } } catch (e) {}
+      hideLoading();
+    },
+    showModal: function (o) { modal(o); },
+    vibrateShort: function (o) {
+      try { if (navigator.vibrate) navigator.vibrate(20); } catch (e) {}
+      o && o.success && o.success({});
+    },
+    vibrateLong: function (o) { try { if (navigator.vibrate) navigator.vibrate(200); } catch (e) {} },
+
+    // 系统信息
+    getSystemInfoSync: function () {
+      return {
+        platform: 'android',
+        system: 'Android',
+        brand: 'Android',
+        model: 'APK',
+        windowWidth: window.innerWidth,
+        windowHeight: window.innerHeight,
+        screenWidth: window.innerWidth,
+        screenHeight: window.innerHeight,
+        pixelRatio: window.devicePixelRatio || 2,
+        statusBarHeight: 0,
+        safeArea: { top: 0, bottom: 0 }
+      };
+    },
+    getDeviceInfo: function () { return { platform: 'android', system: 'Android', model: 'APK' }; },
+    getWindowInfo: function () {
+      return { windowWidth: window.innerWidth, windowHeight: window.innerHeight, statusBarHeight: 0 };
+    },
+    getAccountInfoSync: function () { return { miniProgram: { appId: 'wx6a9451564fbc6d51', envVersion: 'release' } }; },
+
+    // 网络
+    request: function (o) {
+      var method = (o.method || 'GET').toUpperCase();
+      var h = o.header || {};
+      var body = o.data;
+      if (body && typeof body === 'object' && !(body instanceof ArrayBuffer)) {
+        if (!h['content-type'] && !h['Content-Type']) h['content-type'] = 'application/json';
+        body = JSON.stringify(body);
+      }
+      function done(text, status) {
+        var d = text;
+        try { d = JSON.parse(text); } catch (e) {}
+        o.success && o.success({ data: d, statusCode: status || 200, header: {} });
+        o.complete && o.complete({});
+      }
+      function hardFail(msg) {
+        // 网页里 XHR 被跨域挡了就换 Java 直连，一定能通
+        if (window.AndroidHttp) {
+          httpPost(o.url, h, body).then(function (t) { done(t, 200); }, function (e) {
+            o.fail && o.fail({ errMsg: 'request:fail ' + (e.message || msg) });
+            o.complete && o.complete({});
+          });
+        } else {
+          o.fail && o.fail({ errMsg: 'request:fail ' + msg });
+          o.complete && o.complete({});
+        }
+      }
+      try {
+        var xhr = new XMLHttpRequest();
+        xhr.open(method, o.url, true);
+        Object.keys(h).forEach(function (k) { try { xhr.setRequestHeader(k, h[k]); } catch (e) {} });
+        xhr.timeout = o.timeout || 60000;
+        xhr.onload = function () {
+          if (xhr.status === 0) { hardFail('被跨域拦住'); return; }
+          done(xhr.responseText, xhr.status);
+        };
+        xhr.onerror = function () { hardFail('网络错误'); };
+        xhr.ontimeout = function () { hardFail('超时'); };
+        xhr.send(method === 'GET' ? null : (body || null));
+      } catch (e) { hardFail(e.message || '请求出错'); }
+    },
+
+    // ---------- 蓝牙 ----------
+    openBluetoothAdapter: function (o) {
+      ble('open').then(function (r) {
+        if (!r.enabled) { o.fail && o.fail({ errMsg: '蓝牙没打开，请到手机设置里开蓝牙' }); return; }
+        o.success && o.success({});
+      }).catch(function (e) { o.fail && o.fail({ errMsg: e.message || '蓝牙不可用' }); });
+    },
+    closeBluetoothAdapter: function (o) { o && o.success && o.success({}); },
+    getBluetoothAdapterState: function (o) {
+      ble('open').then(function (r) { o.success && o.success({ available: !!r.available, discovering: false }); })
+        .catch(function () { o.fail && o.fail({ errMsg: '蓝牙不可用' }); });
+    },
+    startBluetoothDevicesDiscovery: function (o) {
+      ble('startScan', { allowDuplicatesKey: false }).then(function () { o.success && o.success({}); })
+        .catch(function (e) { o.fail && o.fail({ errMsg: e.message || '扫描失败' }); });
+    },
+    stopBluetoothDevicesDiscovery: function (o) {
+      ble('stopScan').then(function () { o.success && o.success({}); }).catch(function (e) { o.fail && o.fail({ errMsg: e.message }); });
+    },
+    getBluetoothDevices: function (o) {
+      ble('devices').then(function (r) { o.success && o.success({ devices: r.list || [] }); })
+        .catch(function (e) { o.fail && o.fail({ errMsg: e.message }); });
+    },
+    onBluetoothDeviceFound: function (fn) {
+      on('found', function (o) { fn({ devices: [o] }); });
+    },
+    onBluetoothAdapterStateChange: function () {},
+
+    createBLEConnection: function (o) {
+      ble('connect', { deviceId: o.deviceId }).then(function () { o.success && o.success({}); })
+        .catch(function (e) { o.fail && o.fail({ errMsg: 'connect:fail ' + (e.message || '') }); });
+    },
+    closeBLEConnection: function (o) {
+      ble('disconnect').then(function () { o.success && o.success({}); }).catch(function (e) { o.fail && o.fail({ errMsg: e.message }); });
+    },
+    getBLEConnectionState: function (o) {
+      o.success && o.success({ connected: !!wx.__connected, deviceId: wx.__connId || '' });
+    },
+    getBLEDeviceServices: function (o) {
+      ble('services', { deviceId: o.deviceId }).then(function (r) { o.success && o.success({ services: r.list || [] }); })
+        .catch(function (e) { o.fail && o.fail({ errMsg: e.message }); });
+    },
+    getBLEDeviceCharacteristics: function (o) {
+      ble('chars', { deviceId: o.deviceId, serviceId: o.serviceId }).then(function (r) {
+        o.success && o.success({ characteristics: r.list || [] });
+      }).catch(function (e) { o.fail && o.fail({ errMsg: e.message }); });
+    },
+    notifyBLECharacteristicValueChange: function (o) {
+      ble('notify', {
+        deviceId: o.deviceId, serviceId: o.serviceId,
+        characteristicId: o.characteristicId, state: o.state !== false
+      }).then(function () { o.success && o.success({}); })
+        .catch(function (e) { o.fail && o.fail({ errMsg: e.message }); });
+    },
+    writeBLECharacteristicValue: function (o) {
+      ble('write', {
+        deviceId: o.deviceId, serviceId: o.serviceId,
+        characteristicId: o.characteristicId, hex: ab2hex(o.value)
+      }).then(function () { o.success && o.success({}); })
+        .catch(function (e) { o.fail && o.fail({ errMsg: e.message }); });
+    },
+    setBLEMTU: function (o) {
+      ble('mtu', { mtu: o.mtu || 256 }).then(function () { o.success && o.success({ mtu: o.mtu }); })
+        .catch(function (e) { o.fail && o.fail({ errMsg: e.message }); });
+    },
+    onBLECharacteristicValueChange: function (fn) {
+      on('value', function (o) {
+        fn({
+          deviceId: o.deviceId, serviceId: o.serviceId,
+          characteristicId: o.characteristicId, value: hex2ab(o.value)
+        });
+      });
+    },
+    onBLEConnectionStateChange: function (fn) {
+      on('state', function (o) {
+        wx.__connected = !!o.connected;
+        wx.__connId = o.deviceId;
+        fn({ deviceId: o.deviceId, connected: !!o.connected });
+      });
+    },
+
+    // 系统配对相关：APK 里不需要，给个安全兜底
+    isBluetoothDevicePaired: function (o) { o.success && o.success({ paired: false }); },
+    makeBluetoothPair: function (o) { o.fail && o.fail({ errMsg: 'APK 不需要系统配对' }); },
+    openSystemBluetoothSetting: function (o) { o.fail && o.fail({ errMsg: '不支持' }); },
+
+    // 其它用到的杂项
+    getLocation: function (o) { o.fail && o.fail({ errMsg: '定位未接入' }); },
+    chooseImage: function (o) { o.fail && o.fail({ errMsg: '不支持' }); },
+    previewImage: function (o) {},
+    setClipboardData: function (o) {
+      var txt = String((o && o.data) || '');
+      try {
+        var ta = document.createElement('textarea');
+        ta.value = txt;
+        ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch (e) {}
+      try { if (navigator.clipboard) navigator.clipboard.writeText(txt); } catch (e) {}
+      o.success && o.success({});
+    },
+    getClipboardData: function (o) { o.success && o.success({ data: '' }); },
+    showActionSheet: function (o) {
+      var list = o.itemList || [];
+      var m = document.createElement('div');
+      m.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,.45);z-index:9999;display:flex;align-items:flex-end';
+      var rows = list.map(function (t, i) {
+        return '<div data-i="' + i + '" style="padding:17px 20px;font-size:16px;color:#1b2434;border-bottom:1px solid #eef1f5;text-align:center">' + t + '</div>';
+      }).join('');
+      var box = document.createElement('div');
+      box.style.cssText = 'background:#fff;width:100%;border-radius:16px 16px 0 0;max-height:72vh;overflow:auto;padding-bottom:8px';
+      box.innerHTML = rows + '<div data-i="-1" style="padding:17px 20px;font-size:16px;color:#8a94a6;text-align:center">取消</div>';
+      m.appendChild(box);
+      document.body.appendChild(m);
+      box.addEventListener('click', function (e) {
+        var t = e.target.closest ? e.target.closest('[data-i]') : null;
+        if (!t) return;
+        var i = Number(t.getAttribute('data-i'));
+        if (m.parentNode) m.parentNode.removeChild(m);
+        if (i >= 0) { o.success && o.success({ tapIndex: i }); }
+        else { o.fail && o.fail({ errMsg: 'cancel' }); }
+      });
+    },
+    navigateTo: function () {},
+    navigateBack: function () {},
+    reLaunch: function () {},
+    switchTab: function () {}
+  };
+
+  wx.base64ToArrayBuffer = function (b64) {
+    var s = atob(b64);
+    var u8 = new Uint8Array(s.length);
+    for (var i = 0; i < s.length; i++) u8[i] = s.charCodeAt(i);
+    return u8.buffer;
+  };
+  wx.arrayBufferToBase64 = function (buf) {
+    var u8 = new Uint8Array(buf);
+    var s = '';
+    for (var i = 0; i < u8.length; i++) s += String.fromCharCode(u8[i]);
+    return btoa(s);
+  };
+
+  window.wx = wx;
+  window.__hex2ab = hex2ab;
+  window.__ab2hex = ab2hex;
+})();

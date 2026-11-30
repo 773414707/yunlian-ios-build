@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+  <title>云联数字钥匙</title>
+  <link rel="stylesheet" href="vendor/leaflet.css">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true">
+    <filter id="carTint" color-interpolation-filters="sRGB">
+      <feColorMatrix id="carTintM" type="matrix" values="0.3,0.59,0.11,0,0 0.3,0.59,0.11,0,0 0.3,0.59,0.11,0,0 0,0,0,1,0"></feColorMatrix>
+    </filter>
+  </svg>
+  <div id="root"></div>
+  <script src="vendor/leaflet.js"></script>
+  <script src="js/wx.js"></script>
+  <script src="js/jsQR.js"></script>
+  <script src="js/bundle.js"></script>
+  <script src="js/ui.js"></script>
+</body>
+</html>
