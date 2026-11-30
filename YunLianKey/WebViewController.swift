@@ -87,7 +87,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         let rawBody = body["body"] as? String
 
         weak var weakSelf = self
-        webView.websiteDataStore.httpCookieStore.getAllCookies { cookies in
+        webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
             var req = URLRequest(url: url, cachePolicy: .useProtocolCachePolicy, timeoutInterval: 60)
             req.httpMethod = method
             for (k, v) in headers {
@@ -105,7 +105,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
                 if let d = data, let s = String(data: d, encoding: .utf8) { text = s }
                 if status == 0, let e = err { text = e.localizedDescription }
                 if let hresp = resp as? HTTPURLResponse {
-                    let store = weakSelf?.webView.websiteDataStore.httpCookieStore
+                    let store = weakSelf?.webView.configuration.websiteDataStore.httpCookieStore
                     for (k, v) in hresp.allHeaderFields {
                         if let name = k as? String, name.lowercased() == "set-cookie", let val = v as? String {
                             let parts = val.components(separatedBy: ";")
