@@ -146,7 +146,8 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
     private func reschedule() {
         tick?.invalidate()
         tick = nil
-        guard !d.string(forKey: "kcSsk").isEmpty, !d.string(forKey: "kcTid").isEmpty else { pushState(); return }
+        guard !(d.string(forKey: "kcSsk") ?? "").isEmpty,
+              !(d.string(forKey: "kcTid") ?? "").isEmpty else { pushState(); return }
         let iv = max(30, d.integer(forKey: "kcIv"))
         let t = Timer(timeInterval: TimeInterval(iv), repeats: true) { [weak self] _ in
             self?.check()
