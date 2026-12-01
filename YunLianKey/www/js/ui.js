@@ -1088,6 +1088,8 @@
       }
       st.classList.add('tinted');
       st.style.setProperty('--ch', String(h));
+      // 车身偏深就把开门/尾门高亮层提亮，浅色车身保持原红
+      st.setAttribute('data-dark', l < 55 ? '1' : '0');
       applyTintMatrix(h, l);
     }
     function close() { if (m.parentNode) m.parentNode.removeChild(m); }
@@ -1528,6 +1530,7 @@
           mqPair(esc(opList.join(' · '))) + '</div></div></div>' : '') +
       '</div>' +
       '<div class="car-stage"><div class="carstack' + (carHue() !== null ? ' tinted' : '') + '"' +
+        (carHue() !== null ? ' data-dark="' + (carLight() < 55 ? 1 : 0) + '"' : '') +
         (carHue() !== null ? ' style="--ch:' + carHue() + ';--cl:' + carLight() + '%"' : '') + '>' +
         '<img class="base" src="images/car2/base.png">' +
         carLayers(cl) +
@@ -1537,9 +1540,10 @@
         '<span class="eng-state' + (engOn ? ' on' : '') + '"><i></i>' +
         (engOn ? '发动机已启动' : '车辆已熄火') + '</span></div><div class="quick-grid">' +
       quick.map(function (q) {
-        return '<button class="quick" data-k="' + q.k + '">' +
+        var ar = isArmed(q.k);
+        return '<button class="quick' + (ar ? ' armed' : '') + '" data-k="' + q.k + '">' +
           '<i class="qm"><img src="images/icons/' + q.i + '"></i>' +
-          '<span>' + q.t + '</span></button>';
+          '<span>' + (ar ? esc(armText(q.k)) : q.t) + '</span></button>';
       }).join('') + '</div>' +
 
       '<div class="wash-card' + (wOn ? ' on' : '') + '" id="washCard">' +
@@ -1579,7 +1583,48 @@
     root.querySelectorAll('.quick').forEach(function (b) {
       b.addEventListener('click', function () {
         if (b.__lp) { b.__lp = 0; return; }
-        doQuick(b.getAttribute('data-k'));
+        var k = b.getAttribute('data-k');
+
+        // 启动 / 尾门：第一次点只变红等待确认，第二次点才真发
+        if (k === 'engine' || k === 'trunk') {
+          if (!isArmed(k)) {
+            // 点别的按钮先把之前的红取消掉
+            Object.keys(armUntil).forEach(function (kk) {
+              armUntil[kk] = 0;
+            });
+            root.querySelectorAll('.quick.armed').forEach(function (x) {
+              x.classList.remove('armed');
+              var s0 = x.querySelector('span');
+              var kk0 = x.getAttribute('data-k');
+              if (s0 && kk0 === 'engine') s0.textContent = ((api.liveCar() || {}).eng === '1') ? '熄火' : '启动';
+              else if (s0 && kk0 === 'trunk') s0.textContent = '开尾箱';
+            });
+            armUntil[k] = Date.now() + 6000;
+            b.classList.add('armed');
+            var sp = b.querySelector('span');
+            if (sp) sp.textContent = armText(k);
+            setTimeout(function () {
+              if (!isArmed(k)) {
+                var bb = root.querySelector('.quick[data-k="' + k + '"]');
+                if (bb) {
+                  bb.classList.remove('armed');
+                  var s2 = bb.querySelector('span');
+                  if (s2) s2.textContent = (k === 'engine') ? (((api.liveCar() || {}).eng === '1') ? '熄火' : '启动') : '开尾箱';
+                }
+              }
+            }, 6300);
+            return;
+          }
+          armUntil[k] = 0;
+          b.classList.remove('armed');
+          b.classList.add('sending');
+          var s1 = b.querySelector('span');
+          if (s1) s1.textContent = '发送中…';
+          setTimeout(function () { b.classList.remove('sending'); }, 1500);
+          doQuick(k);
+          return;
+        }
+        doQuick(k);
       });
       // 长按「车窗」→ 车窗配置页（校准入口，按钮上直接能摸到）
       if (b.getAttribute('data-k') === 'window') bindPress(b, 700, function () { go('wincfg'); });
@@ -1597,6 +1642,16 @@
     bindWashCard();
     bindWincfgLong(root);
     startMq();
+  }
+
+  // ---------- 启动 / 尾门：点一下先变红，再点一下才真发指令 ----------
+  var armUntil = {};       // 按钮 -> 确认到期时间戳
+  function isArmed(k) { return !!(armUntil[k] && Date.now() < armUntil[k]); }
+  function armText(k) {
+    var e = (api.liveCar() || {}).eng === '1';
+    if (k === 'engine') return e ? '再点熄火' : '再点启动';
+    if (k === 'trunk') return '再点开箱';
+    return '';
   }
 
   // ---------- 车况文字太长时横向流水（跑马灯），不把内容截掉 ----------
@@ -1837,15 +1892,6 @@
   async function doQuick(k) {
     if (busy) return;
     var eng = (api.liveCar() || {}).eng === '1';
-    if (k === 'engine' || k === 'trunk') {
-      var ok = await confirmMid(
-        k === 'trunk' ? '确认开启尾箱？' : (eng ? '确认熄火？' : '确认启动发动机？'),
-        k === 'trunk' ? '尾箱会弹开，请确认车后没人、没障碍物。'
-          : (eng ? '熄火后空调和电源会一起关断，确认要熄火吗？' : '启动前请确认挡位在 P 挡、车周无人。'),
-        k === 'trunk' ? '开启' : (eng ? '熄火' : '启动')
-      );
-      if (!ok) return;
-    }
     // 车窗要按"开/关"选一下，不能固定只升窗；没启动发动机不给点
     if (k === 'window') {
       if (eng !== true && !(eng === '1' || (api.liveCar() || {}).eng === '1')) {
@@ -6598,3 +6644,9 @@
     go('login');
   }
 })();
+
+/* 兜底：长按/拖拽图片时不弹系统的拖拽影子（车模长按只用来调颜色） */
+document.addEventListener('dragstart', function (e) {
+  var t = e.target;
+  if (t && t.tagName === 'IMG') { e.preventDefault(); }
+}, true);
