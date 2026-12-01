@@ -469,27 +469,52 @@ function loadStorage() {
 
 const KEY_ACCOUNTS = 'kc_accounts';
 
-/** 已登录过的账号（多账号切换用） */
-function accountList() {
-  try {
-    const a = wx.getStorageSync(KEY_ACCOUNTS) || {};
-    return Object.keys(a).map(function (n) {
-      return {
-        name: n, uid: a[n].uid, tid: a[n].tid, ssk: a[n].ssk, at: a[n].at || 0,
-        pwd: a[n].p ? deobf(a[n].p) : ''
-      };
-    }).sort(function (x, y) { return (y.at || 0) - (x.at || 0); });
-  } catch (e) {
-    return [];
+/** 读本地存储：不管壳返回对象还是 JSON 字符串，都还原成对象 */
+function sget(k) {
+  let v;
+  try { v = wx.getStorageSync(k); } catch (e) { return null; }
+  if (typeof v === 'string') {
+    const t = v.trim();
+    if (t.charAt(0) === '{' || t.charAt(0) === '[') {
+      try { return JSON.parse(t); } catch (e) { return v; }
+    }
   }
+  return v;
+}
+
+/** 已登录过的账号（多账号切换用） */
+function accountBook() {
+  let a = sget(KEY_ACCOUNTS);
+  if (typeof a === 'string') { try { a = JSON.parse(a); } catch (e) { a = null; } }
+  if (!a || typeof a !== 'object' || Array.isArray(a)) a = {};
+  return a;
+}
+
+function accountList() {
+  const a = accountBook();
+  let out = Object.keys(a).map(function (n) {
+    const o = a[n] || {};
+    return {
+      name: n, uid: o.uid, tid: o.tid, ssk: o.ssk, at: o.at || 0,
+      pwd: o.p ? deobf(o.p) : ''
+    };
+  }).sort(function (x, y) { return (y.at || 0) - (x.at || 0); });
+
+  // 账号本还没记上当前账号时，至少把当前账号列出来，别显示“本机没有登录过其他账号”
+  const cn = String((session && (session.name || session.uid)) || '');
+  if (cn && !out.some(function (x) { return x.name === cn; })) {
+    out.unshift({ name: cn, uid: session.uid, tid: session.tid, ssk: session.ssk, at: Date.now(), pwd: '' });
+  }
+  return out;
 }
 
 /** 把当前登录结果记进账号本 */
 function rememberAccount(pwd) {
   if (!session.ssk) return;
   try {
-    const a = wx.getStorageSync(KEY_ACCOUNTS) || {};
-    const k = session.name || session.uid;
+    const a = accountBook();
+    const k = String(session.name || session.uid || '');
+    if (!k) return;
     const old = a[k] || {};
     a[k] = {
       uid: session.uid, ssk: session.ssk, tid: session.tid, at: Date.now(),

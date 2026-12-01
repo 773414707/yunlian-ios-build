@@ -3,7 +3,7 @@
   'use strict';
   var api = window.api, ble = window.ble;
   var root = document.getElementById('root');
-  var APP_VER = '1.0.1063';   // 三端统一版本号：发版时同步改这里
+  var APP_VER = '1.0.1064';   // 三端统一版本号：发版时同步改这里
   var cur = '';
   // 页面导航栈：返回键/侧滑一律回上一级，不再一律跳首页
   var navStack = [];
@@ -1602,15 +1602,21 @@
   var mqState = {};
   function mqPair(t) {
     return '<span class="mq-seg">' + t + '</span><span class="mq-seg mq-gap">　　</span>' +
-      '<span class="mq-seg">' + t + '</span><span class="mq-seg mq-gap">　　</span>';
+      '<span class="mq-rest"><span class="mq-seg">' + t + '</span><span class="mq-seg mq-gap">　　</span></span>';
   }
   function startMq() {
     [['condMq', 'condMqIn'], ['openMq', 'openMqIn']].forEach(function (pp) {
       var box = document.getElementById(pp[0]), inn = document.getElementById(pp[1]);
       if (!box || !inn) { delete mqState[pp[0]]; return; }
+      var rest = inn.querySelector('.mq-rest');
+      if (rest) rest.style.display = '';                 // 先恢复两份再量宽度
       var halfW = Math.ceil(inn.scrollWidth / 2);
       var over = halfW - box.clientWidth;
-      if (over < 6) { delete mqState[pp[0]]; return; }   // 放得下就不用跑
+      if (over < 6) {                                    // 放得下就只显示一遍，不滚
+        if (rest) rest.style.display = 'none';
+        delete mqState[pp[0]];
+        return;
+      }
       var dur = Math.max(5, Math.round(halfW / 38));      // 约 38px/秒，慢慢走
       var st0 = mqState[pp[0]];
       var txt = inn.textContent || '';
@@ -1671,18 +1677,20 @@
       var m = document.createElement('div');
       m.className = 'cf-mask';
       var first = isOpen ? 'close' : 'open';
-      var aTxt = first === 'open' ? '开窗（下降）' : '关窗（上升）';
-      var bTxt = first === 'open' ? '关窗（上升）' : '开窗（下降）';
+      var aTxt = first === 'open' ? '开窗' : '关窗';
+      var bTxt = first === 'open' ? '关窗' : '开窗';
       var bAct = first === 'open' ? 'close' : 'open';
       m.innerHTML = '<div class="cf-box">' +
         '<div class="cf-ic">!</div>' +
         '<div class="cf-t">车窗操作</div>' +
         '<div class="cf-c">' + (isOpen ? '现在车窗是开着的。要升窗关上，还是再降下来？' : '现在车窗是关着的。要降窗打开，还是升窗关紧？') + '</div>' +
-        '<div class="cf-btns" style="flex-direction:column;gap:8px">' +
-        '<button class="cf-ok" data-a="' + first + '" style="width:100%">' + aTxt + '</button>' +
-        '<button class="cf-no" data-a="' + bAct + '" style="width:100%">' + bTxt + '</button>' +
-        '<button class="cf-no" data-a="" style="width:100%;background:transparent;color:#888">取消</button>' +
-        '</div></div>';
+        '<div class="cf-win-btns">' +
+        '<button class="cf-win-btn primary" data-a="' + first + '">' + aTxt +
+        '<span class="cf-win-sub">' + (first === 'open' ? '降下来' : '升上去') + '</span></button>' +
+        '<button class="cf-win-btn ghost" data-a="' + bAct + '">' + bTxt +
+        '<span class="cf-win-sub">' + (bAct === 'open' ? '降下来' : '升上去') + '</span></button>' +
+        '</div>' +
+        '<button class="cf-win-cancel" data-a="">取消</button></div>';
       document.body.appendChild(m);
       requestAnimationFrame(function () { m.classList.add('in'); });
       function done(v) {
