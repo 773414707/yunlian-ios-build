@@ -3,7 +3,7 @@
   'use strict';
   var api = window.api, ble = window.ble;
   var root = document.getElementById('root');
-  var APP_VER = '1.0.1062';   // 三端统一版本号：发版时同步改这里
+  var APP_VER = '1.0.1063';   // 三端统一版本号：发版时同步改这里
   var cur = '';
   // 页面导航栈：返回键/侧滑一律回上一级，不再一律跳首页
   var navStack = [];
@@ -1521,8 +1521,10 @@
         '<div class="si"><div class="si-k">电压</div><div class="si-v">' + (v === null ? '—' : v.toFixed(1) + 'V') + '</div></div>' +
         '<div class="si"><div class="si-k">车内温度</div><div class="si-v">' + (t === null ? '—' : t + '℃') + '</div></div>' +
         '<div class="si"><div class="si-k">最后上报</div><div class="si-v">' + esc(String(dash(d.lastReport)).slice(11, 16)) + '</div></div>' +
-        '<div class="si"><div class="si-k">车况</div><div class="si-v"><i class="status-ic ' + cls + '"></i>' + esc(sTxt.replace('车况', '')) + '</div></div>' +
-        (opList.length ? '<div class="si-open">' + esc(opList.join(' · ')) + '</div>' : '') +
+        '<div class="si"><div class="si-k">车况</div><div class="si-v"><i class="status-ic ' + cls + '"></i>' +
+          '<div class="mq-box" id="condMq"><div class="mq-in" id="condMqIn">' + mqPair(esc(sTxt.replace('车况', ''))) + '</div></div></div></div>' +
+        (opList.length ? '<div class="si-open"><div class="mq-box" id="openMq"><div class="mq-in" id="openMqIn">' +
+          mqPair(esc(opList.join(' · '))) + '</div></div></div>' : '') +
       '</div>' +
       '<div class="car-stage"><div class="carstack' + (carHue() !== null ? ' tinted' : '') + '"' +
         (carHue() !== null ? ' style="--ch:' + carHue() + ';--cl:' + carLight() + '%"' : '') + '>' +
@@ -1593,6 +1595,36 @@
     });
     bindWashCard();
     bindWincfgLong(root);
+    startMq();
+  }
+
+  // ---------- 车况文字太长时横向流水（跑马灯），不把内容截掉 ----------
+  var mqState = {};
+  function mqPair(t) {
+    return '<span class="mq-seg">' + t + '</span><span class="mq-seg mq-gap">　　</span>' +
+      '<span class="mq-seg">' + t + '</span><span class="mq-seg mq-gap">　　</span>';
+  }
+  function startMq() {
+    [['condMq', 'condMqIn'], ['openMq', 'openMqIn']].forEach(function (pp) {
+      var box = document.getElementById(pp[0]), inn = document.getElementById(pp[1]);
+      if (!box || !inn) { delete mqState[pp[0]]; return; }
+      var halfW = Math.ceil(inn.scrollWidth / 2);
+      var over = halfW - box.clientWidth;
+      if (over < 6) { delete mqState[pp[0]]; return; }   // 放得下就不用跑
+      var dur = Math.max(5, Math.round(halfW / 38));      // 约 38px/秒，慢慢走
+      var st0 = mqState[pp[0]];
+      var txt = inn.textContent || '';
+      var delay = 0;
+      if (st0 && st0.dur === dur && st0.txt === txt) {
+        // 首页每 2 秒重绘一次，靠负延迟接着上次的相位，画面不会跳回开头
+        delay = -(((Date.now() - st0.since) / 1000) % dur);
+      } else {
+        mqState[pp[0]] = { dur: dur, since: Date.now(), txt: txt };
+      }
+      inn.style.animationDuration = dur + 's';
+      inn.style.animationDelay = delay.toFixed(2) + 's';
+      inn.classList.add('run');
+    });
   }
 
   function confirmMid(title, content, okTxt) {
@@ -1615,6 +1647,53 @@
       m.querySelector('.cf-no').addEventListener('click', function () { done(false); });
       m.querySelector('.cf-ok').addEventListener('click', function () { done(true); });
       m.addEventListener('click', function (ev) { if (ev.target === m) done(false); });
+    });
+  }
+
+  /** 当前车窗是不是开着（服务器给了 wndst / 各窗字段就算得出来） */
+  function winOpened() {
+    try {
+      var lc = api.liveCar() || {};
+      var w = lc.window;
+      if (w === undefined || w === null || w === '') return false;
+      if (typeof w === 'number') return w !== 0;
+      if (typeof w === 'boolean') return w;
+      var t = String(w);
+      if (t === '0' || t === 'false') return false;
+      if (/关|闭|正常|全关/.test(t)) return false;
+      return true;
+    } catch (e) { return false; }
+  }
+
+  /** 车窗二选一：弹出"开窗（下降）/ 关窗（上升）"，默认把当前相反的那个放第一 */
+  function pickWin(isOpen) {
+    return new Promise(function (resolve) {
+      var m = document.createElement('div');
+      m.className = 'cf-mask';
+      var first = isOpen ? 'close' : 'open';
+      var aTxt = first === 'open' ? '开窗（下降）' : '关窗（上升）';
+      var bTxt = first === 'open' ? '关窗（上升）' : '开窗（下降）';
+      var bAct = first === 'open' ? 'close' : 'open';
+      m.innerHTML = '<div class="cf-box">' +
+        '<div class="cf-ic">!</div>' +
+        '<div class="cf-t">车窗操作</div>' +
+        '<div class="cf-c">' + (isOpen ? '现在车窗是开着的。要升窗关上，还是再降下来？' : '现在车窗是关着的。要降窗打开，还是升窗关紧？') + '</div>' +
+        '<div class="cf-btns" style="flex-direction:column;gap:8px">' +
+        '<button class="cf-ok" data-a="' + first + '" style="width:100%">' + aTxt + '</button>' +
+        '<button class="cf-no" data-a="' + bAct + '" style="width:100%">' + bTxt + '</button>' +
+        '<button class="cf-no" data-a="" style="width:100%;background:transparent;color:#888">取消</button>' +
+        '</div></div>';
+      document.body.appendChild(m);
+      requestAnimationFrame(function () { m.classList.add('in'); });
+      function done(v) {
+        m.classList.remove('in');
+        setTimeout(function () { if (m.parentNode) m.parentNode.removeChild(m); }, 180);
+        resolve(v);
+      }
+      m.querySelectorAll('button[data-a]').forEach(function (b) {
+        b.addEventListener('click', function () { done(b.getAttribute('data-a') || null); });
+      });
+      m.addEventListener('click', function (ev) { if (ev.target === m) done(null); });
     });
   }
 
@@ -1671,9 +1750,20 @@
       );
       if (!ok) return;
     }
+    // 车窗要按"开/关"选一下，不能固定只升窗
+    if (k === 'window') {
+      var pick = await pickWin(winOpened());
+      if (!pick) return;
+      var wkey = pick === 'open' ? 'windowOpen' : 'windowClose';
+      return runQuick(k, wkey, wkey);
+    }
     var engKey = eng ? 'engineOff' : 'engineOn';
-    var bkey = { unlock: 'unlock', lock: 'lock', trunk: 'trunk', window: 'windowClose', find: 'find', engine: engKey }[k];
-    var nkey = { unlock: 'unlock', lock: 'lock', trunk: 'trunkOpen', window: 'windowClose', find: 'horn', engine: engKey }[k];
+    var bkey = { unlock: 'unlock', lock: 'lock', trunk: 'trunk', find: 'find', engine: engKey }[k];
+    var nkey = { unlock: 'unlock', lock: 'lock', trunk: 'trunkOpen', find: 'horn', engine: engKey }[k];
+    return runQuick(k, bkey, nkey);
+  }
+
+  async function runQuick(k, bkey, nkey) {
     var st = bleSt();
     busy = true;
     try {

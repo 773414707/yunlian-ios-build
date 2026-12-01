@@ -1081,3 +1081,11 @@ body[data-t="night"] .mt-card, body[data-t="blue"] .mt-card, body[data-t="aurora
 .qrf-s{font-size:13px;color:var(--sub3);margin:10px 0 18px;line-height:1.6}
 .qrf-b{width:100%;height:46px;border:none;border-radius:11px;background:#2f7cf6;color:#fff;font-size:15px;font-weight:600}
 .qrf-g{width:100%;height:44px;margin-top:8px;border:none;border-radius:11px;background:transparent;color:var(--sub3);font-size:14px}
+
+/* 车况/异常文字太长时横向流水，不截断 */
+.mq-box{flex:1;min-width:0;overflow:hidden;position:relative}
+.mq-box .mq-in{display:inline-flex;align-items:center;white-space:nowrap;will-change:transform}
+.mq-in.run{animation:mqScroll linear infinite}
+@keyframes mqScroll{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+.mq-seg{display:inline-block}
+.si-open .mq-box{width:100%;flex:none}
