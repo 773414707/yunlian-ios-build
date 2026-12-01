@@ -1,0 +1,69 @@
+name: Simulator smoke test
+
+on:
+  workflow_dispatch:
+
+jobs:
+  sim:
+    runs-on: macos-26
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate project
+        run: xcodegen generate
+
+      - name: Build for simulator
+        run: |
+          set -e
+          xcodebuild \
+            -project YunLianKey.xcodeproj \
+            -scheme YunLianKey \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath buildsim \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            build
+          APP=$(find buildsim/Build/Products/Debug-iphonesimulator -maxdepth 1 -name "*.app" | head -1)
+          echo "APP=$APP"
+          echo "APP_PATH=$APP" >> $GITHUB_ENV
+
+      - name: Boot simulator and launch app
+        run: |
+          set +e
+          xcrun simctl list devices available | head -40
+          DEV=$(xcrun simctl list devices available | grep -E "iPhone 1[6-9]|iPhone 2[0-9]" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          echo "DEV=$DEV"
+          [ -z "$DEV" ] && DEV=$(xcrun simctl list devices available | grep -E "iPhone" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          echo "DEV2=$DEV"
+          xcrun simctl boot "$DEV" || true
+          xcrun simctl bootstatus "$DEV" -b
+          xcrun simctl install "$DEV" "$APP_PATH"
+          echo "---- launch ----"
+          timeout 25 xcrun simctl launch --console-pty "$DEV" com.kongche.app > launch.log 2>&1 &
+          LPID=$!
+          sleep 12
+          echo "---- launch log ----"
+          cat launch.log
+          echo "---- process alive? ----"
+          xcrun simctl spawn "$DEV" launchctl list | grep -i kongche || echo "NOT RUNNING"
+          kill $LPID 2>/dev/null
+          sleep 2
+          echo "---- crash reports ----"
+          ls -lt ~/Library/Logs/DiagnosticReports/ 2>/dev/null | head -10
+          for f in ~/Library/Logs/DiagnosticReports/*.ips; do
+            [ -e "$f" ] || continue
+            echo "==== $f"
+            head -c 4000 "$f"
+            echo
+            grep -A 30 '"asi"' "$f" | head -40 || true
+            grep -E "Exception|Termination|signal" "$f" | head -20 || true
+          done
+          echo "---- system log ----"
+          xcrun simctl spawn "$DEV" log show --last 2m --style compact --predicate 'processImagePath CONTAINS "YunLianKey"' 2>/dev/null | tail -80
