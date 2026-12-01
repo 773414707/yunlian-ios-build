@@ -474,19 +474,27 @@ function accountList() {
   try {
     const a = wx.getStorageSync(KEY_ACCOUNTS) || {};
     return Object.keys(a).map(function (n) {
-      return { name: n, uid: a[n].uid, tid: a[n].tid, ssk: a[n].ssk };
-    });
+      return {
+        name: n, uid: a[n].uid, tid: a[n].tid, ssk: a[n].ssk, at: a[n].at || 0,
+        pwd: a[n].p ? deobf(a[n].p) : ''
+      };
+    }).sort(function (x, y) { return (y.at || 0) - (x.at || 0); });
   } catch (e) {
     return [];
   }
 }
 
 /** 把当前登录结果记进账号本 */
-function rememberAccount() {
+function rememberAccount(pwd) {
   if (!session.ssk) return;
   try {
     const a = wx.getStorageSync(KEY_ACCOUNTS) || {};
-    a[session.name || session.uid] = { uid: session.uid, ssk: session.ssk, tid: session.tid, at: Date.now() };
+    const k = session.name || session.uid;
+    const old = a[k] || {};
+    a[k] = {
+      uid: session.uid, ssk: session.ssk, tid: session.tid, at: Date.now(),
+      p: pwd ? obf(String(pwd)) : (old.p || '')
+    };
     wx.setStorageSync(KEY_ACCOUNTS, a);
   } catch (e) {}
 }
@@ -500,6 +508,28 @@ function switchAccount(name) {
   if (!one || !one.ssk) return false;
   saveSession({ name: one.name, uid: one.uid, ssk: one.ssk, tid: one.tid });
   return true;
+}
+
+/**
+ * 直接切到账号本里的某个账号：有记住的密码就重新登录拿新票据，
+ * 没有密码才退回用旧票据（旧票据可能已失效）。
+ */
+function switchAccountLogin(name) {
+  const list = accountList();
+  const one = list.find(function (x) { return x.name === name; });
+  if (!one) return Promise.reject(new Error('账号本里没有这个账号'));
+  if (one.pwd) {
+    return login(one.name, one.pwd, true).then(function (r) {
+      saveAuto(one.name, one.pwd);
+      return r;
+    });
+  }
+  if (one.ssk) {
+    saveSession({ name: one.name, uid: one.uid, ssk: one.ssk, tid: one.tid });
+    clearKicked();
+    return Promise.resolve({ ok: true, reused: true });
+  }
+  return Promise.reject(new Error('这个账号要重新输一次密码'));
 }
 
 function saveSession(s) {
@@ -603,7 +633,7 @@ function call(code, body, opts) {
       }
       settled = true;
       const sysHead = data.sys_head;
-      if (String(sysHead.ret_code || '') === KICK_CODE && session.ssk) markKicked();
+      if (String(sysHead.ret_code || '') === KICK_CODE && session.ssk && code !== '102021') markKicked();
       const r = { ok: ok(sysHead), sysHead, body: data.body || {}, raw: data };
       if (r.ok) lastError = '';
       else lastError = (sysHead.ret_msg || sysHead.ret_code || '失败');
@@ -734,7 +764,7 @@ function login(name, paswd, remember) {
         tid: b.tid || (b.dev && b.dev[0] && b.dev[0].tid) || '',
         name: name
       });
-      rememberAccount();
+      rememberAccount(paswd);
       saveDevMeta(b.dev && b.dev[0]);
       if (remember !== false) saveAuto(name, paswd);
       clearKicked();
@@ -2571,6 +2601,7 @@ module.exports = {
   accountList,
   rememberAccount,
   switchAccount,
+  switchAccountLogin,
   call,
   login,
   autoLogin,
@@ -4006,3 +4037,11 @@ module.exports = { auto: auto };
 
 };
 window.api=__req('api');window.ble=__req('ble');window.ticker=__req('ticker');
+// 账号本直接挂到 window，切换账号页用（不依赖 api 模块的转发白名单）
+window.KCAcct={
+  list:accountList,
+  switch:switchAccountLogin,
+  current:function(){return (session&&session.name)||'';},
+  logout:logout,
+  clearAuto:clearAuto
+};

@@ -3,8 +3,10 @@
   'use strict';
   var api = window.api, ble = window.ble;
   var root = document.getElementById('root');
-  var APP_VER = '1.0.1061';   // 三端统一版本号：发版时同步改这里
+  var APP_VER = '1.0.1062';   // 三端统一版本号：发版时同步改这里
   var cur = '';
+  // 页面导航栈：返回键/侧滑一律回上一级，不再一律跳首页
+  var navStack = [];
   var timer = null;
   var ac = { on: false, temp: 22, fan: 0, acOn: false, autoOn: false, cycleOn: false, ready: false };
   var busy = false;
@@ -1126,8 +1128,8 @@
           go('login');
           return true;
         }
-        go('home');
-        return true;
+        // 有上一级就回上一级（全部功能里的卡片回全部功能，账户子页回账户管理）
+        try { UI.back(); return true; } catch (e2) { go('home'); return true; }
       }
     } catch (e) {}
     return false;
@@ -5168,17 +5170,7 @@
     document.getElementById('avaBig').addEventListener('click', function () { openAvatar(); });
     document.getElementById('toUser').addEventListener('click', function () { go('userinfo'); });
     document.getElementById('toPwd').addEventListener('click', function () { go('resetpwd'); });
-    document.getElementById('toSwitch').addEventListener('click', function () {
-      wx.showModal({
-        title: '切换账号', content: '会先退出当前账号，再去登录页换号。',
-        success: function (r) {
-          if (!r.confirm) return;
-          try { api.clearAuto(); } catch (e) {}
-          try { api.logout(); } catch (e) {}
-          go('login');
-        }
-      });
-    });
+    document.getElementById('toSwitch').addEventListener('click', function () { go('accounts'); });
     document.getElementById('accOut').addEventListener('click', function () {
       wx.showModal({
         title: '退出登录', content: '退出后要重新输账号密码，车牌还留着。',
@@ -5188,6 +5180,49 @@
           go('login');
         }
       });
+    });
+  }
+
+  // ---------------- 切换账号 ----------------
+  function viewAccounts() {
+    var KC = window.KCAcct || null;
+    var list = (KC && KC.list) ? KC.list() : [];
+    var curName = (KC && KC.current) ? String(KC.current() || '') : '';
+    var rows = list.length ? list.map(function (a) {
+      var on = a.name === curName;
+      return '<div class="row" data-ac="' + esc(a.name) + '"><span class="k">' + esc(a.name) + '</span>' +
+        (on ? '<span class="v">当前账号</span>' : '<span class="chev2">›</span>') + '</div>';
+    }).join('') : '<div class="row"><span class="k">本机还没有登录过其他账号</span><span class="chev2"></span></div>';
+    root.innerHTML = '<div class="page"><div class="safe-top"></div>' +
+      topbar('切换账号', '') +
+      '<div class="rows" style="margin-top:16px">' + rows + '</div>' +
+      '<button class="big-btn" id="acNew" style="margin-top:18px">登录其他账号</button>' +
+      '<div class="tip-txt">点上面的账号就直接切过去，不用再输密码。<br>切到别的账号会顶掉那边的登录（同一账号只能一处在线）。</div></div>';
+
+    Array.prototype.forEach.call(root.querySelectorAll('[data-ac]'), function (el) {
+      el.addEventListener('click', function () {
+        var name = el.getAttribute('data-ac');
+        if (name === curName) { wx.showToast({ title: '已经是当前账号', icon: 'none' }); return; }
+        if (!KC || !KC.switch) return;
+        wx.showLoading({ title: '切换中…', mask: true });
+        Promise.resolve(KC.switch(name)).then(function () {
+          wx.hideLoading();
+          try { api.fetchStatus().catch(function () {}); } catch (e) {}
+          wx.showToast({ title: '已切到 ' + name, icon: 'success' });
+          setTimeout(function () { go('home'); }, 260);
+        }).catch(function (e) {
+          wx.hideLoading();
+          wx.showModal({
+            title: '切换失败',
+            content: (e && (e.message || e.errMsg)) || '这个账号要重新输一次密码，点“登录其他账号”',
+            showCancel: false
+          });
+        });
+      });
+    });
+    document.getElementById('acNew').addEventListener('click', function () {
+      try { api.clearAuto(); } catch (e) {}
+      go('login');
     });
   }
 
@@ -6226,7 +6261,7 @@
     setTimeout(chk, 1000);   // 车图/字体慢加载完再核一次，避免误锁
   }
 
-  function go(v) {
+  function go(v, opts) {
     menuUnlocked = false;
     if (cur === 'scan' && v !== 'scan' && typeof ble !== 'undefined' && ble.stopScan) { try { ble.stopScan(); } catch (e) {} }
     if (v !== 'scan') pairMode = false;
@@ -6241,6 +6276,13 @@
     }
     var bstNow = (ble.getState ? ble.getState() : {}) || {};
     if (v === 'home' && (!api.hasSession() || api.isKicked()) && !(bleOnly() && bstNow.connected)) v = 'login';
+    // 根页面（首页/登录页）把栈清空，其余页面记住“从哪进来的”
+    if (v === 'home' || v === 'login') {
+      navStack.length = 0;
+    } else if (cur && cur !== v && !(opts && opts.noStack)) {
+      if (navStack[navStack.length - 1] !== cur) navStack.push(cur);
+      if (navStack.length > 24) navStack.shift();
+    }
     cur = v;
     if (timer) { clearInterval(timer); timer = null; }
     if (acTimer) { clearInterval(acTimer); acTimer = null; }
@@ -6285,6 +6327,7 @@
     else if (v === 'carinfo') viewCarinfo();
     else if (v === 'carmanage') viewCarmanage();
     else if (v === 'account') viewAccount();
+    else if (v === 'accounts') viewAccounts();
     lockScroll(cur === 'menu');
   }
 
@@ -6296,11 +6339,25 @@
         setBleOnly(false);
         return go('login');
       }
+      if (cur === 'wincfg' && _wndWatch) {
+        _wndWatch = null;
+        if (timer) { clearInterval(timer); timer = null; }
+      }
+      // 先按导航栈回上一级（从全部功能进去的卡片就回全部功能，从账户管理进的修改密码就回账户管理）
+      var prev = '';
+      while (navStack.length) {
+        var p = navStack.pop();
+        if (p && p !== cur) { prev = p; break; }
+      }
+      if (prev) {
+        if (prev === 'home' && (!api.hasSession() || api.isKicked())) prev = 'login';
+        return go(prev, { noStack: true });
+      }
+      // 栈里没记录（老路径/异常路径）按层级兜底
       if (cur === 'scan' || cur === 'pke') return go('ble');
-      if (cur === 'resetpwd') return go(api.hasSession() ? 'account' : 'login');
-      if (cur === 'userinfo' || cur === 'account' || cur === 'resetpwd2') return go('menu');
+      if (cur === 'resetpwd' || cur === 'resetpwd2' || cur === 'userinfo' || cur === 'accounts') return go('account');
+      if (cur === 'account' || cur === 'menu') { if (!api.hasSession() || api.isKicked()) return go('login'); return go('home'); }
       if (cur === 'ext' || cur === 'devcfg') return go('carmanage');
-      if (cur === 'wincfg') { _wndWatch = null; if (timer) { clearInterval(timer); timer = null; } return go('home'); }
       if (cur === 'carmanage') return go('home');
       if (!api.hasSession() || api.isKicked()) return go('login');
       go('home');
@@ -6309,11 +6366,38 @@
     maint: function () { go('maint'); }
   };
 
+  // ---------- 左边缘右滑返回：跟原生 App 一样 ----------
+  function bindEdgeSwipe() {
+    var sx = 0, sy = 0, live = false;
+    var EDGE = 36;      // 起手必须在屏幕左边缘 36px 内
+    var TRIG = 72;      // 水平滑过 72px 才算返回
+    function reset() { live = false; }
+    document.addEventListener('touchstart', function (e) {
+      if (e.touches.length !== 1) { reset(); return; }
+      var t = e.touches[0];
+      sx = t.clientX; sy = t.clientY;
+      live = sx <= EDGE && cur !== 'login' && cur !== 'home';
+    }, { passive: true });
+    document.addEventListener('touchmove', function (e) {
+      if (!live || e.touches.length !== 1) return;
+      var t = e.touches[0];
+      var dx = t.clientX - sx, dy = Math.abs(t.clientY - sy);
+      if (dy > 60 && dy > dx) { live = false; return; }   // 斜着滑动当滚动，不拦
+      if (dx >= TRIG && dx > dy * 1.6) {
+        live = false;
+        try { UI.back(); } catch (er) {}
+      }
+    }, { passive: true });
+    document.addEventListener('touchend', function () { reset(); }, { passive: true });
+    document.addEventListener('touchcancel', function () { reset(); }, { passive: true });
+  }
+
   // 启动
   function applySb() {
     if (window.__sbh) document.documentElement.style.setProperty('--sbh', window.__sbh + 'px');
   }
   applySb();
+  bindEdgeSwipe();
   setTimeout(applySb, 200);
   setTimeout(applySb, 800);
   applyTheme(skinNow());
