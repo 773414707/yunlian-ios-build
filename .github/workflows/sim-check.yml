@@ -46,24 +46,20 @@ jobs:
           xcrun simctl bootstatus "$DEV" -b
           xcrun simctl install "$DEV" "$APP_PATH"
           echo "---- launch ----"
-          timeout 25 xcrun simctl launch --console-pty "$DEV" com.kongche.app > launch.log 2>&1 &
-          LPID=$!
+          xcrun simctl launch "$DEV" com.kongche.app || echo "LAUNCH FAILED rc=$?"
           sleep 12
-          echo "---- launch log ----"
-          cat launch.log
           echo "---- process alive? ----"
           xcrun simctl spawn "$DEV" launchctl list | grep -i kongche || echo "NOT RUNNING"
-          kill $LPID 2>/dev/null
           sleep 2
           echo "---- crash reports ----"
-          ls -lt ~/Library/Logs/DiagnosticReports/ 2>/dev/null | head -10
-          for f in ~/Library/Logs/DiagnosticReports/*.ips; do
-            [ -e "$f" ] || continue
+          find ~/Library/Logs -name "*.ips" -newermt "-15 minutes" 2>/dev/null | head -5
+          for f in $(find ~/Library/Logs -name "*.ips" -newermt "-15 minutes" 2>/dev/null | head -3); do
             echo "==== $f"
-            head -c 4000 "$f"
+            head -c 6000 "$f"
             echo
-            grep -A 30 '"asi"' "$f" | head -40 || true
-            grep -E "Exception|Termination|signal" "$f" | head -20 || true
+            grep -E "exception|termination|signal|Exception|Termination" "$f" | head -20 || true
           done
-          echo "---- system log ----"
-          xcrun simctl spawn "$DEV" log show --last 2m --style compact --predicate 'processImagePath CONTAINS "YunLianKey"' 2>/dev/null | tail -80
+          echo "---- app log ----"
+          xcrun simctl spawn "$DEV" log show --last 2m --style compact --predicate 'process == "YunLianKey"' 2>/dev/null | tail -100
+          echo "---- crash-ish system log ----"
+          xcrun simctl spawn "$DEV" log show --last 2m --style compact 2>/dev/null | grep -i -E "kongche|crash|assert" | tail -60
