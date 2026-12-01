@@ -3,7 +3,7 @@
   'use strict';
   var api = window.api, ble = window.ble;
   var root = document.getElementById('root');
-  var APP_VER = '1.0.1058';   // 三端统一版本号：发版时同步改这里
+  var APP_VER = '1.0.1059';   // 三端统一版本号：发版时同步改这里
   var cur = '';
   var timer = null;
   var ac = { on: false, temp: 22, fan: 0, acOn: false, autoOn: false, cycleOn: false, ready: false };
@@ -462,7 +462,22 @@
     if (cs && /窗/.test(cs) && !winfo.any) {
       cs = cs.replace(/[·,，、\s]*(车窗|天窗)(已开|未关|已关|开)/g, '').replace(/^[·,，、\s]+|[·,，、\s]+$/g, '');
     }
-    if (cs && (!txt.length || /正常|已锁/.test(cs))) return cs;
+    // 逐窗真值兜底：状态位没给出“窗”的结论，但按配置/校准确实有窗开着 → 补上具体窗名
+    if (winfo.any && !/窗/.test(txt.join(''))) {
+      var wn = [];
+      if (winfo.lf) wn.push('左前窗');
+      if (winfo.rf) wn.push('右前窗');
+      if (winfo.lb) wn.push('左后窗');
+      if (winfo.rb) wn.push('右后窗');
+      if (winfo.top) wn.push('天窗');
+      txt.push(wn.length ? (wn.join('·') + '已开') : '车窗未关');
+    }
+    // “正常/已锁”是结论型文案，不能盖掉按状态位算出的具体异常
+    // （原来这里无条件优先平台文案，才会出现红字“左前窗已开”、车况却还写“正常”）
+    if (cs && /正常|已锁/.test(cs) && /未关|已开|未锁|偏低|异常/.test(txt.join(''))) {
+      cs = '';
+    }
+    if (cs && !txt.length) return cs;
     if (txt.length) return txt.join(' · ');
     return cs || '车辆静止 · 全部关闭';
   }
