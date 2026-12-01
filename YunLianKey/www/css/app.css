@@ -688,6 +688,7 @@ body[data-t="night"] .base, body[data-t="blue"] .base { filter: none; }
 .ac-num em { font-style:normal; font-size:17px; font-weight:400; margin-left:2px; vertical-align:top; }
 .ac-num.off { color:var(--sub3); }
 .ac-num.dash { font-size:32px; font-weight:400; color:var(--sub3); }
+.ac-num.hi { font-size:36px; letter-spacing:1px; }
 .ac-lbl { font-size:12.5px; color:var(--sub3); margin-top:8px; }
 .ac-acts { display:flex; flex-wrap:wrap; margin-top:14px; }
 .aca { width:33.33%; display:flex; flex-direction:column; align-items:center; padding:8px 0 14px; }

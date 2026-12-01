@@ -3,7 +3,7 @@
   'use strict';
   var api = window.api, ble = window.ble;
   var root = document.getElementById('root');
-  var APP_VER = '1.0.1066';   // 三端统一版本号：发版时同步改这里
+  var APP_VER = '1.0.1067';   // 三端统一版本号：发版时同步改这里
   var cur = '';
   // 页面导航栈：返回键/侧滑一律回上一级，不再一律跳首页
   var navStack = [];
@@ -2731,8 +2731,9 @@
         (acEngOff ? '<div class="ac-off">⏻ 车辆已熄火 · 下面是熄火前的最后设定（' + (seen || '—') + '），启动后才会生效</div>' : '') +
         '<div class="ac-row' + (dimAll ? ' dim' : '') + '">' +
           '<div class="ac-rnd" data-a="t-">−</div>' +
-          '<div class="ac-mid"><div class="ac-num' + (dimAll ? ' off' : '') + '">' + ac.temp + '<em>℃</em></div>' +
-          '<div class="ac-lbl">' + (ac.boost === 'hot' ? '极速升温中' : (ac.boost === 'cold' ? '极速降温中' : '空调温度')) + '</div></div>' +
+          '<div class="ac-mid"><div class="ac-num' + (dimAll ? ' off' : '') + (ac.boost ? ' hi' : '') + '">' +
+            (ac.boost === 'hot' ? 'HI' : (ac.boost === 'cold' ? 'LO' : ac.temp + '<em>℃</em>')) + '</div>' +
+          '<div class="ac-lbl">' + (ac.boost === 'hot' ? '极速升温' : (ac.boost === 'cold' ? '极速降温' : '空调温度')) + '</div></div>' +
           '<div class="ac-rnd" data-a="t+">＋</div>' +
         '</div>' +
         '<div class="ac-row sm' + (dimAll ? ' dim' : '') + '">' +
