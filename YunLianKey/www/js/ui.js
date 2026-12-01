@@ -3,7 +3,7 @@
   'use strict';
   var api = window.api, ble = window.ble;
   var root = document.getElementById('root');
-  var APP_VER = '1.0.1059';   // 三端统一版本号：发版时同步改这里
+  var APP_VER = '1.0.1061';   // 三端统一版本号：发版时同步改这里
   var cur = '';
   var timer = null;
   var ac = { on: false, temp: 22, fan: 0, acOn: false, autoOn: false, cycleOn: false, ready: false };
@@ -447,7 +447,7 @@
       if (bits.locked === '0') txt.push('车门未锁');
       if (bits.trunk === '1') txt.push('尾箱已开');
       if (winfo.any && (bits.wndst === '1' || bits.wndLF === '1' || bits.wndRF === '1' || bits.wndLB === '1' || bits.wndRB === '1')) txt.push('车窗未关');
-      if (bits.eng === '1') txt.push('发动机已启动');
+      // 发动机启停不进车况：右侧“快捷控制”那行已经单独显示，重复显示会挤掉真正的门窗异常
     }
     var bitLocked = bits && bits.locked !== undefined && bits.locked !== '' ? bits.locked === '1' : null;
     if (!txt.length) {
@@ -455,9 +455,12 @@
       if (on1(live.trunk)) txt.push('尾箱已开');
       if (winfo.any && (on1(live.window) || on1(live.wndLF) || on1(live.wndLB) || on1(live.wndRB) || on1(live.wndRF))) txt.push('车窗未关');
       if (live.locked !== undefined && !on1(live.locked)) txt.push('车门未锁');
-      if (on1(live.eng)) txt.push('发动机已启动');
     }
     var cs = d.carStatus ? String(d.carStatus) : '';
+    // 平台也常把“发动机已启动”塞进车况文案，这里一并清掉，只留门窗/电压这些真正要提醒的
+    if (cs) {
+      cs = cs.replace(/[·,，、\s]*发动机(已启动|启动中|运行中)/g, '').replace(/^[·,，、\s]+|[·,，、\s]+$/g, '');
+    }
     // 平台那句“车窗已开/未关”是整车总位，分不出哪块；按配置算下来一块都没开就不显示它
     if (cs && /窗/.test(cs) && !winfo.any) {
       cs = cs.replace(/[·,，、\s]*(车窗|天窗)(已开|未关|已关|开)/g, '').replace(/^[·,，、\s]+|[·,，、\s]+$/g, '');
@@ -479,7 +482,7 @@
     }
     if (cs && !txt.length) return cs;
     if (txt.length) return txt.join(' · ');
-    return cs || '车辆静止 · 全部关闭';
+    return cs || '车况正常';
   }
 
   /**
@@ -1775,16 +1778,25 @@
       wx.showModal({ title: '车机还没上报状态', content: '先等首页刷出车况（或连上车机），再来校准。', showCancel: false });
       return;
     }
-    var ok = await confirmMid('校准车窗', '下面按你的车一步步来，每一步只动一块窗，程序自己记住是哪一位。\n全程大概 1 分钟，中途别切走。', '开始');
+    var ok = await confirmMid('校准车窗', '下面按你选的这一档来，只学这一档里的窗，每一步只动一块，程序自己记住是哪一位。\n全程大概 1 分钟，中途别切走。', '开始');
     if (!ok) return;
-    var steps = [{ k: 'base', t: '把四块窗（含天窗）全部关好，然后点“已关好”' }];
     var STEPCN = { lf: '左前窗', rf: '右前窗', lb: '左后窗', rb: '右后窗', top: '天窗' };
-    WND_KEYS.forEach(function (k) {
+    // 学哪几块，由上面选的“一键升降”档位决定：仅主驾就只学左前一块，
+    // 前排两窗学两块，四窗学四块，四窗+天窗才连天窗一起学，不再一律按 5 块硬走
+    var keys = wcfg >= 3 ? ['lf', 'rf', 'lb', 'rb', 'top']
+      : (wcfg >= 2 ? ['lf', 'rf', 'lb', 'rb'] : (wcfg >= 1 ? ['lf', 'rf'] : ['lf']));
+    var closedTip = wcfg >= 3 ? '把四块窗（含天窗）全部关好'
+      : (wcfg >= 2 ? '把四块窗全部关好'
+      : (wcfg >= 1 ? '把左前、右前两块窗关好' : '把主驾（左前）这一块窗关好'));
+    var steps = [{ k: 'base', t: closedTip + '，然后点“已关好”' }];
+    keys.forEach(function (k) {
       steps.push({
         k: k,
         t: k === 'top'
-          ? '只把【天窗】打开（其它窗保持关闭），点“开好了”'
-          : '只把【' + STEPCN[k] + '】降下来（其它窗保持关闭），点“降好了”'
+          ? '只把【天窗】打开，点“开好了”'
+          : (keys.length === 1
+            ? '只把【' + STEPCN[k] + '】降下来，点“降好了”'
+            : '只把【' + STEPCN[k] + '】降下来（其它窗保持关闭），点“降好了”')
       });
     });
     var base = '';
@@ -1833,20 +1845,14 @@
       wx.showToast({ title: WND_CN[st.k] + '窗 → 第' + hit.b + '位' + (hit.inv ? '(反相)' : ''), icon: 'none' });
     }
     wndMapSet(map);
-    // 按学到的窗自动定档：学不到的窗就当这台车没有，不再靠手选
-    var auto = 0;
-    if (map.rf) auto = 1;
-    if (map.lb || map.rb) auto = 2;
-    if (map.top) auto = 3;
-    if (auto === 0 && !map.lf) auto = 0;
-    try { cfgSet('kc_wincfg', String(auto)); } catch (e) {}
-    var txt = WND_KEYS.filter(function (k) { return map[k] !== undefined; })
+    // 档位以用户手选为准，校准只负责把这一档里的窗位学会，不再擅自改档
+    var txt = keys.filter(function (k) { return map[k] !== undefined; })
       .map(function (k) { return WND_CN[k] + ' 第' + map[k].b + '位' + (map[k].inv ? '(反相)' : ''); }).join('、');
-    var lost = WND_KEYS.filter(function (k) { return map[k] === undefined && k !== 'top'; });
+    var lost = keys.filter(function (k) { return map[k] === undefined; });
     wx.showModal({
       title: '校准完成',
-      content: '记下了：' + (txt || '（空）') + '。\n已经按你学到的窗自动设为“' + WIN_NAMES[auto] + '”。' +
-        (lost.length ? '\n' + lost.map(function (k) { return WND_CN[k]; }).join('、') + '窗车机不单独报，已按没有处理。' : ''),
+      content: '这一档（' + WIN_NAMES[wcfg] + '）记下了：' + (txt || '（空）') + '。' +
+        (lost.length ? '\n' + lost.map(function (k) { return WND_CN[k]; }).join('、') + ' 没读到单独位，暂按车机总位显示。' : ''),
       showCancel: false
     });
     if (cur === 'wincfg') viewWincfg();
