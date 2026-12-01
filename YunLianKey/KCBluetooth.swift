@@ -33,10 +33,22 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
 
     private func ensureCentral() {
         guard central == nil else { return }
+        // 不要传 CBCentralManagerOptionRestoreIdentifierKey：一旦传了，CoreBluetooth 会强制要求
+        // delegate 实现 centralManager:willRestoreState:，缺了就在初始化这一行 throw 崩溃。
+        // 后台保持连接靠 Info.plist 的 bluetooth-central 后台模式，与状态恢复是两回事。
         central = CBCentralManager(delegate: self, queue: .main, options: [
-            CBCentralManagerOptionShowPowerAlertKey: true,
-            CBCentralManagerOptionRestoreIdentifierKey: "kc-car-ble"
+            CBCentralManagerOptionShowPowerAlertKey: false
         ])
+    }
+
+    /// 兜底：万一哪天又开了状态恢复，系统回调这个方法来交接旧连接，不实现会崩
+    func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
+        if let list = dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral] {
+            for p in list {
+                p.delegate = self
+                devices[p.identifier.uuidString.uppercased()] = p
+            }
+        }
     }
 
     var isPoweredOn: Bool { central?.state == .poweredOn }
@@ -123,7 +135,8 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             guard let ch = charOf(p, serviceId, charId) else { fail(cb, "找不到这个通道"); return }
             let hex = (arg["hex"] as? String ?? "").filter { $0.isHexDigit }
             guard let data = Data(hexString: hex) else { fail(cb, "数据格式不对"); return }
-            let noResp = ch.properties.contains(.writeWithoutResponse)
+            let canResp = ch.properties.contains(.write)
+            let noResp = !canResp && ch.properties.contains(.writeWithoutResponse)
             writeQ.append((CBUUID(string: serviceId), CBUUID(string: charId), data, cb, noResp))
             pump()
 
