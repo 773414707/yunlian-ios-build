@@ -1,0 +1,434 @@
+import Foundation
+import CoreBluetooth
+import UIKit
+import WebKit
+
+/// iOS 版蓝牙桥：对网页暴露与安卓同名的 AndroidBle.call(action, json, cbId)，
+/// 内部用 CoreBluetooth 实现，回调走 window.__blecb / 事件走 window.__bleev。
+final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
+
+    static let shared = KCBluetooth()
+
+    private var central: CBCentralManager?
+    private weak var web: WKWebView?
+
+    private var devices: [String: CBPeripheral] = [:]          // id -> peripheral
+    private var found: [String: [String: Any]] = [:]           // 已发现的设备快照
+    private var conn: CBPeripheral?
+    private var connId = ""
+
+    private var waitConnect: [String] = []
+    private var waitSvc: [String] = []
+    private var waitChars: [String: String] = [:]              // serviceUUID -> cbId
+    private var waitRssi: [String] = []
+    private var writeQ: [(CBUUID, CBUUID, Data, String, Bool)] = []
+    private var writingNow = false
+    private var waitWrite: String = ""
+    private var waitNotify: String = ""
+
+    func attach(_ web: WKWebView) {
+        self.web = web
+        ensureCentral()
+    }
+
+    private func ensureCentral() {
+        guard central == nil else { return }
+        central = CBCentralManager(delegate: self, queue: .main, options: [
+            CBCentralManagerOptionShowPowerAlertKey: true,
+            CBCentralManagerOptionRestoreIdentifierKey: "kc-car-ble"
+        ])
+    }
+
+    var isPoweredOn: Bool { central?.state == .poweredOn }
+
+    // MARK: - 网页入口
+
+    func handle(action: String, argJSON: String, cb: String) {
+        ensureCentral()
+        let arg = (try? JSONSerialization.jsonObject(with: Data((argJSON.isEmpty ? "{}" : argJSON).utf8))) as? [String: Any] ?? [:]
+        let deviceId = (arg["deviceId"] as? String ?? "").uppercased()
+        let serviceId = normalize(arg["serviceId"] as? String ?? "")
+        let charId = normalize(arg["characteristicId"] as? String ?? "")
+
+        switch action {
+        case "open":
+            // 刚初始化时系统状态还没回来，先等一拍再答，免得网页误判“蓝牙没开”
+            answerPower(cb, tries: 0)
+
+        case "startScan":
+            guard let c = central else { fail(cb, "蓝牙初始化失败"); return }
+            if c.state != .poweredOn { fail(cb, "手机蓝牙没开"); return }
+            stopScan()
+            found.removeAll()
+            c.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+            ok(cb, [:])
+
+        case "stopScan":
+            stopScan()
+            ok(cb, [:])
+
+        case "devices":
+            ok(cb, ["list": Array(found.values)])
+
+        case "connect":
+            guard !deviceId.isEmpty else { fail(cb, "没有设备地址"); return }
+            if let p = conn, p.identifier.uuidString.uppercased() == deviceId, p.state == .connected {
+                ok(cb, [:]); return
+            }
+            guard let p = device(deviceId) else { fail(cb, "没找到这台车机，请重新扫描"); return }
+            waitConnect.append(cb)
+            connId = deviceId
+            stopScan()
+            conn = p
+            p.delegate = self
+            central?.connect(p, options: nil)
+            // 25 秒没连上就报错，和安卓时限一致
+            DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
+                guard let s = self, !s.waitConnect.isEmpty else { return }
+                for c0 in s.waitConnect { s.fail(c0, "连不上车机：请确认手机蓝牙已开、离车 1 米内") }
+                s.waitConnect.removeAll()
+            }
+
+        case "disconnect":
+            closeConn()
+            ok(cb, [:])
+
+        case "services":
+            guard let p = conn, p.state == .connected else { fail(cb, "还没连上车机"); return }
+            waitSvc.append(cb)
+            p.discoverServices(nil)
+
+        case "chars":
+            guard let p = conn, p.state == .connected else { fail(cb, "还没连上车机"); return }
+            guard let s = p.services?.first(where: { full($0.uuid) == serviceId }) else {
+                fail(cb, "找不到这个服务"); return
+            }
+            waitChars[serviceId] = cb
+            p.discoverCharacteristics(nil, for: s)
+
+        case "notify":
+            guard let p = conn, p.state == .connected else { fail(cb, "还没连上车机"); return }
+            guard let ch = charOf(p, serviceId, charId) else { fail(cb, "找不到这个通道"); return }
+            let on = (arg["state"] as? Bool) ?? true
+            waitNotify = cb
+            p.setNotifyValue(on, for: ch)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                guard let s = self, !s.waitNotify.isEmpty else { return }
+                let c0 = s.waitNotify; s.waitNotify = ""
+                s.ok(c0, [:])
+            }
+
+        case "write":
+            guard let p = conn, p.state == .connected else { fail(cb, "还没连上车机"); return }
+            guard let ch = charOf(p, serviceId, charId) else { fail(cb, "找不到这个通道"); return }
+            let hex = (arg["hex"] as? String ?? "").filter { $0.isHexDigit }
+            guard let data = Data(hexString: hex) else { fail(cb, "数据格式不对"); return }
+            let noResp = ch.properties.contains(.writeWithoutResponse)
+            writeQ.append((CBUUID(string: serviceId), CBUUID(string: charId), data, cb, noResp))
+            pump()
+
+        case "rssi":
+            guard let p = conn, p.state == .connected else { fail(cb, "还没连上车机"); return }
+            waitRssi.append(cb)
+            p.readRSSI()
+
+        case "mtu":
+            ok(cb, [:])
+
+        case "status":
+            let on = isPoweredOn
+            ok(cb, ["bt": on, "auth": true, "authLoc": true, "loc": true])
+
+        case "bond":
+            // iOS 没有系统级配对入口，BLE 走应用层加密，按“已配对”回
+            ok(cb, ["state": 12])
+
+        case "bondState":
+            ok(cb, ["state": (conn?.state == .connected) ? 12 : 10])
+
+        case "unpair":
+            closeConn()
+            ok(cb, [:])
+
+        case "openBtSettings":
+            // iOS 不允许程序开蓝牙开关，只能跳到本 App 的系统设置页
+            if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
+            ok(cb, [:])
+
+        case "openLocationSettings":
+            if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
+            ok(cb, [:])
+
+        case "openAppSettings":
+            if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
+            ok(cb, [:])
+
+        case "share":
+            share(arg["text"] as? String ?? "", subject: arg["subject"] as? String ?? "")
+            ok(cb, [:])
+
+        default:
+            fail(cb, "未知操作 " + action)
+        }
+    }
+
+    private func answerPower(_ cb: String, tries: Int) {
+        guard let c = central else { fail(cb, "蓝牙初始化失败"); return }
+        if c.state == .unknown && tries < 4 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                self?.answerPower(cb, tries: tries + 1)
+            }
+            return
+        }
+        ok(cb, ["available": c.state != .unsupported, "enabled": c.state == .poweredOn])
+    }
+
+    // MARK: - 工具
+
+    private func normalize(_ s: String) -> String {
+        let u = s.uppercased().replacingOccurrences(of: " ", with: "")
+        if u.count == 4 { return "0000" + u + "-0000-1000-8000-00805F9B34FB" }
+        if u.count == 8 { return u + "-0000-1000-8000-00805F9B34FB" }
+        return u
+    }
+
+    private func full(_ u: CBUUID) -> String { normalize(u.uuidString) }
+
+    private func device(_ id: String) -> CBPeripheral? {
+        if let p = devices[id.uppercased()] { return p }
+        if let uuid = UUID(uuidString: id), let p = central?.retrievePeripherals(withIdentifiers: [uuid]).first {
+            devices[id.uppercased()] = p
+            return p
+        }
+        return nil
+    }
+
+    private func charOf(_ p: CBPeripheral, _ svc: String, _ chr: String) -> CBCharacteristic? {
+        guard let s = p.services?.first(where: { full($0.uuid) == svc }) else { return nil }
+        return s.characteristics?.first(where: { full($0.uuid) == chr })
+    }
+
+    private func stopScan() {
+        if central?.state == .poweredOn { central?.stopScan() }
+    }
+
+    private func closeConn() {
+        if let p = conn { central?.cancelPeripheralConnection(p) }
+        conn = nil
+        connId = ""
+        writingNow = false
+        writeQ.removeAll()
+    }
+
+    private func share(_ text: String, subject: String) {
+        guard !text.isEmpty, let vc = KCBluetooth.topVC() else { return }
+        let items: [Any] = subject.isEmpty ? [text] : [text, subject]
+        let a = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        if let pop = a.popoverPresentationController {
+            pop.sourceView = vc.view
+            pop.sourceRect = CGRect(x: vc.view.bounds.midX, y: vc.view.bounds.maxY - 40, width: 1, height: 1)
+        }
+        vc.present(a, animated: true)
+    }
+
+    private static func topVC() -> UIViewController? {
+        var vc = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+            .first(where: { $0.isKeyWindow })?.rootViewController
+        while let p = vc?.presentedViewController { vc = p }
+        return vc
+    }
+
+    private func pump() {
+        guard !writingNow, !writeQ.isEmpty, let p = conn, p.state == .connected else { return }
+        let item = writeQ.removeFirst()
+        guard let ch = charOf(p, item.0.uuidString, item.1.uuidString) else {
+            fail(item.3, "找不到这个通道"); pump(); return
+        }
+        writingNow = true
+        waitWrite = item.3
+        p.writeValue(item.2, for: ch, type: item.4 ? .withoutResponse : .withResponse)
+        if item.4 {
+            // 无响应写：系统不回调，等 12ms 就当成功，继续发下一条
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.012) { [weak self] in
+                guard let s = self, s.waitWrite == item.3 else { return }
+                s.waitWrite = ""
+                s.ok(item.3, [:])
+                s.writingNow = false
+                s.pump()
+            }
+        }
+    }
+
+    // MARK: - 回调网页
+
+    private func jsLit(_ o: Any) -> String {
+        if let d = try? JSONSerialization.data(withJSONObject: [o], options: []),
+           let s = String(data: d, encoding: .utf8) {
+            return String(s.dropFirst().dropLast())
+        }
+        return "{}"
+    }
+
+    private func eval(_ js: String) {
+        DispatchQueue.main.async { [weak self] in
+            self?.web?.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+
+    private func ok(_ cb: String, _ obj: [String: Any]) {
+        guard !cb.isEmpty else { return }
+        let js = "window.__blecb && window.__blecb('\(cb)', true, \(jsLit(obj)));"
+        eval(js)
+    }
+
+    private func fail(_ cb: String, _ msg: String) {
+        guard !cb.isEmpty else { return }
+        let js = "window.__blecb && window.__blecb('\(cb)', false, \(jsLit(["errMsg": msg])));"
+        eval(js)
+    }
+
+    private func event(_ type: String, _ obj: [String: Any]) {
+        eval("window.__bleev && window.__bleev('\(type)', \(jsLit(obj)));")
+    }
+
+    // MARK: - CBCentralManagerDelegate
+
+    func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        event("adapter", ["available": central.state == .poweredOn, "enabled": central.state == .poweredOn])
+    }
+
+    func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
+                        advertisementData: [String: Any], rssi RSSI: NSNumber) {
+        let id = peripheral.identifier.uuidString.uppercased()
+        devices[id] = peripheral
+        var name = peripheral.name ?? ""
+        if name.isEmpty, let ln = advertisementData[CBAdvertisementDataLocalNameKey] as? String { name = ln }
+        var uuids: [String] = []
+        if let list = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] {
+            uuids = list.map { full($0) }
+        }
+        let o: [String: Any] = [
+            "deviceId": id,
+            "name": name,
+            "localName": (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? "",
+            "RSSI": RSSI.intValue,
+            "advertisServiceUUIDs": uuids
+        ]
+        found[id] = o
+        event("found", o)
+    }
+
+    func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        conn = peripheral
+        connId = peripheral.identifier.uuidString.uppercased()
+        peripheral.delegate = self
+        event("state", ["deviceId": connId, "connected": true])
+        UserDefaults.standard.set(connId, forKey: "kc_ble_last")
+        for c in waitConnect { ok(c, [:]) }
+        waitConnect.removeAll()
+        peripheral.discoverServices(nil)
+    }
+
+    func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        event("state", ["deviceId": peripheral.identifier.uuidString.uppercased(), "connected": false])
+        for c in waitConnect { fail(c, "连不上（" + (error?.localizedDescription ?? "未知") + "）") }
+        waitConnect.removeAll()
+        conn = nil; connId = ""
+    }
+
+    func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        event("state", ["deviceId": peripheral.identifier.uuidString.uppercased(), "connected": false])
+        if !waitConnect.isEmpty {
+            for c in waitConnect { fail(c, "连接断开了（" + (error?.localizedDescription ?? "") + "）") }
+            waitConnect.removeAll()
+        }
+        if conn?.identifier == peripheral.identifier { conn = nil; connId = "" }
+        writingNow = false
+        writeQ.removeAll()
+    }
+
+    // MARK: - CBPeripheralDelegate
+
+    func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        var list: [[String: Any]] = []
+        for s in peripheral.services ?? [] {
+            list.append(["uuid": full(s.uuid), "isPrimary": true])
+        }
+        for c in waitSvc { ok(c, ["list": list]) }
+        waitSvc.removeAll()
+        if let first = peripheral.services?.first {
+            peripheral.discoverCharacteristics(nil, for: first)
+        }
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        let key = full(service.uuid)
+        var list: [[String: Any]] = []
+        for c in service.characteristics ?? [] {
+            let p = c.properties
+            list.append([
+                "uuid": full(c.uuid),
+                "properties": [
+                    "write": p.contains(.write),
+                    "writeNoResponse": p.contains(.writeWithoutResponse),
+                    "read": p.contains(.read),
+                    "notify": p.contains(.notify),
+                    "indicate": p.contains(.indicate)
+                ]
+            ])
+        }
+        if let cb = waitChars[key] { ok(cb, ["list": list]); waitChars.removeValue(forKey: key) }
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard writingNow else { return }
+        let cb = waitWrite
+        waitWrite = ""
+        writingNow = false
+        if let e = error { fail(cb, e.localizedDescription) } else { ok(cb, [:]) }
+        pump()
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
+        guard !waitNotify.isEmpty else { return }
+        let cb = waitNotify; waitNotify = ""
+        if let e = error { fail(cb, e.localizedDescription) } else { ok(cb, [:]) }
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard error == nil, let d = characteristic.value else { return }
+        let svc = characteristic.service.map { full($0.uuid) } ?? ""
+        event("value", [
+            "deviceId": peripheral.identifier.uuidString.uppercased(),
+            "serviceId": svc,
+            "characteristicId": full(characteristic.uuid),
+            "value": d.hexUpper
+        ])
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didReadRSSI RSSI: NSNumber, error: Error?) {
+        guard !waitRssi.isEmpty else { return }
+        let c = waitRssi.removeFirst()
+        ok(c, ["rssi": RSSI.intValue])
+    }
+}
+
+extension Data {
+    init?(hexString: String) {
+        let s = hexString.filter { $0.isHexDigit }
+        guard s.count % 2 == 0 else { return nil }
+        var d = Data(capacity: s.count / 2)
+        var i = s.startIndex
+        while i < s.endIndex {
+            let j = s.index(i, offsetBy: 2)
+            guard let b = UInt8(s[i..<j], radix: 16) else { return nil }
+            d.append(b)
+            i = j
+        }
+        self = d
+    }
+
+    var hexUpper: String { map { String(format: "%02X", $0) }.joined() }
+}

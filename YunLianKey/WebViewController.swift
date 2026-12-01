@@ -20,8 +20,9 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         let content = WKUserContentController()
         content.add(self, name: "iosHttp")
         content.add(self, name: "kcNotify")
-        // 通知桥：网页里的 KCNotify 对象在文档开始就挂上，避免页面判断成「没有通知能力」
-        content.addUserScript(WKUserScript(source: WebViewController.kcNotifyJS,
+        content.add(self, name: "kcBle")
+        // 通知桥 + 蓝牙桥：网页里的 KCNotify / AndroidBle 在文档开始就挂上，避免页面判断成「没有能力」
+        content.addUserScript(WKUserScript(source: WebViewController.kcNotifyJS + "\n" + WebViewController.kcBleJS,
                                            injectionTime: .atDocumentStart,
                                            forMainFrameOnly: true))
         config.userContentController = content
@@ -39,6 +40,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
 
         loadIndex()
         KCNotify.shared.attach(webView)
+        KCBluetooth.shared.attach(webView)
     }
 
     private func loadIndex() {
@@ -106,10 +108,36 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     })();
     """
 
+    /// 注入网页的蓝牙桥：名字与安卓的 AndroidBle 一致，签名 call(action, argJSON, cbId)
+    static let kcBleJS = """
+    (function(){
+      if (window.AndroidBle) return;
+      window.AndroidBle = {
+        call: function(action, arg, cb){
+          try {
+            window.webkit.messageHandlers.kcBle.postMessage({
+              action: String(action || ''),
+              arg: (arg === undefined || arg === null) ? '{}' : String(arg),
+              cb: String(cb || '')
+            });
+          } catch (e) {}
+        }
+      };
+    })();
+    """
+
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage) {
         if message.name == "kcNotify" {
             if let body = message.body as? [String: Any] { KCNotify.shared.handle(body) }
+            return
+        }
+        if message.name == "kcBle" {
+            if let body = message.body as? [String: Any] {
+                KCBluetooth.shared.handle(action: body["action"] as? String ?? "",
+                                          argJSON: body["arg"] as? String ?? "{}",
+                                          cb: body["cb"] as? String ?? "")
+            }
             return
         }
         guard message.name == "iosHttp",

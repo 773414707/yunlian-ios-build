@@ -51,6 +51,10 @@
 	<string>用于语音控制车辆功能</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>用于上传车辆相关图片</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>bluetooth-central</string>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>
