@@ -3,7 +3,7 @@
   'use strict';
   var api = window.api, ble = window.ble;
   var root = document.getElementById('root');
-  var APP_VER = '1.0.1064';   // 三端统一版本号：发版时同步改这里
+  var APP_VER = '1.0.1065';   // 三端统一版本号：发版时同步改这里
   var cur = '';
   // 页面导航栈：返回键/侧滑一律回上一级，不再一律跳首页
   var navStack = [];
@@ -1291,6 +1291,7 @@
       setBleOnly(false);
       await api.login(a, p);
       wx.setStorageSync('kc_last_account', a);
+      try { acctRemember(a, p); } catch (e) {}
       try {
         var keep = document.getElementById('save');
         var saveOn = keep && keep.checked;
@@ -1705,6 +1706,93 @@
     });
   }
 
+  // ---------- 本机账号本：记录登录过的账号，切换时免密 ----------
+  var ACCT_KEY = 'kc_accounts';
+  function b64e(x) { try { return 'b64:' + btoa(unescape(encodeURIComponent(String(x)))); } catch (e) { return 'raw:' + String(x); } }
+  function b64d(x) {
+    x = String(x || '');
+    if (x.indexOf('b64:') === 0) { try { return decodeURIComponent(escape(atob(x.slice(4)))); } catch (e) { return ''; } }
+    if (x.indexOf('raw:') === 0) return x.slice(4);
+    if (/^[0-9a-fA-F]+$/.test(x) && x.length % 2 === 0) {   // bundle 里那套 hex 混淆
+      var o = '';
+      for (var i = 0; i + 1 < x.length; i += 2) o += String.fromCharCode(parseInt(x.substr(i, 2), 16) ^ 0x5a);
+      return o;
+    }
+    return '';
+  }
+  function acctBook() {
+    var a = null;
+    try { a = wx.getStorageSync(ACCT_KEY); } catch (e) {}
+    if (typeof a === 'string') { try { a = JSON.parse(a); } catch (e) { a = null; } }
+    if (!a || typeof a !== 'object' || a instanceof Array) a = {};
+    return a;
+  }
+  function acctList() {
+    var b = acctBook();
+    var out = [];
+    function push(name, pwd, ssk, uid, tid, at) {
+      if (!name) return;
+      for (var i = 0; i < out.length; i++) if (out[i].name === name) {
+        if (!out[i].pwd && pwd) out[i].pwd = pwd;
+        return;
+      }
+      out.push({ name: String(name), pwd: pwd || '', ssk: ssk || '', uid: uid || '', tid: tid || '', at: at || 0 });
+    }
+    try {
+      (window.KCAcct && window.KCAcct.list ? window.KCAcct.list() : []).forEach(function (x) {
+        push(x.name, x.pwd, x.ssk, x.uid, x.tid, x.at);
+      });
+    } catch (e) {}
+    Object.keys(b).forEach(function (n) {
+      var o = b[n] || {};
+      push(n, b64d(o.p), o.ssk, o.uid, o.tid, o.at);
+    });
+    var cur = api.getSession() || {};
+    push(cur.name || cur.uid, '', cur.ssk, cur.uid, cur.tid, Date.now());
+    return out.sort(function (x, y) { return (y.at || 0) - (x.at || 0); });
+  }
+  function acctRemember(name, pwd) {
+    if (!name) return;
+    try {
+      var st = api.getSession() || {};
+      var b = acctBook();
+      var old = b[name] || {};
+      b[name] = {
+        uid: st.uid || old.uid || '', tid: st.tid || old.tid || '',
+        ssk: st.ssk || old.ssk || '', at: Date.now(),
+        p: pwd ? b64e(pwd) : (old.p || '')
+      };
+      wx.setStorageSync(ACCT_KEY, b);
+    } catch (e) {}
+  }
+  function acctSwitch(a) {
+    wx.showLoading({ title: '切换中…', mask: true });
+    var pwdOk = a.pwd ? api.login(a.name, a.pwd) : Promise.reject(new Error('no-pwd'));
+    return pwdOk.then(function () {
+      acctRemember(a.name, a.pwd);
+      return null;
+    }).catch(function () {
+      var KC = window.KCAcct;
+      if (KC && KC.switch) return KC.switch(a.name).then(function (r) { if (!r) throw new Error('no-session'); });
+      throw new Error('no-pwd');
+    }).then(function () {
+      wx.hideLoading();
+      try { api.fetchStatus(true).catch(function () {}); } catch (e) {}
+      wx.showToast({ title: '已切到 ' + a.name, icon: 'success' });
+      setTimeout(function () { go('home'); }, 300);
+    }).catch(function () {
+      wx.hideLoading();
+      try { wx.setStorageSync('kc_last_account', a.name); } catch (e) {}
+      try { api.clearAuto(); } catch (e) {}
+      wx.showModal({
+        title: '这个账号要输一次密码',
+        content: '本机没存它的密码，先登一次，之后就点一下就能切。',
+        showCancel: true, confirmText: '去登录',
+        success: function (r) { if (r.confirm) go('login'); }
+      });
+    });
+  }
+
   // ---------- 指令通道：蓝牙连着就走本地 BLE，绝不再落到 www.zxy268.com ----------
   // 以前是 bt.connected && bt.ready 才走蓝牙，握手没成 / 链路掉了就掉进网络分支，
   // 免登录蓝牙模式下根本没有会话，wx.request 必然报 “Unable to resolve host”。
@@ -1758,8 +1846,16 @@
       );
       if (!ok) return;
     }
-    // 车窗要按"开/关"选一下，不能固定只升窗
+    // 车窗要按"开/关"选一下，不能固定只升窗；没启动发动机不给点
     if (k === 'window') {
+      if (eng !== true && !(eng === '1' || (api.liveCar() || {}).eng === '1')) {
+        wx.showModal({
+          title: '请先启动车辆',
+          content: '车窗只能在发动机启动后才能控制。先点“启动”，等车着起来再操作车窗。',
+          showCancel: false, confirmText: '知道了'
+        });
+        return;
+      }
       var pick = await pickWin(winOpened());
       if (!pick) return;
       var wkey = pick === 'open' ? 'windowOpen' : 'windowClose';
@@ -5284,7 +5380,7 @@
   // ---------------- 切换账号 ----------------
   function viewAccounts() {
     var KC = window.KCAcct || null;
-    var list = (KC && KC.list) ? KC.list() : [];
+    var list = acctList();
     var curName = (KC && KC.current) ? String(KC.current() || '') : '';
     var rows = list.length ? list.map(function (a) {
       var on = a.name === curName;
@@ -5301,21 +5397,10 @@
       el.addEventListener('click', function () {
         var name = el.getAttribute('data-ac');
         if (name === curName) { wx.showToast({ title: '已经是当前账号', icon: 'none' }); return; }
-        if (!KC || !KC.switch) return;
-        wx.showLoading({ title: '切换中…', mask: true });
-        Promise.resolve(KC.switch(name)).then(function () {
-          wx.hideLoading();
-          try { api.fetchStatus().catch(function () {}); } catch (e) {}
-          wx.showToast({ title: '已切到 ' + name, icon: 'success' });
-          setTimeout(function () { go('home'); }, 260);
-        }).catch(function (e) {
-          wx.hideLoading();
-          wx.showModal({
-            title: '切换失败',
-            content: (e && (e.message || e.errMsg)) || '这个账号要重新输一次密码，点“登录其他账号”',
-            showCancel: false
-          });
-        });
+        var one = null;
+        for (var i = 0; i < list.length; i++) if (list[i].name === name) one = list[i];
+        if (!one) return;
+        acctSwitch(one);
       });
     });
     document.getElementById('acNew').addEventListener('click', function () {
