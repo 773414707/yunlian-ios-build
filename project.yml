@@ -30,7 +30,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.kongche.app
         PRODUCT_NAME: YunLianKey
         INFOPLIST_FILE: YunLianKey/Info.plist
-        MARKETING_VERSION: "1.0.1065"
+        MARKETING_VERSION: "1.0.1066"
         CURRENT_PROJECT_VERSION: "1067"
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_IDENTITY: ""

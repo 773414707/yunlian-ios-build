@@ -3,12 +3,15 @@
   'use strict';
   var api = window.api, ble = window.ble;
   var root = document.getElementById('root');
-  var APP_VER = '1.0.1065';   // 三端统一版本号：发版时同步改这里
+  var APP_VER = '1.0.1066';   // 三端统一版本号：发版时同步改这里
   var cur = '';
   // 页面导航栈：返回键/侧滑一律回上一级，不再一律跳首页
   var navStack = [];
   var timer = null;
-  var ac = { on: false, temp: 22, fan: 0, acOn: false, autoOn: false, cycleOn: false, ready: false };
+  // want*：刚下发的目标值。车机执行要几十秒，这段时间里回读的还是旧帧，
+  // 不能拿旧帧回写，否则数字会“点了跳一下再被打回原来的”，看起来就是反应慢。
+  var ac = { on: false, temp: 22, fan: 0, acOn: false, autoOn: false, cycleOn: false,
+             ready: false, boost: '', wantT: null, wantF: null, holdUntil: 0 };
   var busy = false;
 
   var THEMES = [
@@ -2671,14 +2674,24 @@
       var a = null;
       try { a = api.readAirP ? await api.readAirP() : (api.readAir ? api.readAir() : null); } catch (e) {}
       acEngOff = (acLiveEng() === '0');
-      if (a && (!ac.holdUntil || Date.now() > ac.holdUntil)) {
-        if (typeof a.temp === 'number' && a.temp >= 16) ac.temp = a.temp;
-        if (typeof a.fan === 'number' && a.fan > 0) ac.fan = a.fan;
+      // 刚下发完的保护期里，回读的往往还是车机执行前的旧帧：
+      // 只有回读值已经跟目标对上，才提前解除保护；否则一律以页面上用户刚点的值为准。
+      var holding = !!ac.holdUntil && Date.now() < ac.holdUntil;
+      if (a) {
+        if (typeof a.temp === 'number' && a.temp >= 16) {
+          if (ac.wantT !== null && a.temp === ac.wantT) ac.wantT = null;
+          if (!holding || ac.wantT === null) ac.temp = a.temp;
+        }
+        if (typeof a.fan === 'number' && a.fan > 0) {
+          if (ac.wantF !== null && a.fan === ac.wantF) ac.wantF = null;
+          if (!holding || ac.wantF === null) ac.fan = a.fan;
+        }
         if (typeof a.sw === 'boolean') ac.on = a.sw;
         if (typeof a.ac === 'boolean') ac.acOn = a.ac;
         if (typeof a.auto === 'boolean') ac.autoOn = a.auto;
         if (typeof a.cycle === 'boolean') ac.cycleOn = a.cycle;
       }
+      if (!holding || (ac.wantT === null && ac.wantF === null)) ac.boost = '';
     } catch (e) {}
     acSyncBusy = false;
     if (cur === 'ac') repaintAc();
@@ -2719,7 +2732,7 @@
         '<div class="ac-row' + (dimAll ? ' dim' : '') + '">' +
           '<div class="ac-rnd" data-a="t-">−</div>' +
           '<div class="ac-mid"><div class="ac-num' + (dimAll ? ' off' : '') + '">' + ac.temp + '<em>℃</em></div>' +
-          '<div class="ac-lbl">空调温度</div></div>' +
+          '<div class="ac-lbl">' + (ac.boost === 'hot' ? '极速升温中' : (ac.boost === 'cold' ? '极速降温中' : '空调温度')) + '</div></div>' +
           '<div class="ac-rnd" data-a="t+">＋</div>' +
         '</div>' +
         '<div class="ac-row sm' + (dimAll ? ' dim' : '') + '">' +
@@ -2736,7 +2749,9 @@
           act('cold', 'snow.png', '极速降温', false) +
           act('cycle', ac.cycleOn ? 'cycle_in.png' : 'cycle_out.png', ac.cycleOn ? '内循环' : '外循环', ac.cycleOn) +
         '</div>' +
-        '<div class="ac-note">下发后车机执行要几十秒，别连着猛点</div>' +
+        '<div class="ac-note">' + ((ac.holdUntil && Date.now() < ac.holdUntil)
+          ? '指令已下发，车机执行中（约 30～60 秒），执行完会自己跟回来'
+          : '下发后车机执行要几十秒，别连着猛点') + '</div>' +
       '</div></div>';
 
     root.querySelectorAll('[data-a]').forEach(function (b) {
@@ -2775,20 +2790,39 @@
       return;
     }
     busy = true;
-    ac.holdUntil = Date.now() + 8000;
+    // 车机执行要几十秒：保护期给到 45 秒，这段时间页面认用户刚点的目标值，
+    // 回读值一旦跟目标对上就提前解除（逻辑在 syncAc 里）。原来只护 8 秒，
+    // 8 秒后旧帧一回写，数字就被打回原样，看上去像"点了半天才动/又跳回去"。
+    ac.holdUntil = Date.now() + 45000;
     var p = null;
     try {
-      if (a === 'power') { p = api.acPower(!ac.on); ac.on = !ac.on; }
+      if (a === 'power') {
+        ac.on = !ac.on;
+        p = api.acPower(ac.on);
+        // 开空调后车机套用它自己的记忆设定，温度风量先沿用最后真实值，别留横杠
+        ac.wantT = null; ac.wantF = null; ac.boost = '';
+      }
       else if (a === 't-' || a === 't+') {
         ac.temp = Math.max(18, Math.min(31, ac.temp + (a === 't+' ? 1 : -1)));
+        ac.wantT = ac.temp; ac.boost = '';
         p = api.acTemp(ac.temp);
-      } else if (a === 'f-') { ac.fan = Math.max(0, ac.fan - 1); p = api.acFan(ac.fan || 1); }
-      else if (a === 'f+') { ac.fan = Math.min(7, ac.fan + 1); p = api.acFan(ac.fan); }
+      } else if (a === 'f-') { ac.fan = Math.max(1, ac.fan - 1); ac.wantF = ac.fan; ac.boost = ''; p = api.acFan(ac.fan); }
+      else if (a === 'f+') { ac.fan = Math.min(7, ac.fan + 1); ac.wantF = ac.fan; ac.boost = ''; p = api.acFan(ac.fan); }
       else if (a === 'ac') { p = api.acAc(!ac.acOn); ac.acOn = !ac.acOn; }
       else if (a === 'auto') { p = api.acAuto(!ac.autoOn); ac.autoOn = !ac.autoOn; }
       else if (a === 'cycle') { p = api.acCycle(!ac.cycleOn); ac.cycleOn = !ac.cycleOn; }
-      else if (a === 'cold') { p = api.acBoost(false); }
-      else if (a === 'hot') { p = api.acBoost(true); }
+      else if (a === 'hot' || a === 'cold') {
+        var hot = (a === 'hot');
+        // 极速升温/降温：车机执行就是把温度打到上限/下限、风量拉满。
+        // 以前这里只发指令、不动页面状态，所以点了温度风量数字一动不动。
+        ac.temp = hot ? 32 : 16;
+        ac.fan = 7;
+        ac.wantT = ac.temp;
+        ac.wantF = ac.fan;
+        ac.boost = hot ? 'hot' : 'cold';
+        ac.on = true;
+        p = api.acBoost(hot);
+      }
 
       viewAc();
       if (p) {
