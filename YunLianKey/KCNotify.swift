@@ -1,0 +1,381 @@
+import Foundation
+import UIKit
+import UserNotifications
+import WebKit
+
+/// iOS 版状态通知：把网页侧的「状态通知」设置接到系统本地通知上。
+/// 说明：iOS 不允许第三方 App 常驻后台轮询，所以熄火巡查只在 App 前台（以及退后台后的几十秒宽限期内）进行，
+/// 熄火后彻底退出 App 的情况收不到——这是系统限制，不是开关问题。
+final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
+
+    static let shared = KCNotify()
+
+    private let d = UserDefaults.standard
+    private var tick: Timer?
+    private var bgTask: UIBackgroundTaskIdentifier = .invalid
+    private weak var webView: WKWebView?
+    private var checking = false
+    private var lastGuardAt: TimeInterval = 0
+
+    // MARK: - 与网页握手
+
+    func attach(_ web: WKWebView) {
+        webView = web
+        UNUserNotificationCenter.current().delegate = self
+        refreshPerm { _, _ in }
+    }
+
+    func handle(_ body: [String: Any]) {
+        let m = (body["m"] as? String) ?? ""
+        let a = (body["a"] as? String) ?? ""
+        switch m {
+        case "askNotif":  askNotif()
+        case "askBattery": askNotif()           // iOS 无电池优化白名单，等同再确认一次授权
+        case "test":      test()
+        case "start":     start(a)
+        case "stop":      stop()
+        case "setStable": d.set(a == "1", forKey: "kcStable")
+        case "push":      break                  // 卡片数据，iOS 小组件未接入，先忽略
+        case "mtSet":     d.set(a, forKey: "kcMaint")
+        case "widgetCfg": break
+        case "pickCarPhoto": break
+        default: break
+        }
+        pushState()
+    }
+
+    /// 把内核状态写回网页，供 viewNotify 渲染「后台守护：运行中 / 未运行」
+    private func pushState() {
+        let running = (tick != nil)
+        let perm = d.bool(forKey: "kcPermOn")
+        let js = "window.__kcSet && window.__kcSet('state','\(running ? "on" : "off")');" +
+                 "window.__kcSet && window.__kcSet('perm', \(perm ? "true" : "false"));" +
+                 "window.__kcSet && window.__kcSet('stable', \(d.bool(forKey: "kcStable") ? "true" : "false"));"
+        DispatchQueue.main.async { [weak self] in
+            self?.webView?.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+
+    // MARK: - 权限
+
+    private func refreshPerm(_ done: @escaping (Bool, Bool) -> Void) {
+        UNUserNotificationCenter.current().getNotificationSettings { s in
+            let on = (s.authorizationStatus == .authorized || s.authorizationStatus == .provisional)
+            DispatchQueue.main.async {
+                self.d.set(on, forKey: "kcPermOn")
+                done(on, s.authorizationStatus == .denied)
+                self.pushState()
+                self.webView?.evaluateJavaScript("window.__permBack && window.__permBack();", completionHandler: nil)
+            }
+        }
+    }
+
+    func askNotif() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { ok, _ in
+            DispatchQueue.main.async {
+                self.d.set(ok, forKey: "kcPermOn")
+                if !ok {
+                    // 被拒过就只能去系统设置里开
+                    if let u = URL(string: UIApplication.openSettingsURLString) {
+                        UIApplication.shared.open(u)
+                    }
+                }
+                self.pushState()
+                self.webView?.evaluateJavaScript("window.__permBack && window.__permBack();", completionHandler: nil)
+            }
+        }
+    }
+
+    /// 授权状态给网页（notifOn）
+    func permOn() -> Bool { d.bool(forKey: "kcPermOn") }
+
+    // MARK: - 发通知
+
+    private func fire(_ title: String, _ body: String) {
+        let c = UNMutableNotificationContent()
+        c.title = title
+        c.body = body
+        c.sound = .default
+        let req = UNNotificationRequest(identifier: "kc-" + UUID().uuidString, content: c, trigger: nil)
+        UNUserNotificationCenter.current().add(req, withCompletionHandler: nil)
+    }
+
+    func test() {
+        fire("云联数字钥匙", "这是一条测试通知：能收到说明通知已经通了。")
+    }
+
+    /// 前台也弹横幅（iOS 默认前台不显示）
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        if #available(iOS 14.0, *) { completionHandler([.banner, .sound, .list]) }
+        else { completionHandler([.alert, .sound]) }
+    }
+
+    // MARK: - 守护
+
+    func start(_ json: String) {
+        guard let data = json.data(using: .utf8),
+              let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+        d.set(o["base"] as? String ?? "https://www.zxy268.com/wxapp/do", forKey: "kcBase")
+        d.set(o["ssk"] as? String ?? "", forKey: "kcSsk")
+        d.set(o["uid"] as? String ?? "00000000", forKey: "kcUid")
+        d.set(o["tid"] as? String ?? "", forKey: "kcTid")
+        d.set(o["plate"] as? String ?? "", forKey: "kcPlate")
+        d.set(o["interval"] as? Int ?? 60, forKey: "kcIv")
+        d.set(o["wait"] as? Int ?? 60, forKey: "kcWait")
+        d.set(o["voltMin"] as? Int ?? 120, forKey: "kcVolt")
+        d.set(o["lockgap"] as? Int ?? 10, forKey: "kcLockGap")
+        d.set(o["alerts"] as? Int ?? 1, forKey: "kcAlerts")
+        var items: [String] = []
+        if let arr = o["items"] as? [Any] {
+            for x in arr { if let s = x as? String { items.append(s) } }
+        }
+        d.set(items, forKey: "kcItems")
+        reschedule()
+        pushState()
+    }
+
+    func stop() {
+        tick?.invalidate()
+        tick = nil
+        endBg()
+        pushState()
+    }
+
+    private func reschedule() {
+        tick?.invalidate()
+        tick = nil
+        guard !d.string(forKey: "kcSsk").isEmpty, !d.string(forKey: "kcTid").isEmpty else { pushState(); return }
+        let iv = max(30, d.integer(forKey: "kcIv"))
+        let t = Timer(timeInterval: TimeInterval(iv), repeats: true) { [weak self] _ in
+            self?.check()
+        }
+        RunLoop.main.add(t, forMode: .common)
+        tick = t
+        check()
+    }
+
+    /// 退后台时申请一段宽限期，让巡查多活一会儿（最长约 30 秒，系统说了算）
+    func didEnterBackground() {
+        guard tick != nil, bgTask == .invalid else { return }
+        bgTask = UIApplication.shared.beginBackgroundTask(withName: "kcGuard") { [weak self] in
+            self?.endBg()
+        }
+    }
+
+    func willEnterForeground() {
+        endBg()
+        if tick != nil { check() }
+        pushState()
+    }
+
+    private func endBg() {
+        if bgTask != .invalid {
+            UIApplication.shared.endBackgroundTask(bgTask)
+            bgTask = .invalid
+        }
+    }
+
+    // MARK: - 查一次车况
+
+    private func check() {
+        guard !checking else { return }
+        let ssk = d.string(forKey: "kcSsk") ?? ""
+        let tid = d.string(forKey: "kcTid") ?? ""
+        guard !ssk.isEmpty, !tid.isEmpty else { return }
+        checking = true
+        post(d.string(forKey: "kcBase") ?? "https://www.zxy268.com/wxapp/do", body(tid: tid, ssk: ssk, uid: d.string(forKey: "kcUid") ?? "00000000")) { [weak self] raw in
+            guard let self = self else { return }
+            self.checking = false
+            self.evaluate(raw)
+        }
+    }
+
+    private func body(tid: String, ssk: String, uid: String) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyyMMdd"
+        let t = DateFormatter()
+        t.locale = Locale(identifier: "en_US_POSIX")
+        t.dateFormat = "HHmmss"
+        let rnd = String(Int.random(in: 10000...99999))
+        let head: [String: String] = [
+            "code": "20101010", "consumer_ssn": uid + rnd,
+            "trans_date": f.string(from: Date()), "trans_time": t.string(from: Date()),
+            "build_make": "ios", "distribute": "whkc", "build_model": "ios-app",
+            "build_release": "1.0.0", "chnl": "ios", "ver": "1.0"
+        ]
+        let app: [String: String] = ["ssk": ssk, "uid": uid, "lang": "cn", "tid": tid, "ver": "1.0"]
+        let b: [String: String] = ["tid": tid, "ssk": ssk, "uid": uid]
+        let root: [String: Any] = ["sys_head": head, "app_head": app, "body": b]
+        if let data = try? JSONSerialization.data(withJSONObject: root),
+           let s = String(data: data, encoding: .utf8) { return s }
+        return "{}"
+    }
+
+    private func post(_ urlStr: String, _ payload: String, done: @escaping (String) -> Void) {
+        guard let url = URL(string: urlStr) else { done(""); return }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        req.httpMethod = "POST"
+        req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        req.httpBody = payload.data(using: .utf8)
+        URLSession.shared.dataTask(with: req) { data, _, _ in
+            let s = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            DispatchQueue.main.async { done(s) }
+        }.resume()
+    }
+
+    // MARK: - 判定（与安卓侧同一套规则）
+
+    private func evaluate(_ raw: String) {
+        guard let data = raw.data(using: .utf8),
+              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let body = root["body"] as? [String: Any] else { return }
+        let tid = d.string(forKey: "kcTid") ?? ""
+        var rows: [[String: Any]] = []
+        if let a = body["rows"] as? [[String: Any]] { rows = a }
+        else if let a2 = body["dev"] as? [[String: Any]] { rows = a2 }
+        guard !rows.isEmpty else { return }
+        var row = rows[0]
+        for r in rows { if (r["tid"] as? String ?? "") == tid { row = r; break } }
+
+        var lloc: [String: Any] = [:]
+        if let l = row["lloc"] as? [String: Any] { lloc = l }
+        else if let ls = row["lloc"] as? String, let ld = ls.data(using: .utf8),
+                let j = (try? JSONSerialization.jsonObject(with: ld)) as? [String: Any] { lloc = j }
+        guard !lloc.isEmpty else { return }
+
+        let vst = lloc["vst"] as? String ?? ""
+        var volt = (lloc["volt"] as? NSNumber)?.doubleValue ?? 0
+        var sdt = lloc["sdt"] as? String ?? ""
+        if sdt.isEmpty { sdt = lloc["tdt"] as? String ?? "" }
+
+        // 熄火判定：vst 第 3 字节 0x18（ACC / 发动机）都灭
+        var b2v = -1
+        if vst.count >= 6, let v = Int(vst.dropFirst(4).prefix(2), radix: 16) { b2v = v }
+        let engineOff = (b2v >= 0 && (b2v & 0x18) == 0)
+        guard engineOff else {
+            d.set(0.0, forKey: "kcOffAt")
+            d.set("", forKey: "kcLastSig")
+            return
+        }
+
+        let now = Date().timeIntervalSince1970
+        let sdtT = KCNotify.parseTime(sdt)
+        var offAt = d.double(forKey: "kcOffAt")
+        var offSdt = d.double(forKey: "kcOffSdt")
+        if offAt == 0 {
+            offAt = (sdtT > 0 && sdtT <= now) ? sdtT : now
+            d.set(offAt, forKey: "kcOffAt")
+            d.set(sdtT, forKey: "kcOffSdt")
+            d.set("", forKey: "kcLastSig")
+            return
+        }
+        let wait = TimeInterval(max(30, d.integer(forKey: "kcWait")))
+        if now - offAt < wait { return }
+        let fresh = (sdtT > 0 && offSdt > 0 && sdtT - offSdt >= 20)
+        if !fresh && (now - offAt < wait * 2) { return }
+        if fresh { d.set(sdtT, forKey: "kcOffSdt") }
+
+        var issues: [String] = []
+        var keys: [String] = []
+        if vst.count >= 16 {
+            let b0 = Int(vst.prefix(2), radix: 16) ?? 0
+            let b1 = Int(vst.dropFirst(2).prefix(2), radix: 16) ?? 0
+            var doors = ""
+            if b0 & 0x08 != 0 { doors += "左前门 " }
+            if b0 & 0x04 != 0 { doors += "右前门 " }
+            if b0 & 0x02 != 0 { doors += "左后门 " }
+            if b0 & 0x01 != 0 { doors += "右后门 " }
+            if !doors.isEmpty { issues.append("车门未关：" + doors.trimmingCharacters(in: .whitespaces)); keys.append("door") }
+            if b0 & 0x10 != 0 { issues.append("尾箱未关"); keys.append("trunk") }
+            if b1 & 0x08 != 0 { issues.append("车窗未关"); keys.append("win") }
+            if b1 & 0x10 != 0 { issues.append("天窗未关"); keys.append("top") }
+        }
+        if b2v >= 0 && (b2v & 0x20) == 0 { issues.append("车辆未锁，注意财物安全"); keys.append("lock") }
+        if volt > 40 { volt /= 10 }
+        if volt > 0 && volt < Double(d.integer(forKey: "kcVolt")) / 10.0 {
+            issues.append(String(format: "电瓶电压偏低 %.1fV", volt)); keys.append("volt")
+        }
+        if sdtT > 0 && now - sdtT > 1800 {
+            issues.append("车辆已 \(Int((now - sdtT) / 60)) 分钟没上报（可能停在地下/断电）"); keys.append("offline")
+        }
+
+        // 按开关过滤
+        let items = d.stringArray(forKey: "kcItems") ?? []
+        var i = issues.count - 1
+        while i >= 0 {
+            if !items.contains(keys[i]) { issues.remove(at: i); keys.remove(at: i) }
+            i -= 1
+        }
+
+        let sig = keys.joined(separator: "|")
+        let last = d.string(forKey: "kcLastSig") ?? ""
+        let lockIssue = keys.contains("lock")
+        var lockAt = d.double(forKey: "kcLockAlertAt")
+        if !lockIssue && lockAt != 0 { d.set(0.0, forKey: "kcLockAlertAt"); lockAt = 0 }
+        if lockIssue && lockAt == 0 && last.contains("lock") { d.set(now, forKey: "kcLockAlertAt"); lockAt = now }
+        let gap = Double(max(2, d.integer(forKey: "kcLockGap"))) * 60
+        let relock = lockIssue && lockAt > 0 && now - lockAt >= gap
+
+        if sig != last {
+            if issues.isEmpty { d.set(sig, forKey: "kcLastSig") }
+            if !issues.isEmpty && d.integer(forKey: "kcAlerts") == 1 {
+                d.set(sig, forKey: "kcLastSig")
+                if lockIssue { d.set(now, forKey: "kcLockAlertAt") }
+                let plate = d.string(forKey: "kcPlate") ?? ""
+                fire(plate.isEmpty ? "车辆提醒" : plate + " 提醒", issues.joined(separator: "；"))
+            }
+        } else if relock && d.integer(forKey: "kcAlerts") == 1 {
+            d.set(now, forKey: "kcLockAlertAt")
+            let plate = d.string(forKey: "kcPlate") ?? ""
+            fire(plate.isEmpty ? "车辆提醒" : plate + " 提醒", "车辆还是没锁，注意财物安全（\(Int(gap / 60)) 分钟提醒一次）")
+        }
+
+        // 保养到期（JS 写进来的「还剩百分之几」），一天最多一次
+        if let mt = d.string(forKey: "kcMaint"), !mt.isEmpty,
+           let md = mt.data(using: .utf8),
+           let j = (try? JSONSerialization.jsonObject(with: md)) as? [String: Any] {
+            if (j["on"] as? Int ?? 1) == 1, let arr = j["items"] as? [[String: Any]], !arr.isEmpty {
+                let day = f_day()
+                if (d.string(forKey: "kcMtDay") ?? "") != day {
+                    var parts: [String] = []
+                    for o in arr {
+                        let t = o["t"] as? String ?? ""
+                        let over = (o["o"] as? Int ?? 0) == 1
+                        let p = o["p"] as? Int ?? 0
+                        parts.append(t + (over ? "已超期" : "剩\(p)%"))
+                    }
+                    if !parts.isEmpty {
+                        d.set(day, forKey: "kcMtDay")
+                        let plate = d.string(forKey: "kcPlate") ?? ""
+                        fire((plate.isEmpty ? "" : plate + " ") + "保养提醒", parts.joined(separator: "；") + "，该安排保养了")
+                    }
+                }
+            }
+        }
+    }
+
+    private func f_day() -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyyMMdd"
+        return f.string(from: Date())
+    }
+
+    /// sdt 可能是 "2026-11-29 00:00:00" / 20261129000000 / 秒 / 毫秒
+    static func parseTime(_ s: String) -> TimeInterval {
+        let digits = s.filter { $0.isNumber }
+        if digits.count >= 14 {
+            let f = DateFormatter()
+            f.locale = Locale(identifier: "en_US_POSIX")
+            f.dateFormat = "yyyyMMddHHmmss"
+            f.timeZone = TimeZone(identifier: "Asia/Shanghai")
+            if let dt = f.date(from: String(digits.prefix(14))) { return dt.timeIntervalSince1970 }
+        }
+        if digits.count >= 13, let v = Double(String(digits.prefix(13))), v > 1_000_000_000_000 { return v / 1000 }
+        if digits.count >= 10, let v = Double(String(digits.prefix(10))), v > 1_000_000_000 { return v }
+        return 0
+    }
+}

@@ -19,6 +19,11 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         // 原生 HTTP 桥：跨域被拦时由 Swift 代发请求
         let content = WKUserContentController()
         content.add(self, name: "iosHttp")
+        content.add(self, name: "kcNotify")
+        // 通知桥：网页里的 KCNotify 对象在文档开始就挂上，避免页面判断成「没有通知能力」
+        content.addUserScript(WKUserScript(source: WebViewController.kcNotifyJS,
+                                           injectionTime: .atDocumentStart,
+                                           forMainFrameOnly: true))
         config.userContentController = content
 
         webView = WKWebView(frame: view.bounds, configuration: config)
@@ -33,6 +38,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         view.addSubview(webView)
 
         loadIndex()
+        KCNotify.shared.attach(webView)
     }
 
     private func loadIndex() {
@@ -70,8 +76,42 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
 
     // MARK: - 原生 HTTP 桥
 
+    /// 注入网页的通知桥，接口名与安卓侧 KCNotify 对齐
+    static let kcNotifyJS = """
+    (function(){
+      if (window.KCNotify) return;
+      var st = { state:'off', perm:false, stable:false, widget:false };
+      function post(m,a){
+        try { window.webkit.messageHandlers.kcNotify.postMessage({m:m, a:(a===undefined||a===null)?'':String(a)}); } catch(e){}
+      }
+      window.__kcSet = function(k,v){ st[k]=v; };
+      window.KCNotify = {
+        ok: function(){ return true; },
+        state: function(){ return st.state; },
+        notifOn: function(){ return !!st.perm; },
+        batteryOn: function(){ return true; },
+        stableOn: function(){ return !!st.stable; },
+        hasWidget: function(){ return !!st.widget; },
+        askNotif: function(){ post('askNotif'); },
+        askBattery: function(){ post('askBattery'); },
+        test: function(){ post('test'); },
+        start: function(j){ post('start', j); },
+        stop: function(){ post('stop'); },
+        setStable: function(b){ post('setStable', b?1:0); },
+        push: function(j){ post('push', j); },
+        mtSet: function(j){ post('mtSet', j); },
+        widgetCfg: function(j){ post('widgetCfg', j); },
+        pickCarPhoto: function(){ post('pickCarPhoto'); }
+      };
+    })();
+    """
+
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage) {
+        if message.name == "kcNotify" {
+            if let body = message.body as? [String: Any] { KCNotify.shared.handle(body) }
+            return
+        }
         guard message.name == "iosHttp",
               let body = message.body as? [String: Any],
               let id = body["id"] as? String,
