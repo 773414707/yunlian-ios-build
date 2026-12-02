@@ -39,6 +39,8 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSContactsUsageDescription</key>
+	<string>用于从通讯录选择联系人，分享数字钥匙</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>需要蓝牙连接车机，实现车辆解锁与控制</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>

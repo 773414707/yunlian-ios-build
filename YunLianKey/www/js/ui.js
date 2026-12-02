@@ -1306,13 +1306,124 @@
         if (saveOn) { wx.setStorageSync('kc_login_user', a); cfgSet('kc_wx_bind', '1'); }
       } catch (e) {}
       wx.showToast({ title: '登录成功', icon: 'success' });
+      // 关键：登录成功立刻把票据交给原生守护服务，否则桌面卡片永远是空的
+      // （以前只在进首页 600ms 时同步一次，那时可能还没登录，之后就一直断着）
+      try { syncNotifyGuard(); } catch (eN) {}
       try { await api.fetchStatus(true); } catch (e) {}
+      try { pushWidgetData(true); } catch (eP) {}
+      try { reportDiag('login'); } catch (eD) {}
       try { await api.getDevMeta(); } catch (e) {}
       go('home');
+      try { syncNotifyGuard(); } catch (eN2) {}
     } catch (e) {
       btn.disabled = false; btn.textContent = '登 录';
       wx.showModal({ title: '登录失败', content: (e && e.message) || '网络或账号有问题', showCancel: false });
     }
+  }
+
+  /** 首页功能大卡：照原厂「全部功能」的版式——两列、图标标题、状态、底部操作 */
+  var HM_BT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8.4 5.4l7.2 5.7-7.2 5.5V4.6l7.2 5.5"/></svg>';
+  var HM_HEART = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20s-7-4.4-7-9.2A4 4 0 0 1 12 8a4 4 0 0 1 7 2.8c0 4.8-7 9.2-7 9.2z"/></svg>';
+  var HM_WAVE = '<svg class="hm-wave" viewBox="0 0 100 44" preserveAspectRatio="none"><path d="M0 38L8 24L16 32L24 14L32 26L44 34L52 28L60 12L68 22L80 30L88 20L100 34V44H0Z" fill="rgba(46,199,201,.32)"/><path d="M0 38L8 24L16 32L24 14L32 26L44 34L52 28L60 12L68 22L80 30L88 20L100 34" fill="none" stroke="rgba(46,199,201,.55)" stroke-width="0.7"/></svg>';
+  /** 首页大卡：两列砖石，卡高不等（照原厂现在的样子） */
+  function hmc(k, ic, t, body, extra) {
+    var head = '<div class="hm-h">' +
+      (ic ? '<i class="hm-ic">' + ic + '</i>' : '') +
+      '<span class="hm-t">' + t + '</span>' + (extra || '') + '</div>';
+    return '<button class="hm-card" data-m="' + k + '">' + head + body + '</button>';
+  }
+  /** 线性描边图标（照着参考图的那种细线条风格，用 SVG 画，不依赖图片） */
+  var LINE_ICONS = {
+    lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5.2" y="10.4" width="13.6" height="9.6" rx="2.2"/><path d="M8.6 10.4V8.1a3.4 3.4 0 0 1 6.8 0v2.3"/><path d="M12 14.2v2.2"/></svg>',
+    trunk: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.6 15.2h16.8"/><path d="M5.2 15.2V11a2.2 2.2 0 0 1 2.2-2.2h9.2A2.2 2.2 0 0 1 18.8 11v4.2"/><circle cx="8" cy="18.2" r="1.7"/><circle cx="16" cy="18.2" r="1.7"/></svg>',
+    engine: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7.6"/><text x="12" y="13.4" text-anchor="middle" font-size="6" font-family="Helvetica,Arial" fill="currentColor" stroke="none">START</text></svg>',
+    window: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.4" y="7.2" width="17.2" height="9.6" rx="2.6"/><path d="M8.6 7.2v9.6M15.4 7.2v9.6"/></svg>',
+    horn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 9.8v4.4h2.9l5.3 3.9V5.9L7.1 9.8H4.2z"/><path d="M16.2 9.4a3.8 3.8 0 0 1 0 5.2"/></svg>',
+    key: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.4l6.6 3v4.2c0 4-2.6 6.9-6.6 9-4-2.1-6.6-5-6.6-9V6.4l6.6-3z"/><path d="M9.6 12.2l1.7 1.7 3.2-3.4"/></svg>',
+    air: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v5M12 15v5M4 12h5M15 12h5"/><path d="M6.6 6.6l3 3M14.4 14.4l3 3M17.4 6.6l-3 3M9.6 14.4l-3 3"/></svg>',
+    share: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9.2" cy="8.4" r="3.1"/><path d="M3.8 19.2c0-3.1 2.4-5.2 5.4-5.2s5.4 2.1 5.4 5.2"/><path d="M16.4 8.6a2.4 2.4 0 0 1 0 4.6"/><path d="M18 14.2c1.4.6 2.2 1.9 2.2 3.4"/></svg>',
+    status: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3.6" width="14" height="16.8" rx="2.4"/><path d="M8.4 8.4h7.2M8.4 12h7.2M8.4 15.6h4.4"/></svg>',
+    gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 3.6v2.2M12 18.2v2.2M3.6 12h2.2M18.2 12h2.2M6 6l1.6 1.6M16.4 16.4L18 18M18 6l-1.6 1.6M7.6 16.4L6 18"/></svg>',
+    chart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19h16"/><path d="M6 19V13M10.7 19V9M15.4 19v-4.6M20 19v-8"/></svg>',
+    power: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.8v7.4"/><path d="M7.2 6.6a6.6 6.6 0 1 0 9.6 0"/></svg>'
+  };
+
+  function washStateNow() {
+    try { return (api.washState ? api.washState() : null); } catch (e) { return null; }
+  }
+  function washLocalGet() {
+    var v = '';
+    try { v = String(wx.getStorageSync('kc_wash') || ''); } catch (e) {}
+    if (!v) { try { v = String(localStorage.getItem('kc_wash') || ''); } catch (e2) {} }
+    return v === '1';
+  }
+  function washLocalSet(on) {
+    try { wx.setStorageSync('kc_wash', on ? '1' : '0'); } catch (e) {}
+    try { localStorage.setItem('kc_wash', on ? '1' : '0'); } catch (e2) {}
+  }
+  function washOnNow() {
+    var b = washStateNow();
+    if (b === true) { washLocalSet(true); return true; }
+    return washLocalGet();
+  }
+
+  /** 洗车模式开关流程：首页不再放这张卡，统一从「数字钥匙」页进入 */
+  function washToggleFlow() {
+      var want = !washOnNow();
+      // 车机只在熄火状态接受 303143；着车时点它不会执行，直接拦住并提示先熄火
+      var lv0 = (api.liveCar ? api.liveCar() : {}) || {};
+      var bt0 = stateBits() || {};
+      var running = !!(on1(lv0.eng) || bt0.eng === '1');
+      if (want && running) {
+        wx.showModal({
+          title: '先熄火再开洗护模式',
+          content: '车辆还在启动状态，洗护模式打不开。\n先在首页点「熄火」，等车熄了再回来点这个卡片。',
+          showCancel: false
+        });
+        return;
+      }
+      confirmMid(
+        want ? '开启洗车模式' : '退出洗车模式',
+        want ? '开启后车门、尾箱可以随意开关，不会自动上锁，车随时能启动。'
+             : '退出后恢复自动上锁与报警。',
+        want ? '开启' : '退出').then(function (ok) {
+        if (!ok) return;
+        var st = bleSt();
+        if (bleOnly() && !st.connected) {
+          wx.showModal({ title: '蓝牙还没连上', content: '蓝牙模式下先连车机：点首页右上角的蓝牙图标连一下。', showCancel: false });
+          return;
+        }
+        if (bleOnly()) {
+          // 303143/303144 走的是车机在线通道，蓝牙 3A 里没有这条，别让用户干等
+          wx.showModal({ title: '洗车模式要联网下发', content: '这条指令只能走车机在线通道。现在是免登录蓝牙模式，登录账号（联网模式）下才能用。', showCancel: false });
+          return;
+        }
+        wx.showLoading({ title: '下发中…', mask: true });
+        var cutBefore = oilCutOn();
+        (api.washSet ? api.washSet(want) : Promise.reject(new Error('未支持'))).then(function (r) {
+          var good = !!(r && r.ok);
+          if (!good) throw new Error((r && r.sysHead && (r.sysHead.ret_msg || r.sysHead.ret_code)) || '车机没在线，指令没送到');
+          washLocalSet(want);
+          if (!want) {
+            wx.hideLoading();
+            wx.showModal({ title: '已退出洗车模式', content: '锁车与报警已恢复。', showCancel: false });
+            if (cur === 'home') viewHome();
+            return null;
+          }
+          // 原厂 303143 就是“进入洗车（修理厂）模式”：车机自己关掉自动上锁和报警、
+          // 允许随时启动。不再夹带解锁/通油这些我们自己加的动作。
+          wx.hideLoading();
+          wx.showModal({
+            title: '开洗车模式成功！',
+            content: '车门、尾箱可以随意开关，不会自动上锁，随时能启动。\n洗完到「数字钥匙 → 洗车模式」里点退出，恢复自动上锁和报警。',
+            showCancel: false
+          });
+          if (cur === 'home') viewHome(); else if (cur === 'ble') viewBle();
+        }).catch(function (e) {
+          wx.hideLoading();
+          wx.showModal({ title: '洗车模式没生效', content: (e && e.message) || '网络异常', showCancel: false });
+        });
+      });
   }
 
   // ---------------- 首页 ----------------
@@ -1323,16 +1434,8 @@
     { k: 'fence', t: '电子围栏', s: '进出范围报警', i: 'set_gpssw.png' },
     { k: 'status', t: '车况状态', s: '电压 · 门窗 · 续航', i: 'car_side.png' },
     { k: 'maint', t: '保养进度', s: '机油 · 易损件 里程', i: 'mt_oil.png' },
-    { k: 'notify', t: '状态通知', s: '车门/车窗/电压 提醒', i: 'icon_push.png' },
-    { k: 'widgetcfg', t: '桌面卡片设置', s: '显示内容 · 车模样式', i: 'grid.png' },
-    { k: 'vset', t: '车辆设置', s: '9 个功能开关', i: 'gear.png' },
-    { k: 'wincfg', t: '车窗配置', s: '这台车几块窗能升降', i: 'gear.png' },
     { k: 'track', t: '行驶轨迹', s: '查过去走过哪', i: 'q_sort.png' },
-    { k: 'carinfo', t: '车辆信息', s: '车牌 · VIN · SIM', i: 'grid.png' },
-    { k: 'share', t: '钥匙分享', s: '分享给亲友用车', i: 'ctrl_auth.png' },
-    { k: 'carmanage', t: '车辆管理', s: '换车 · 解绑', i: 'set_carmng.png' },
-    { k: 'help', t: '使用说明', s: '常见问题 · 排障', i: 'doc.png' },
-    { k: 'account', t: '我的账号', s: '退出 · 切换账号', i: 'set_auth.png' }
+    { k: 'share', t: '钥匙分享', s: '分享给亲友用车', i: 'ctrl_auth.png' }
   ];
 
   var _autoTryAt = 0;
@@ -1355,6 +1458,7 @@
   function viewHome() {
     homeAutoConnectOnce();
     setTimeout(function () { try { syncNotifyGuard(); } catch (e) {} }, 600);
+    setTimeout(function () { try { reportDiag('home'); } catch (e) {} }, 700);
     setTimeout(function () { try { syncMT(); } catch (e) {} }, 900);
     var d = (api.getStatus().data) || {};
     var live = api.liveCar() || {};
@@ -1406,93 +1510,14 @@
     var engOn = on1(live.eng) || !!(bits && bits.eng === '1');
   // 洗车模式：车机那位（urole 0x052）经常回不来，操作事实以本机记录为准，
   // 车机明确回了“开”就顺便把本机记录补成开，避免重装后显示错。
-  function washStateNow() {
-    try { return (api.washState ? api.washState() : null); } catch (e) { return null; }
-  }
-  function washLocalGet() {
-    var v = '';
-    try { v = String(wx.getStorageSync('kc_wash') || ''); } catch (e) {}
-    if (!v) { try { v = String(localStorage.getItem('kc_wash') || ''); } catch (e2) {} }
-    return v === '1';
-  }
-  function washLocalSet(on) {
-    try { wx.setStorageSync('kc_wash', on ? '1' : '0'); } catch (e) {}
-    try { localStorage.setItem('kc_wash', on ? '1' : '0'); } catch (e2) {}
-  }
-  function washOnNow() {
-    var b = washStateNow();
-    if (b === true) { washLocalSet(true); return true; }
-    return washLocalGet();
-  }
-
-  function bindWashCard() {
-    var wc = document.getElementById('washCard');
-    if (!wc) return;
-    wc.addEventListener('click', function () {
-      var want = !washOnNow();
-      // 车机只在熄火状态接受 303143；着车时点它不会执行，直接拦住并提示先熄火
-      var lv0 = (api.liveCar ? api.liveCar() : {}) || {};
-      var bt0 = stateBits() || {};
-      var running = !!(on1(lv0.eng) || bt0.eng === '1');
-      if (want && running) {
-        wx.showModal({
-          title: '先熄火再开洗护模式',
-          content: '车辆还在启动状态，洗护模式打不开。\n先在首页点「熄火」，等车熄了再回来点这个卡片。',
-          showCancel: false
-        });
-        return;
-      }
-      confirmMid(
-        want ? '开启洗车模式' : '退出洗车模式',
-        want ? '开启后车门、尾箱可以随意开关，不会自动上锁，车随时能启动。'
-             : '退出后恢复自动上锁与报警。',
-        want ? '开启' : '退出').then(function (ok) {
-        if (!ok) return;
-        var st = bleSt();
-        if (bleOnly() && !st.connected) {
-          wx.showModal({ title: '蓝牙还没连上', content: '蓝牙模式下先连车机：点首页右上角的蓝牙图标连一下。', showCancel: false });
-          return;
-        }
-        if (bleOnly()) {
-          // 303143/303144 走的是车机在线通道，蓝牙 3A 里没有这条，别让用户干等
-          wx.showModal({ title: '洗车模式要联网下发', content: '这条指令只能走车机在线通道。现在是免登录蓝牙模式，登录账号（联网模式）下才能用。', showCancel: false });
-          return;
-        }
-        wx.showLoading({ title: '下发中…', mask: true });
-        var cutBefore = oilCutOn();
-        (api.washSet ? api.washSet(want) : Promise.reject(new Error('未支持'))).then(function (r) {
-          var good = !!(r && r.ok);
-          if (!good) throw new Error((r && r.sysHead && (r.sysHead.ret_msg || r.sysHead.ret_code)) || '车机没在线，指令没送到');
-          washLocalSet(want);
-          if (!want) {
-            wx.hideLoading();
-            wx.showModal({ title: '已退出洗车模式', content: '锁车与报警已恢复。', showCancel: false });
-            if (cur === 'home') viewHome();
-            return null;
-          }
-          // 原厂 303143 就是“进入洗车（修理厂）模式”：车机自己关掉自动上锁和报警、
-          // 允许随时启动。不再夹带解锁/通油这些我们自己加的动作。
-          wx.hideLoading();
-          wx.showModal({
-            title: '开洗车模式成功！',
-            content: '车门、尾箱可以随意开关，不会自动上锁，随时能启动。\n洗完点一下这个卡片退出，恢复自动上锁和报警。',
-            showCancel: false
-          });
-          if (cur === 'home') viewHome();
-        }).catch(function (e) {
-          wx.hideLoading();
-          wx.showModal({ title: '洗车模式没生效', content: (e && e.message) || '网络异常', showCancel: false });
-        });
-      });
-    });
-  }
-
+    var engNow = on1(live.eng) || !!(bits && bits.eng === '1');
+    // 一行 5 个，和原厂一样：车门 / 尾门 / 引擎 / 车窗 / 寻车
     var quick = [
-      { k: 'engine', t: on1(live.eng) || (bits && bits.eng === '1') ? '熄火' : '启动', i: 'q_start.png', on: on1(live.eng) || (bits && bits.eng === '1') },
       { k: 'unlock', t: '开锁', i: 'q_unlock.png', on: lockedNow === false },
       { k: 'lock', t: '上锁', i: 'q_lock.png', on: lockedNow === true },
+      { k: 'trunk', t: '尾门', i: 'q_trunk.png', on: cl.trunk },
+      { k: 'engine', t: '引擎', i: 'q_start.png', on: engNow },
       { k: 'window', t: '车窗', i: 'q_window.png', on: wndAny },
-      { k: 'trunk', t: '开尾箱', i: 'q_trunk.png', on: cl.trunk },
       { k: 'find', t: '寻车', i: 'q_horn.png', on: false }
     ];
     if (lockedNow === null && /未锁|已解锁/.test(sTxt)) lockedNow = false;
@@ -1503,6 +1528,57 @@
     var wOn = washOnNow();
     var wConf = wOn;   // 平台不返回 vcl_rep，以“指令下发成功 + 本机记录”为准
     var menus = menuList().slice(0, 6);
+    /** 首页功能大卡（局部：要拿当前车况与设备对象） */
+    function fnCards() {
+      var tp = tempOf();
+      var condTxt = (opList && opList.length) ? opList.join('、') : '车况正常';
+      var expTxt = '到期时间待同步';
+      try {
+        var devs = api.getDevices() || [];
+        var ct = String(api.curTid() || '');
+        for (var i = 0; i < devs.length; i++) {
+          if (String(devs[i].tid || devs[i].term_id || '') === ct) {
+            var e = fmtDay(devs[i].expire_date || '');
+            if (e) expTxt = e.replace(/-/g, '.') + ' 到期';
+            break;
+          }
+        }
+      } catch (e0) {}
+      var mile = 0;
+      try { var mm = mileOf(d, live); if (mm !== null) mile = Math.round(mm - mileOff()); } catch (e1) {}
+
+      var left = [
+        hmc('ble', LINE_ICONS.key, '数字钥匙',
+          '<div class="hm-d">' + (bt.connected ? '智能解闭锁已开启' : '远程遥控已可用 · 近场钥匙待开通') + '</div>',
+          '<span class="hm-bt' + (bt.connected ? ' on' : '') + '">' + HM_BT + '</span>'),
+        hmc('share', LINE_ICONS.share, '钥匙分享',
+          '<div class="hm-d">临时借给朋友、同事</div>' +
+          '<div class="hm-plus-row"><span class="hm-plus">＋</span></div>' +
+          '<div class="hm-d2">到期自动收回</div>'),
+        hmc('status', LINE_ICONS.status, '车况详情',
+          '<div class="hm-d">' + esc(condTxt) + '</div>'),
+        hmc('track', LINE_ICONS.chart, '驾驶统计',
+          '<div class="hm-mid">' + HM_WAVE + '</div>' +
+          '<div class="hm-big">' + mile + '<em>km</em></div>')
+      ].join('');
+
+      var right = [
+        hmc('ac', LINE_ICONS.air, '空调设置',
+          '<div class="hm-temp-b">' + (tp === null ? 'HI' : tp) + '<em>' + (tp === null ? '' : '℃') + '</em></div>' +
+          '<div class="hm-foot2"><span class="hm-d2">空调温度</span><span class="hm-pw">' + LINE_ICONS.power + '</span></div>'),
+        hmc('family', HM_HEART, '亲情钥匙',
+          '<div class="hm-d2">家里人长期用车</div>'),
+        hmc('vset', LINE_ICONS.gear, '车辆设置',
+          '<div class="hm-d">' + esc(modelOf(d)) + '</div>'),
+        hmc('recharge', '<i class="hm-ic2 hm-v">V</i>', '智能服务会员',
+          '<div class="hm-d">' + esc(expTxt) + '</div>'),
+        hmc('help', '<i class="hm-ic2 hm-q">?</i>', '帮助中心',
+          '<div class="hm-d2">常见问题 · 排障</div>')
+      ].join('');
+
+      return '<div class="hm-col">' + left + '</div><div class="hm-col">' + right + '</div>';
+    }
+
     var plRaw = String(plateOf(d) || '');
     var plTxt = (plRaw && plRaw !== '点这里填车牌') ? plRaw : '';
 
@@ -1549,21 +1625,9 @@
           '<span>' + (ar ? esc(armText(q.k)) : q.t) + '</span></button>';
       }).join('') + '</div>' +
 
-      '<div class="wash-card' + (wOn ? ' on' : '') + '" id="washCard">' +
-        '<div class="wash-ic"><img src="images/icons/q_wash.png"></div>' +
-        '<div class="wash-tx"><div class="wash-t">洗车模式</div><div class="wash-s">' +
-          (bleOnly() ? '免登录蓝牙模式下不能开关，要联网登录' : (wOn ? '车门、尾箱可随意开关，报警暂停' : '开启后洗车工不用带手机、不用授权')) +
-        '</div></div>' +
-        '<div class="wash-pill' + (wOn && !bleOnly() ? ' on' : '') + '">' +
-          (bleOnly() ? '需联网' : (wOn ? '已开启' : '开启')) + '</div>' +
-      '</div>' +
-
       '<div class="sec-title" style="margin-top:18px;display:flex;justify-content:space-between">' +
-      '<span>常用功能</span><span id="moreFn" style="color:#0d5cd1">全部功能 ›</span></div><div class="menu-grid" id="hGrid">' +
-      menus.map(function (m) {
-        return '<button class="menu" data-m="' + m.k + '"><img src="images/icons/' + m.i + '">' +
-          '<div><div class="menu-t">' + m.t + '</div><div class="menu-s">' + m.s + '</div></div></button>';
-      }).join('') + '</div></div>';
+      '<span>常用功能</span></div>' +
+      '<div class="hm-wrap" id="hGrid">' + fnCards() + '</div></div>';
 
     var skb = document.getElementById('skinBtn');
     if (skb) skb.addEventListener('click', function () { openSkin(); });
@@ -1578,15 +1642,14 @@
       editPlate(plateGood(plateOf(d)) ? plateOf(d) : '', function () { viewHome(); });
     });
     var mt = document.getElementById('modelTap');
-    if (mt) mt.addEventListener('click', function () {
-      openModelPick(function (model) { viewHome(); syncCarName(model); });
-    });
+    if (mt) mt.addEventListener('click', function () { go('userinfo'); });
     bindCarColor(root.querySelector('.car-stage'));
     if (carHue() !== null) applyTintMatrix(carHue(), carLight());
     root.querySelectorAll('.quick').forEach(function (b) {
       b.addEventListener('click', function () {
         if (b.__lp) { b.__lp = 0; return; }
         var k = b.getAttribute('data-k');
+
 
         // 启动 / 尾门：第一次点只变红等待确认，第二次点才真发
         if (k === 'engine' || k === 'trunk') {
@@ -1600,7 +1663,7 @@
               var s0 = x.querySelector('span');
               var kk0 = x.getAttribute('data-k');
               if (s0 && kk0 === 'engine') s0.textContent = ((api.liveCar() || {}).eng === '1') ? '熄火' : '启动';
-              else if (s0 && kk0 === 'trunk') s0.textContent = '开尾箱';
+              else if (s0 && kk0 === 'trunk') s0.textContent = trunkOpenNow() ? '关尾箱' : '开尾箱';
             });
             armUntil[k] = Date.now() + 6000;
             b.classList.add('armed');
@@ -1612,7 +1675,7 @@
                 if (bb) {
                   bb.classList.remove('armed');
                   var s2 = bb.querySelector('span');
-                  if (s2) s2.textContent = (k === 'engine') ? (((api.liveCar() || {}).eng === '1') ? '熄火' : '启动') : '开尾箱';
+                  if (s2) s2.textContent = (k === 'engine') ? (((api.liveCar() || {}).eng === '1') ? '熄火' : '启动') : (trunkOpenNow() ? '关尾箱' : '开尾箱');
                 }
               }
             }, 6300);
@@ -1634,15 +1697,12 @@
     });
     // 隐藏入口：长按车名 1.5 秒 → 车窗校准面板（普通用户碰不到）
     bindPress(document.getElementById('plateTap'), 1500, function () { wndTools(); });
-    var mf = document.getElementById('moreFn');
-    if (mf) mf.addEventListener('click', function () { go('menu'); });
-    root.querySelectorAll('#hGrid .menu').forEach(function (b) {
+    root.querySelectorAll('#hGrid .hm-card').forEach(function (b) {
       b.addEventListener('click', function (e) {
         if (_justDragged) { e.preventDefault(); e.stopPropagation(); return; }
         doMenu(b.getAttribute('data-m'));
       });
     });
-    bindWashCard();
     bindWincfgLong(root);
     startMq();
   }
@@ -1650,10 +1710,15 @@
   // ---------- 启动 / 尾门：点一下先变红，再点一下才真发指令 ----------
   var armUntil = {};       // 按钮 -> 确认到期时间戳
   function isArmed(k) { return !!(armUntil[k] && Date.now() < armUntil[k]); }
+  function trunkOpenNow() {
+    var b = {};
+    try { b = stateBits() || {}; } catch (e) {}
+    return on1((api.liveCar() || {}).trunk) || b.trunk === '1';
+  }
   function armText(k) {
     var e = (api.liveCar() || {}).eng === '1';
     if (k === 'engine') return e ? '再点熄火' : '再点启动';
-    if (k === 'trunk') return '再点开箱';
+    if (k === 'trunk') return trunkOpenNow() ? '再点关尾门' : '再点开尾门';
     return '';
   }
 
@@ -1861,16 +1926,31 @@
     windowClose: 'windowClose', windowOpen: 'windowOpen',
     find: 'find', engineOn: 'engineOn', engineOff: 'engineOff'
   };
+  /** 蓝牙这条不通时的网络兜底：服务器隧道下发，车机联网就能执行 */
+  function netFallback(k) {
+    if (bleOnly()) {
+      return Promise.reject(new Error('现在是蓝牙模式，没登录会话，网络下发不了。点右上角蓝牙图标重连，或退出蓝牙模式再试'));
+    }
+    return api.control(k).then(function (r) {
+      if (r && r.ok === false) throw new Error((r.sysHead && (r.sysHead.ret_msg || r.sysHead.ret_code)) || '服务器拒绝');
+      return { via: 'net', r: r };
+    });
+  }
+
   /** 统一下发：蓝牙在就只走蓝牙（先确保握手）；蓝牙模式没连就直说，不走网络 */
   function sendCmd(bleKey, netKey) {
     var st = bleSt();
     if (st.connected) {
       if (!bleKey) return Promise.reject(new Error('这条指令蓝牙通道发不了，得车机在线才能下发'));
-      return (st.ready ? Promise.resolve(true) : ble.ensureReady(8000).catch(function () { return false; }))
-        .then(function (ok) {
-          if (!ok) throw new Error('蓝牙连着，但车机没应答握手（车机可能休眠了，按一下车门键或靠近再试）');
-          return ble.control(bleKey).then(function () { return { via: 'ble' }; });
-        });
+      // 已有握手：直接蓝牙发，最快
+      if (st.ready) {
+        return ble.control(bleKey).then(function () { return { via: 'ble' }; })
+          .catch(function () { return netFallback(netKey || bleKey); });
+      }
+      // 没握手：先顺带发明文一帧（有的固件认），然后一定再走网络下发——
+      // 明文写进去不代表车机执行，不能拿它当成功，否则界面报“已收到”而车不动。
+      return ble.controlPlain(bleKey).catch(function () { return null; })
+        .then(function () { return netFallback(netKey || bleKey); });
     }
     if (bleOnly()) {
       throw new Error('现在是蓝牙模式，车机还没连上。点首页右上角那个蓝牙图标连上车机再操作');
@@ -1911,6 +1991,10 @@
       return runQuick(k, wkey, wkey);
     }
     var engKey = eng ? 'engineOff' : 'engineOn';
+    if (k === 'trunk') {
+      var topen = trunkOpenNow();
+      return runQuick('trunk', topen ? 'trunkClose' : 'trunk', topen ? 'trunkClose' : 'trunkOpen');
+    }
     var bkey = { unlock: 'unlock', lock: 'lock', trunk: 'trunk', find: 'find', engine: engKey }[k];
     var nkey = { unlock: 'unlock', lock: 'lock', trunk: 'trunkOpen', find: 'horn', engine: engKey }[k];
     return runQuick(k, bkey, nkey);
@@ -1927,17 +2011,55 @@
         wx.showToast({ title: '已发送', icon: 'success' });
         setTimeout(refreshHome, 800);
       } else {
-        wx.showToast({ title: '车机已收到', icon: 'success' });
+        wx.showToast({ title: r && r.via === 'net' ? '已下发到服务器，约 30 秒生效' : '车机已收到', icon: 'none', duration: 2600 });
         setTimeout(refreshHome, 1500);
+        setTimeout(refreshHome, 45000);
       }
     } catch (e) {
       wx.hideLoading();
       var msg = (e && e.message) || '发送失败';
 
-      wx.showModal({ title: st.connected ? '蓝牙没发出去' : '没发出去', content: msg, showCancel: false });
+      if (/握手|配对/.test(String(msg || ''))) {
+        var pin2 = '';
+        try { pin2 = ble.autoPin ? ble.autoPin() : ''; } catch (e3) {}
+        wx.showModal({
+          title: '要先在系统蓝牙里配对',
+          content: '车机是加密蓝牙，手机没跟它配对时它会直接把指令丢掉（所以“连上了却没反应”）。\n\n1. 点“去配对”，打开手机蓝牙设置\n2. 找到「88880157」点“配对”\n3. 配对码 ' + (pin2 || '005529') + '\n\n配好回这里再点一次控车。\n若系统提示“该设备不允许配对”，说明车机配对位被原厂 App 或旧手机占满，需先在原厂 App 解绑这台车。',
+          confirmText: '去配对',
+          cancelText: '稍后',
+          success: function (r3) {
+            if (!r3.confirm) return;
+            try {
+              if (ble.openBtSettings) ble.openBtSettings();
+              else if (wx.openSystemBluetoothSetting) wx.openSystemBluetoothSetting({});
+            } catch (e4) {}
+          }
+        });
+      }
+      else { wx.showModal({ title: st.connected ? '蓝牙没发出去' : '没发出去', content: msg, showCancel: false }); }
     }
     busy = false;
   }
+
+  /** 配对向导：车机是加密蓝牙，手机没跟它配对时它会把指令直接丢掉，
+   *  这一步只能在系统蓝牙里完成（我们调 createBond 会被车机拒）。 */
+  window.__pairWizard = function (msg) {
+    var pin = '';
+    try { pin = ble.autoPin ? ble.autoPin() : ''; } catch (e) {}
+    wx.showModal({
+      title: '要先在系统蓝牙里配对',
+      content: '车机是加密蓝牙，手机没跟它配对时，它收到指令会直接丢掉（所以显示“连上了却没反应”）。\n\n1. 点“去配对”，打开手机蓝牙设置\n2. 找到「88880157」，点“配对”\n3. 配对码 ' + (pin || '005529') + '\n\n配好后回这里再点一次控车。\n\n如果系统仍提示“该设备不允许配对”，说明车机的配对位被原厂 App 或旧手机占满了，要先在原厂 App 里把这台车解绑。',
+      confirmText: '去配对',
+      cancelText: '稍后',
+      success: function (r) {
+        if (!r.confirm) return;
+        try {
+          if (ble.openBtSettings) ble.openBtSettings();
+          else if (wx.openSystemBluetoothSetting) wx.openSystemBluetoothSetting({});
+        } catch (e) {}
+      }
+    });
+  };
 
   /** 车窗配置：给这台车选一次，之后门窗显示按它来 */
   // ---------- 车窗位校准：每台车的位图不一样，按实车学一遍最准 ----------
@@ -2316,6 +2438,7 @@
     if (m === 'fence') return go('fence');
     if (m === 'track') return go('track');
     if (m === 'carmanage') return go('carmanage');
+    if (m === 'recharge') return go('recharge');
     if (m === 'devcfg') return go('devcfg');
     if (m === 'vset') return go('vset');
     if (m === 'wincfg') return go('wincfg');
@@ -2323,6 +2446,7 @@
     if (m === 'carinfo') return go('carinfo');
     if (m === 'account') return go('account');
     if (m === 'share') return go('share');
+    if (m === 'family') return go('family');
     wx.showToast({ title: '这一页下一版补上', icon: 'none' });
   }
 
@@ -2368,6 +2492,11 @@
       await api.fetchStatus();
       renderCurrent();
       pushWidgetData();
+      // 每分钟顺手把票据补交给原生一次：网页这边刷新正常，卡片/守护就不该断
+      if (!refreshHome._nAt || Date.now() - refreshHome._nAt > 60000) {
+        refreshHome._nAt = Date.now();
+        try { syncNotifyGuard(); } catch (eN) {}
+      }
     } catch (e) {
       // 保持旧数据，不闪错
     }
@@ -2393,6 +2522,31 @@
 
 
   // ==== 桌面卡片：把 APP 已经解析好的真数据推给卡片（15 秒节流）====
+  // ==== 体检：把网页自己"有没有票、有没有数据"报给原生，原生弹窗展示 ====
+  function reportDiag(tag) {
+    try {
+      if (!window.KCNotify || !KCNotify.diag) return;
+      var o = { tag: tag || '' };
+      try { o.hasSession = !!(api.hasSession && api.hasSession()); } catch (e1) {}
+      var s = {};
+      try { s = (api.getSession && api.getSession()) || {}; } catch (e2) {}
+      o.ssk = s.ssk ? String(s.ssk).length : 0;
+      o.tid = String((api.curTid && api.curTid()) || s.tid || '');
+      var d = {};
+      try { d = api.getStatus().data || {}; } catch (e3) {}
+      o.dataKeys = Object.keys(d).length;
+      var rv = 0;
+      try { rv = rangeOf(d, api.liveCar() || {}); } catch (e4) {}
+      o.range = Math.round(rv || 0);
+      var vv = 0;
+      try { vv = num((api.liveCar() || {}).volt); } catch (e5) {}
+      o.volt = vv > 0 ? Number(vv > 40 ? vv / 10 : vv).toFixed(1) : '';
+      try { o.kicked = !!(api.isKicked && api.isKicked()); } catch (e6) {}
+      o.ver = APP_VER;
+      KCNotify.diag(JSON.stringify(o));
+    } catch (e) {}
+  }
+
   var _wgPushAt = 0;
   function pushWidgetData(force) {
     try {
@@ -2629,9 +2783,21 @@
           '><span class="k">' + esc(r[0]) + '</span><span class="v">' + esc(r[1]) +
           (tappable ? ' ›' : '') + '</span></div>';
       }).join('') + '</div>' +
+      '<div style="font-size:12px;color:#93a1b7;margin:18px 2px 0">位置与提醒</div>' +
+      '<div class="rows" style="margin-top:10px">' +
+        '<div class="row" id="toMap"><span class="k">车辆位置</span><span class="chev2">›</span></div>' +
+        '<div class="row" id="toFence"><span class="k">电子围栏</span><span class="chev2">›</span></div>' +
+        '<div class="row last" id="toMaint"><span class="k">保养进度</span><span class="chev2">›</span></div>' +
+      '</div>' +
       '</div>';
     var mr = document.getElementById('modelRow');
-    if (mr) mr.addEventListener('click', function () { openModelPick(); });
+    if (mr) mr.addEventListener('click', function () { go('userinfo'); });
+    var rMap = document.getElementById('toMap');
+    if (rMap) rMap.addEventListener('click', function () { go('map'); });
+    var rFen = document.getElementById('toFence');
+    if (rFen) rFen.addEventListener('click', function () { go('fence'); });
+    var rMaint = document.getElementById('toMaint');
+    if (rMaint) rMaint.addEventListener('click', function () { go('maint'); });
     var br = document.getElementById('btRow');
     if (br) br.addEventListener('click', function () { openBtFrames(); });
     var mlr = document.getElementById('mileRow');
@@ -2660,9 +2826,11 @@
 
   function repaintAc() {
     if (cur !== 'ac') return;
-    var y = window.scrollY || 0;
+    // 页面滚动容器是 #root，注意别只读 window 的滚动位置
+    var y = (root && root.scrollTop) || window.scrollY || 0;
     viewAc();
-    window.scrollTo(0, y);
+    try { if (root) root.scrollTop = y; } catch (e) {}
+    try { window.scrollTo(0, y); } catch (e2) {}
   }
 
   async function syncAc() {
@@ -2822,7 +2990,13 @@
         ac.wantF = ac.fan;
         ac.boost = hot ? 'hot' : 'cold';
         ac.on = true;
+        // 极速只把温度打到 HI/LO，风量必须单独补一条指令，否则实车风量根本不动
         p = api.acBoost(hot);
+        try {
+          p = p.then(function () { return api.acFan(7); });
+        } catch (eF) {
+          try { var pf0 = api.acFan(7); if (pf0 && pf0.catch) pf0.catch(function () {}); } catch (eF2) {}
+        }
       }
 
       viewAc();
@@ -2836,6 +3010,34 @@
     }
     busy = false;
   }
+
+  // ---- 原生渲染试验层（安卓）用的读取接口：只读状态，不下发任何指令 ----
+  window.__nativeState = function () {
+    var bt = {}; try { bt = ble.getState() || {}; } catch (e) {}
+    var s = bt.st69 || {};
+    var winTxt = '';
+    try { winTxt = winOpened() ? '已开' : '已关'; } catch (e) {}
+    return {
+      conn: bt.connected ? 1 : 0,
+      ac: { on: ac.on ? 1 : 0, temp: ac.temp, fan: ac.fan, boost: ac.boost || '' },
+      car: {
+        range: s.range == null ? '' : String(s.range),
+        volt: s.volt == null ? '' : String(s.volt),
+        mileage: s.mileage == null ? '' : String(s.mileage),
+        locked: s.locked == null ? '' : String(s.locked),
+        window: s.window == null ? '' : String(s.window)
+      },
+      win: winTxt
+    };
+  };
+  // 原生页面的按键回到网页既有的下发路径，蓝牙/网络协议一行没改
+  window.__nativeCmd = function (k) {
+    try {
+      if (k === 'hot' || k === 'cold' || k === 'power' || k === 't+' || k === 't-' || k === 'f+' || k === 'f-') return doAc(k);
+      if (k === 'lock' || k === 'unlock' || k === 'windowOpen' || k === 'windowClose') return sendCmd(k, k);
+    } catch (e) {}
+    return null;
+  };
 
   // ---------------- 蓝牙 ----------------
   var scanDevs = [];
@@ -3550,32 +3752,67 @@
     if (isNaN(lv) || lv > 6) lv = 1;
     var paired = !!cfg('kc_paired_at', '');
 
-    function sw(id, on, t) {
-      return '<label class="swrow"><div><div class="t">' + t + '</div></div>' +
+    var DK_IC = {
+      scan: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 4a8 8 0 1 1-5.7 2.4"/><path d="M12 8a4 4 0 1 1-2.8 1.2"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>',
+      bt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8.6 5.6l6.8 5.4-6.8 5.4V4.8l6.8 5.4"/><path d="M15.4 16.4L8.6 11"/></svg>',
+      vib: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="8.4" y="4.2" width="7.2" height="15.6" rx="2"/><path d="M4.4 9.6c-.7 1.6-.7 3.2 0 4.8M19.6 9.6c.7 1.6.7 3.2 0 4.8"/></svg>',
+      key: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="8" r="3.2"/><path d="M10.4 10.4L19 19"/><path d="M15.6 15.6l-1.8 1.8M18 18l-1.6 1.6"/></svg>',
+      pair: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M9.6 14.4a3.6 3.6 0 0 1 0-5.1l1.4-1.4a3.6 3.6 0 0 1 5.1 5.1l-.9.9"/><path d="M14.4 9.6a3.6 3.6 0 0 1 0 5.1l-1.4 1.4a3.6 3.6 0 0 1-5.1-5.1l.9-.9"/></svg>',
+      shake: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="7.6" y="3.6" width="8.8" height="16.8" rx="2.2" transform="rotate(-12 12 12)"/><path d="M3.6 8.4l-1.2 1.6 1.2 1.6M20.4 8.4l1.2 1.6-1.2 1.6"/></svg>',
+      lv: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.4 7.2h15.2M4.4 12h9.6M4.4 16.8h13"/><circle cx="17.6" cy="12" r="1.9" fill="currentColor" stroke="none"/></svg>',
+      wash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 4.2c3 3.9 4.6 6.2 4.6 8.6A4.6 4.6 0 0 1 12 17.4a4.6 4.6 0 0 1-4.6-4.6c0-2.4 1.6-4.7 4.6-8.6z"/><path d="M12 19.6v1.2"/></svg>'
+    };
+    function dkI(n) { return '<i class="dkx-i">' + (DK_IC[n] || '') + '</i>'; }
+    function sw(id, on, t, sub, ico) {
+      return '<label class="dkx-row">' + dkI(ico || 'bt') + '<div class="dkx-l">' + '<div class="dkx-t">' + t + '</div>' +
+        (sub ? '<div class="dkx-s">' + sub + '</div>' : '') + '</div>' +
         '<div class="sw"><input type="checkbox" id="' + id + '"' + (on ? ' checked' : '') + '><span></span></div></label>';
     }
-    function nav(id, t, v) {
-      return '<div class="swrow" id="' + id + '"><div><div class="t">' + t + '</div></div>' +
-        (v ? '<div class="v">' + v + '</div>' : '') + '<div class="chev">›</div></div>';
+    function nav(id, t, v, ico) {
+      return '<div class="dkx-row" id="' + id + '">' + dkI(ico || 'bt') +
+        '<div class="dkx-l"><div class="dkx-t">' + t + '</div></div>' +
+        (v ? '<div class="dkx-v">' + v + '</div>' : '') + '<div class="chev">›</div></div>';
     }
 
-    root.innerHTML = '<div class="page"><div class="safe-top"></div>' +
-      // 原厂这页是蓝色标题栏 + 居中标题
-      '<div class="nav nav-c blue"><button class="back" onclick="UI.back()">‹</button><div class="nav-tc">蓝牙设置</div></div>' +
-      '<div class="set-card">' +
-        nav('toScan', '蓝牙扫描', bt.connected ? '已连接' : '') +
-        sw('swBt', bOn, '蓝牙') +
-        sw('swVib', vOn, '蓝牙连接振动') +
-        nav('toPke', '蓝牙PKE配置', '') +
-        nav('toPair', '蓝牙手机配对', paired ? '已配对' : '') +
-        sw('swShake', sOn, '摇一摇开关锁') +
-        nav('lvShake', '摇一摇力度', SHAKE_LV_TXT[lv]) +
+    root.innerHTML = '<div class="page dk-page"><div class="safe-top"></div>' +
+      '<div class="dkx-nav">' +
+        '<button class="dkx-back" onclick="UI.back()">‹</button>' +
+        '<div class="dkx-nt">数字钥匙</div>' +
+        '<span class="dkx-badge' + (bt.connected ? ' on' : '') + '"><i></i>' + (bt.connected ? '已连接' : '未连接') + '</span>' +
       '</div>' +
-      '<div class="dk-tip">手机蓝牙常开、加入电池优化白名单，靠近车更快连上。</div>' +
+      '<div class="dkx-card' + (bt.connected ? ' on' : '') + '" id="dkBle">' +
+        '<div class="dkx-btc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8.6 5.6l6.8 5.4-6.8 5.4V4.8l6.8 5.4"/><path d="M15.4 16.4L8.6 11"/></svg></div>' +
+        '<div class="dkx-cb">' +
+          '<div class="dkx-ct">蓝牙数字钥匙</div>' +
+          '<div class="dkx-cs">' + (bt.connected ? esc(String(bt.deviceName || '车机')) + ' · 靠近可无感解锁' : '手机蓝牙常开，点一下连上车机') + '</div>' +
+        '</div>' +
+        '<div class="dkx-go" id="dkScanBtn">' + (bt.connected ? '重连' : '扫描') + '</div>' +
+      '</div>' +
+      '<div class="dkx-sec">连接与配对</div>' +
+      '<div class="dkx-group">' +
+        nav('toScan', '蓝牙扫描', bt.connected ? '已连接' : '', 'scan') +
+        sw('swBt', bOn, '蓝牙', '打开后可自动搜索车机', 'bt') +
+        sw('swVib', vOn, '蓝牙连接振动', '连上车机时手机轻震一下', 'vib') +
+        nav('toPke', '蓝牙PKE配置', '', 'key') +
+        nav('toPair', '蓝牙手机配对', paired ? '已配对' : '', 'pair') +
+      '</div>' +
+      '<div class="dkx-sec">摇一摇与场景</div>' +
+      '<div class="dkx-group">' +
+        sw('swShake', sOn, '摇一摇开关锁', '摇动手机即可开关车门', 'shake') +
+        nav('lvShake', '摇一摇力度', SHAKE_LV_TXT[lv], 'lv') +
+        nav('toWash', '洗车模式', washOnNow() ? '已开启' : '未开启', 'wash') +
+      '</div>' +
+      '<div class="dkx-tip">手机蓝牙常开、加入电池优化白名单，靠近车更快连上。</div>' +
       '</div>';
     try { if (window.AndroidUi && AndroidUi.dark) AndroidUi.dark('0'); } catch (e) {}
 
     document.getElementById('toScan').addEventListener('click', function () { go('scan'); });
+    var dkb = document.getElementById('dkBle');
+    if (dkb) dkb.addEventListener('click', function () { vibr(10); go('scan'); });
+    var dkb2 = document.getElementById('dkScanBtn');
+    if (dkb2) dkb2.addEventListener('click', function (e) { e.stopPropagation(); vibr(10); go('scan'); });
+    var tw = document.getElementById('toWash');
+    if (tw) tw.addEventListener('click', function () { washToggleFlow(); });
     document.getElementById('toPke').addEventListener('click', function () { go('pke'); });
     document.getElementById('toPair').addEventListener('click', function () {
       pairCmdOnly();
@@ -3691,6 +3928,9 @@
   var bondAsked = false;
   // 原厂 BluetoothLeService$8：连上后若系统还没配对，弹这个框，点“确定”才 createBond
   function maybeAskBond(mac) {
+    // 这台车机明确不允许系统配对（系统回「该设备不允许配对」），连上就弹框只会把人卡住。
+    // 控车走应用层密钥握手，不需要 bond；真要手动配对，走「蓝牙设置」页里的配对按钮。
+    return;
     if (bondAsked) return;
     bondAsked = true;
     Promise.resolve(ble.bondStateOf(mac)).then(function (s) {
@@ -3927,15 +4167,15 @@
   }
 
   var VSET_ITEMS = [
-    { k: 'fold',       t: '锁车后视镜自动折叠',   s: '仅适用于原车带有后视镜折叠的车型', i: 'set_rszj.png' },
-    { k: 'upwindow',   t: '锁门自动升窗',         s: '车辆锁止后 车窗与天窗自动关闭', i: 'set_wndup.png' },
-    { k: 'autolock',   t: '行车自动落锁',         s: '当车辆速度超过15公里/小时时，车门自动锁止', i: 'set_autolock.png' },
-    { k: 'pUnlock',    t: 'P档解锁',              s: '当车辆速度为0/小时时，挂P档自动解锁车门', i: 'set_lockp.png' },
-    { k: 'mirror',     t: '倒车后视镜自动下翻',   s: '当后视镜调节为R档位 倒车右视倒车镜自动下翻', i: 'set_dths.png' },
-    { k: 'gps',        t: 'GPS开关设置',          s: '关闭该功能车辆将不在更新位置与公里数统计', i: 'set_gpssw.png' },
-    { k: 'horn',       t: '锁车喇叭提示音',       s: '关闭该功能车辆锁车时喇叭不在发出提醒', i: 'set_horn.png' },
-    { k: 'revHazard',  t: '倒车双闪提示设置',     s: '关闭该功能车辆在倒车时不会让双闪闪烁', i: 'set_dc_dblight.png' },
-    { k: 'doorHazard', t: '开门双闪提示设置',     s: '关闭该功能车辆在开门时不会让双闪闪烁', i: 'set_dor_dblight.png' }
+    { k: 'fold', code: '303150',       t: '锁车后视镜自动折叠',   s: '仅适用于原车带有后视镜折叠的车型', i: 'set_rszj.png' },
+    { k: 'upwindow', code: '303151',   t: '锁门自动升窗',         s: '车辆锁止后 车窗与天窗自动关闭', i: 'set_wndup.png' },
+    { k: 'autolock', code: '303152',   t: '行车自动落锁',         s: '当车辆速度超过15公里/小时时，车门自动锁止', i: 'set_autolock.png' },
+    { k: 'pUnlock', code: '303153',    t: 'P档解锁',              s: '当车辆速度为0/小时时，挂P档自动解锁车门', i: 'set_lockp.png' },
+    { k: 'mirror', code: '303154',     t: '倒车后视镜自动下翻',   s: '当后视镜调节为R档位 倒车右视倒车镜自动下翻', i: 'set_dths.png' },
+    { k: 'gps', code: '303551',        t: 'GPS开关设置',          s: '关闭该功能车辆将不在更新位置与公里数统计', i: 'set_gpssw.png' },
+    { k: 'horn', code: '303155',       t: '锁车喇叭提示音',       s: '关闭该功能车辆锁车时喇叭不在发出提醒', i: 'set_horn.png' },
+    { k: 'revHazard', code: '303156',  t: '倒车双闪提示设置',     s: '关闭该功能车辆在倒车时不会让双闪闪烁', i: 'set_dc_dblight.png' },
+    { k: 'doorHazard', code: '303157', t: '开门双闪提示设置',     s: '关闭该功能车辆在开门时不会让双闪闪烁', i: 'set_dor_dblight.png' }
   ];
 
 
@@ -3946,8 +4186,10 @@
     var out = {};
     VSET_ITEMS.forEach(function (it) {
       var v = real[it.k];
-      out[it.k] = (v === '1' || v === 1 || v === true) ? true
-        : ((v === '0' || v === 0 || v === false) ? false : !!saved[it.k]);
+      var hasReal = (v === '1' || v === 1 || v === true || v === '0' || v === 0 || v === false);
+      // 原厂行为：点过的以本机为准，不再拿车机旧位把它跳回去
+      if (Object.prototype.hasOwnProperty.call(saved, it.k)) { out[it.k] = !!saved[it.k]; return; }
+      out[it.k] = hasReal ? (v === '1' || v === 1 || v === true) : false;
     });
     return out;
   }
@@ -3958,10 +4200,152 @@
     return real;
   }
 
+  /** 车机连接情况 + 最近三次下发回包 */
+  function vsetDiagHtml() {
+    var d = (api.getStatus().data) || {};
+    var list = [];
+    try { list = wx.getStorageSync('kc_vset_diag') || []; } catch (e) {}
+    var online = String((d && (d.carStatus || d.devStatus)) || '') ;
+    var onTxt = /在线|正常/.test(online) || String(d && d.dev_status) === '0' ? '在线' : (online ? esc(online) : '未知');
+    var last = (d && d.lastReport) ? String(d.lastReport).slice(5, 16) : '—';
+    var head = '<div class="vs-dg-h">车机' + onTxt + ' · 最后上报 ' + esc(last) + '</div>';
+    if (!list.length) return head + '<div class="vs-dg-i">还没下发过设置，点开关或「全部下发一遍」后这里会显示服务器回包</div>';
+    var names = {};
+    VSET_ITEMS.forEach(function (it) { names[it.k] = it.t; });
+    return head + list.map(function (x) {
+      var chg = '';
+      if (x.chg === 1) chg = '<b style="color:#2e9e5b">车机位图已变化 ✓ 写进去了</b>';
+      else if (x.chg === 0) chg = '<b style="color:#e5484d">车机位图没变化 ✗ 没写进车机</b>';
+      else if (x.chg === -1) chg = '<b style="color:#b7791f">车机位图没读到，无法判断</b>';
+      var bitLine = (x.b || x.a) ? '<br>位图 前 ' + esc(x.b || '—') + (x.a ? ('<br>位图 后 ' + esc(x.a)) : '') : '';
+      return '<div class="vs-dg-i"><b style="color:#5b6a80">' + esc(x.t) + ' ' + esc(names[x.k] || x.k) +
+        (x.c ? '(' + esc(x.c) + ')' : '') + '</b> → ' + (x.w ? '打开' : '关闭') + '<br>' + esc(x.r) +
+        bitLine + (chg ? '<br>' + chg : '') + '</div>';
+    }).join('');
+  }
+
+  /** 车辆设置下发诊断：把每次下发与服务器回包记下来，页面上直接看得见 */
+  /** 车机位图（drole base64）取前 n 字节的 hex，看下发前后有没有变化 */
+  function roleHex(b64, n) {
+    try {
+      var u8 = new Uint8Array(wx.base64ToArrayBuffer(String(b64 || '')));
+      var out = [];
+      for (var i = 0; i < Math.min(n || 12, u8.length); i++) out.push(('0' + u8[i].toString(16)).slice(-2));
+      return out.join(' ');
+    } catch (e) { return ''; }
+  }
+  /** 当前车机上报的设备位图（drole） */
+  function curDrole() {
+    try {
+      var st = api.getStatus().data || {};
+      var r = st.raw || {};
+      return String(r.drole || r.devrole || '');
+    } catch (e) { return ''; }
+  }
+  /** 下发后盯两次车机，看位图变没变 —— 变了才算真写进车机 */
+  function vsetWatchStart(k, before) {
+    [12000, 28000].forEach(function (ms) {
+      setTimeout(function () {
+        try {
+          api.fetchStatus(true).catch(function () {}).then(function () {
+            var now = curDrole();
+            var list = [];
+            try { list = wx.getStorageSync('kc_vset_diag') || []; } catch (e) {}
+            var hit = null;
+            for (var j = 0; j < list.length; j++) {
+              if (list[j].k === k && list[j].chg === undefined) { hit = list[j]; break; }
+            }
+            if (!hit) return;
+            hit.a = roleHex(now, 12);
+            hit.chg = (!before || !now) ? -1 : (now !== before ? 1 : 0);
+            try { wx.setStorageSync('kc_vset_diag', list); } catch (e2) {}
+            if (cur === 'vset') viewVset();
+          });
+        } catch (e1) {}
+      }, ms);
+    });
+  }
+
+  function vsetDiagPush(k, want, res, err, before) {
+    var list = [];
+    try { list = wx.getStorageSync('kc_vset_diag') || []; } catch (e) {}
+    var txt = '';
+    if (err) txt = '异常 ' + String(err).slice(0, 160);
+    else {
+      try {
+        if (res === undefined || res === null) txt = '服务器无回包';
+        else if (typeof res === 'string') txt = res;
+        else if (typeof res === 'object' && res.sysHead) {
+          var sh = res.sysHead || {};
+          txt = '结果 ' + (res.ok ? '受理' : '拒绝') +
+            ' · code=' + String(sh.ret_code === undefined ? '' : sh.ret_code) +
+            ' · msg=' + String(sh.ret_msg === undefined ? '' : sh.ret_msg) +
+            ' · body=' + JSON.stringify(res.body || {});
+        } else txt = JSON.stringify(res);
+      } catch (e2) { txt = '回包无法解析'; }
+      txt = String(txt).slice(0, 260);
+    }
+    var now = new Date();
+    var it = null;
+    VSET_ITEMS.forEach(function (x) { if (x.k === k) it = x; });
+    list.unshift({
+      t: ('0' + now.getHours()).slice(-2) + ':' + ('0' + now.getMinutes()).slice(-2) + ':' + ('0' + now.getSeconds()).slice(-2),
+      k: k, w: want ? 1 : 0, c: (it && it.code) || '', r: txt, b: roleHex(before, 12)
+    });
+    if (list.length > 3) list = list.slice(0, 3);
+    try { wx.setStorageSync('kc_vset_diag', list); } catch (e3) {}
+  }
+
+  /** 从车机同步：把车机回传的真实位写成本机记录（车机说了算），读不到就不动 */
+  function syncVsetFromCar() {
+    wx.showLoading({ title: '同步中…', mask: true });
+    api.fetchStatus(true).catch(function () {}).then(function () {
+      var real = {};
+      try { real = api.readSettings() || {}; } catch (e) {}
+      var saved = {}, aligned = 0;
+      VSET_ITEMS.forEach(function (it) {
+        var v = real[it.k];
+        var has = (v === true || v === false || v === '1' || v === 1 || v === '0' || v === 0);
+        if (has) { saved[it.k] = (v === true || v === '1' || v === 1); aligned++; }
+      });
+      if (aligned) { try { wx.setStorageSync('kc_vset', saved); } catch (e1) {} }
+      wx.hideLoading();
+      wx.showToast({
+        title: aligned ? ('已同步车机 ' + aligned + ' 项') : '车机没回传设置位，稍后再试',
+        icon: 'none', duration: 2400
+      });
+      if (cur === 'vset') viewVset();
+    });
+  }
+
+  /** 把九个开关当前值一次性全部下发到车机 */
+  function pushAllVset() {
+    var on = vsetState();
+    wx.showLoading({ title: '下发中…', mask: true });
+    var left = VSET_ITEMS.length, ok = 0, bad = 0;
+    VSET_ITEMS.forEach(function (it) {
+      api.setSetting(it.k, !!on[it.k]).then(function () { ok++; tick(); })
+        .catch(function () { bad++; tick(); });
+    });
+    function tick() {
+      left--;
+      if (left > 0) return;
+      wx.hideLoading();
+      wx.showToast({
+        title: bad ? ('成功 ' + ok + ' 项，失败 ' + bad + ' 项') : ('已全部下发 ' + ok + ' 项'),
+        icon: 'none', duration: 2600
+      });
+    }
+  }
+
   // 使用说明 / 常见问题（go('help') 之前指向了一个不存在的函数，点了必崩，这里补上）
   /** 这个安装包有没有原生通知能力 */
   function notifySupported() {
-    try { return !!(window.KCNotify && KCNotify.ok && KCNotify.ok()); } catch (e) { return false; }
+    try {
+      if (window.KCNotify && KCNotify.ok && KCNotify.ok()) return true;
+    } catch (e) {}
+    try { if (window.KCN && window.KCN.ok) return true; } catch (e2) {}
+    return false;
   }
 
   /** 把登录票据交给原生守护服务：锁屏、退后台也能收提醒；关掉就停服务 */
@@ -4091,7 +4475,14 @@
   function wgSkin() { return Number(cfg('kc_wg_skin', '0')) || 0; }
   function wgApply() {
     var o = { show: wgShow(), carMode: wgCar(), skin: wgSkin() };
-    try { if (window.KCNotify && KCNotify.widgetCfg) KCNotify.widgetCfg(JSON.stringify(o)); } catch (e) {}
+    var done = false;
+    try {
+      if (window.KCNotify && KCNotify.widgetCfg) { KCNotify.widgetCfg(JSON.stringify(o)); done = true; }
+    } catch (e) { done = false; }
+    if (!done) {
+      // 桥不可用时改走内部连接，原生在跳转拦截里接住
+      try { location.href = 'kongche://wg-cfg?show=' + o.show + '&car=' + o.carMode + '&skin=' + o.skin; } catch (e2) {}
+    }
     pushWidgetData(true);
   }
   function viewWidgetCfg() {
@@ -4111,6 +4502,11 @@
           '<span class="v" style="color:#2f7cf6">' + carTxt + '</span></div>' +
         '<div class="frow" id="wgSkin" style="cursor:pointer"><span class="k">卡片皮肤</span>' +
           '<span class="v" style="color:#2f7cf6">' + WG_SKIN_NAMES[wgSkin()] + '</span></div>' +
+      '</div>' +
+      '<div class="set-card" style="margin-top:12px;padding:6px 16px">' +
+        '<div class="frow"><span class="k">卡片诊断</span>' +
+          '<span class="v" id="wgDiagRe" style="color:#2f7cf6;cursor:pointer">刷新 ›</span></div>' +
+        '<div id="wgDiagTxt" style="font-size:13px;color:#5b6a80;line-height:1.9;padding:2px 0 12px">读取中…</div>' +
       '</div>' +
       '<button class="big-btn" id="wgNow" style="margin-top:18px">立即刷新卡片</button>' +
       '<div style="font-size:12px;color:#93a1b7;padding:12px 6px;line-height:1.8">' +
@@ -4140,10 +4536,15 @@
         cfgSet('kc_wg_car', o.v);
         wgApply();
         if (o.v === '3') {
+          var opened = false;
           try {
-            if (window.KCNotify && KCNotify.pickCarPhoto) KCNotify.pickCarPhoto();
-            else wx.showToast({ title: '这个版本不能选图', icon: 'none' });
-          } catch (e) { wx.showToast({ title: '打不开相册', icon: 'none' }); }
+            if (window.KCNotify && KCNotify.pickCarPhoto) { KCNotify.pickCarPhoto(); opened = true; }
+          } catch (e) { opened = false; }
+          if (!opened) {
+            try { location.href = 'kongche://pick-photo'; } catch (e2) {
+              wx.showToast({ title: '这个版本不能选图', icon: 'none' });
+            }
+          }
         }
         viewWidgetCfg();
       });
@@ -4157,6 +4558,38 @@
         try { wx.showToast({ title: '皮肤已切换', icon: 'success' }); } catch (e) {}
       });
     });
+    function refreshWgDiag() {
+      var box = document.getElementById('wgDiagTxt');
+      if (!box) return;
+      var s0 = {};
+      try { s0 = (api.getSession && api.getSession()) || {}; } catch (e) { s0 = {}; }
+      var tid0 = String((api.curTid && api.curTid()) || s0.tid || '');
+      var d0 = {};
+      try { d0 = api.getStatus().data || {}; } catch (e) { d0 = {}; }
+      var rv0 = 0;
+      try { rv0 = rangeView(d0, api.liveCar() || {}).v || 0; } catch (e) { rv0 = 0; }
+      var last0 = '';
+      try { last0 = String(d0.lastReport || ''); } catch (e) { last0 = ''; }
+      // 后台状态能读到就显示，读不到就写"读不到"，不影响其它行
+      var svc0 = '读不到（不影响卡片）';
+      var msg0 = '';
+      try {
+        if (window.KCNotify && KCNotify.diagInfo) {
+          var o0 = JSON.parse(String(KCNotify.diagInfo() || '{}'));
+          if (o0 && !o0.err) { svc0 = (o0.svc ? '在跑' : '没跑（去系统设置允许自启动/电池不限制）'); msg0 = o0.msg || ''; }
+        }
+      } catch (e) {}
+      box.innerHTML =
+        '车机票据：' + (s0.ssk ? '<b style="color:#1c9b52">有</b>' : '<b style="color:#d0453e">没有</b>') +
+        '<br>车辆编号：' + (tid0 ? esc(tid0) : '<b style="color:#d0453e">空（没绑到车）</b>') +
+        '<br>后台守护：' + svc0 +
+        '<br>最后上报：' + (last0 ? esc(last0.slice(11, 16)) + '（车机时间）' : '—') +
+        '<br>当前续航：' + (rv0 ? Math.round(rv0) + ' km' : '—') +
+        (msg0 ? '<br>上次消息：' + esc(msg0) : '');
+    }
+    refreshWgDiag();
+    var dre = document.getElementById('wgDiagRe');
+    if (dre) dre.addEventListener('click', function () { refreshWgDiag(); });
     var now = document.getElementById('wgNow');
     if (now) now.addEventListener('click', function () {
       wgApply();
@@ -4179,7 +4612,9 @@
         '<span class="v" style="color:' + c + ';font-size:' + (fs || '15px') + ';text-align:right;max-width:64%">' + esc(v) + '</span></div>';
     }
     var stableOn = false;
-    try { stableOn = (window.KCNotify && KCNotify.stableOn) ? !!KCNotify.stableOn() : false; } catch (e) { stableOn = false; }
+    try {
+      stableOn = (window.KCNotify && KCNotify.stableOn) ? !!KCNotify.stableOn() : !!nState('nOn', 0);
+    } catch (e) { stableOn = false; }
     var itemRows = NT_ITEMS.map(function (o) {
       var on1 = o.k === 'lock' ? cfg('kc_notify_lock', '1') === '1'
               : (o.k === 'maint' ? cfg('kc_notify_maint', '1') === '1'
@@ -4218,7 +4653,7 @@
       '</div>' +
       '<button class="big-btn" id="ntTest" style="margin-top:18px">发一条测试通知</button>' +
       '<div style="font-size:12px;color:#93a1b7;text-align:center;margin-top:14px">' +
-        (sup ? (stt === 'on' ? '后台守护：运行中' : '后台守护：未运行') : '这个版本没有通知能力') + '</div>' +
+        (sup ? ((stt === 'on' || nState('svc', 0)) ? '后台守护：运行中' : '后台守护：未运行') : '这个版本没有通知能力') + '</div>' +
       '<div style="font-size:12px;color:#93a1b7;text-align:center;margin-top:10px;line-height:1.7">收不到提醒？到系统设置里允许「云联数字钥匙」发通知，<br/>并把「控车」加入电池优化白名单。</div>' +
       '</div>';
 
@@ -4254,7 +4689,7 @@
     var stb = document.getElementById('ntStable');
     if (stb) stb.addEventListener('change', function () {
       var on = this.checked;
-      try { KCNotify.setStable(on); } catch (e) {}
+      ncDo('setStable', 'stable?on=' + (on ? 1 : 0), on);
       try { wx.showToast({ title: on ? '已开启后台稳定模式' : '已关闭，通知栏保持干净', icon: 'none' }); } catch (e) {}
     });
 
@@ -4281,7 +4716,7 @@
     if (tb) tb.addEventListener('click', function () {
       if (!sup) { try { wx.showToast({ title: '这个版本没有通知能力', icon: 'none' }); } catch (e) {} return; }
       try { if (on) syncNotifyGuard(); } catch (e1) {}
-      setTimeout(function () { try { KCNotify.test(); } catch (e2) {} }, 400);
+      setTimeout(function () { ncDo('test', 'notif-test'); }, 400);
     });
 
     // ==== 进页面就检查授权：没开通知 / 后台没跑，直接弹窗引导去打开 ====
@@ -4291,7 +4726,7 @@
   function checkNotifyPerm(on, sup) {
     if (!sup) return;
     var pOn = true;
-    try { pOn = (window.KCNotify && KCNotify.notifOn) ? !!KCNotify.notifOn() : true; } catch (e) { pOn = true; }
+    try { pOn = (window.KCNotify && KCNotify.notifOn) ? !!KCNotify.notifOn() : !!nState('notifOn', 1); } catch (e) { pOn = true; }
     if (!pOn) {
       try {
         wx.showModal({
@@ -4301,7 +4736,7 @@
           cancelText: '以后再说',
           success: function (r) {
             if (!r.confirm) return;
-            try { KCNotify.askNotif(); } catch (e) {}
+            ncDo('askNotif', 'notif-on');
           }
         });
       } catch (e) {}
@@ -4315,7 +4750,7 @@
       try { st = String(KCNotify.state() || ''); } catch (e) {}
       if (st === 'off' && api.hasSession()) {
         var bOn = true;
-        try { bOn = !!KCNotify.batteryOn(); } catch (e) { bOn = true; }
+        try { bOn = KCNotify.batteryOn ? !!KCNotify.batteryOn() : true; } catch (e) { bOn = true; }
         wx.showModal({
           title: bOn ? '后台守护没运行' : '后台会被系统清理',
           content: bOn
@@ -4325,7 +4760,7 @@
           cancelText: '不用了',
           success: function (r) {
             if (!r.confirm) return;
-            try { if (!bOn) { KCNotify.askBattery(); } else { syncNotifyGuard(); } } catch (e) {}
+            try { if (!bOn) { ncDo('askBattery', 'battery-on'); } else { syncNotifyGuard(); } } catch (e) {}
           }
         });
       }
@@ -4485,62 +4920,169 @@
       '</div>';
   }
 
+  /** 充值中心：智能服务会员卡的落地页（到期日、剩余天数、报号与刷新） */
+  function viewRecharge() {
+    var d = (api.getStatus().data) || {};
+    var list = api.getDevices() || [];
+    var ct = String(api.curTid() || '');
+    var row = null;
+    for (var i = 0; i < list.length; i++) {
+      if (String(list[i].tid || list[i].term_id || '') === ct) { row = list[i]; break; }
+    }
+    if (!row) row = list[0] || {};
+    var exp = fmtDay(row.expire_date || '');
+    var plate = plateGood(plateOf(d)) ? plateOf(d) : String(row.dev_name || '未命名车辆');
+    var devId = ct || String(row.term_id || '—');
+    var days = null, over = false;
+    if (exp) {
+      var t1 = new Date(exp.replace(/-/g, '/') + ' 23:59:59').getTime();
+      if (!isNaN(t1)) {
+        days = Math.ceil((t1 - Date.now()) / 86400000);
+        over = days <= 0;
+      }
+    }
+    var stateTxt = exp ? (over ? '已到期' : '使用中') : '未开通';
+    var daysTxt = (days === null) ? '待同步' : (over ? '已过期 ' + Math.abs(days) + ' 天' : '剩余 ' + days + ' 天');
+
+    var PLAN = { 12: 180, 24: 330, 36: 450 };
+    var pick = parseInt(cfg('kc_ms_pick', '12'), 10);
+    if (PLAN[pick] === undefined) pick = 12;
+    var full = (function () {
+      var n = new Date();
+      function p2(x) { return (x < 10 ? '0' : '') + x; }
+      return n.getFullYear() + '-' + p2(n.getMonth() + 1) + '-' + p2(n.getDate()) + ' ' +
+        p2(n.getHours()) + ':' + p2(n.getMinutes()) + ':' + p2(n.getSeconds());
+    })();
+    var expFull = exp ? (exp + ' 00:00:00') : '服务器未提供';
+    var pickName = pick === 12 ? '一年期' : (pick === 24 ? '二年期' : '三年期');
+    root.innerHTML = '<div class="page ms-page"><div class="safe-top"></div>' +
+      '<div class="ms-nav"><button class="ms-x" onclick="UI.back()">✕</button><div class="ms-nt">会员服务</div></div>' +
+      '<div class="ms-hero">' +
+        '<div class="msh-row1"><span class="msh-badge">会员充值服务</span>' +
+        '<span class="msh-sync">同步于 ' + full + '</span></div>' +
+        '<div class="msh-k">远程控车有效期至</div>' +
+        '<div class="msh-v">' + esc(expFull) + '</div>' +
+        '<div class="msh-row2">' +
+          '<span class="msh-state' + (over ? ' off' : '') + '">' + esc(stateTxt) + '</span>' +
+          '<span class="msh-days">' + esc(daysTxt) + '</span>' +
+          '<span class="msh-plate">' + esc(plate) + '</span>' +
+        '</div>' +
+      '</div>' +
+      '<div class="ms-sec">选择续费时长</div>' +
+      '<div class="msp-plans">' +
+        Object.keys(PLAN).map(function (k) {
+          var m = Number(k), nm = m === 12 ? '一年期' : (m === 24 ? '二年期' : '三年期');
+          var per = (PLAN[m] / m).toFixed(1).replace('.0', '');
+          return '<div class="msp-plan' + (m === pick ? ' on' : '') + '" data-m="' + m + '">' +
+            '<div class="msp-l"><div class="msp-n">' + nm + '</div>' +
+            '<div class="msp-u">' + m + ' 个月 · 折合 ¥' + per + '/月</div></div>' +
+            '<div class="msp-r"><div class="msp-v"><em>¥</em>' + PLAN[m] + '</div></div>' +
+            '<i class="msp-ck">✓</i></div>';
+        }).join('') +
+      '</div>' +
+      '<div class="ms-btn" id="rcPay">立即支付 · ¥' + PLAN[pick] + '</div>' +
+      '<div class="ms-foot"><span id="rcRefresh">我已充值，刷新服务期限</span></div>' +
+      '<div class="ms-note">本机不接在线支付，价格由服务商（4S 店 / 装店渠道）收取。' +
+      '选好套餐，把下面的设备编号和套餐发给他，到账后点上面那行刷新即可。设备编号 ' + esc(devId) + '</div>' +
+      '</div>';
+
+    root.querySelectorAll('.msp-plan').forEach(function (it) {
+      it.addEventListener('click', function () {
+        var m = Number(it.getAttribute('data-m'));
+        cfgSet('kc_ms_pick', String(m));
+        root.querySelectorAll('.msp-plan').forEach(function (x) { x.classList.remove('on'); });
+        it.classList.add('on');
+        vibr(12);
+        pick = m; pickName = m === 12 ? '一年期' : (m === 24 ? '二年期' : '三年期');
+        var pb = document.getElementById('rcPay');
+        if (pb) pb.textContent = '立即支付 · ¥' + PLAN[pick];
+      });
+    });
+    var payBtn = document.getElementById('rcPay');
+    if (payBtn) payBtn.addEventListener('click', function () {
+      var info = '设备编号 ' + devId + '\n套餐 ' + pickName + ' ¥' + PLAN[pick] + ' 元';
+      wx.showModal({
+        title: '在线支付还没接',
+        content: '这个 App 不直接收款。把下面这行发给服务商（4S 店 / 装店），他收钱开通后，回来点「我已充值，刷新服务期限」就更新。\n\n' + info,
+        confirmText: '复制信息',
+        cancelText: '知道了',
+        success: function (r) {
+          if (r && r.confirm) {
+            try { wx.setClipboardData({ data: info }); } catch (e) {}
+          }
+        }
+      });
+    });
+    document.getElementById('rcRefresh').addEventListener('click', function () {
+      wx.showLoading({ title: '刷新中…', mask: true });
+      var done = function () {
+        wx.hideLoading();
+        wx.showToast({ title: '已刷新', icon: 'success' });
+        if (cur === 'recharge') viewRecharge();
+      };
+      try { api.fetchStatus(true).catch(function () {}).then(done); } catch (e) { wx.hideLoading(); done(); }
+    });
+    try { api.fetchStatus(true).catch(function () {}).then(function () { if (cur === 'recharge') viewRecharge(); }); } catch (e0) {}
+  }
+
   function viewVset() {
+    var bits = {};
+    try { bits = stateBits() || {}; } catch (eB) {}
+    var engOn = on1((api.liveCar() || {}).eng) || !!(bits && bits.eng === '1');
     var on = vsetState();
-    var real = vsetReal();
     root.innerHTML = '<div class="page"><div class="safe-top"></div>' +
       topbar('车辆设置', '') +
       '<div style="font-size:12px;color:#93a1b7;margin:10px 2px 0">设置车辆的实用功能，以满足您的个性化需求</div>' +
+      (engOn ? '' : '<div class="vs-off">车辆未启动，这些设置暂时改不了 — 先在首页点「启动」</div>') +
       '<div class="rows" style="margin-top:12px" id="vsetList">' +
       VSET_ITEMS.map(function (it) {
-        var r = real[it.k];
-        var tag = (r === true || r === false) ? '' : ' · 未回传';
         return '<label class="swrow"><img src="images/icons/' + it.i + '">' +
-          '<div><div class="t">' + esc(it.t) + '</div><div class="s">' + esc(it.s) + esc(tag) + '</div></div>' +
+          '<div><div class="t">' + esc(it.t) + '</div><div class="s">' + esc(it.s) + '</div></div>' +
           '<span class="sw"><input type="checkbox" data-k="' + it.k + '"' + (on[it.k] ? ' checked' : '') + '><span></span></span></label>';
       }).join('') + '</div>' +
-      '<div style="text-align:center;font-size:12px;color:#93a1b7;margin-top:14px">开关下发到车机，页面显示的是车机回传的真实状态</div></div>';
+      '<div style="text-align:center;font-size:12px;color:#93a1b7;margin-top:14px">开关下发到车机，页面显示的是车机回传的真实状态</div>' +
+      '<div style="font-size:12px;color:#93a1b7;margin:20px 2px 0">车辆资料与配置</div>' +
+      '<div class="rows" style="margin-top:10px">' +
+        '<div class="swrow" id="toWin"><img src="images/icons/gear.png">' +
+          '<div><div class="t">车窗配置</div><div class="s">这台车哪几块窗能升降，按实车校准</div></div>' +
+          '<div class="chev">›</div></div>' +
+      '</div></div>';
 
     root.querySelectorAll('.sw input').forEach(function (box) {
       box.addEventListener('change', function () {
         var k = box.getAttribute('data-k');
         var want = box.checked;
+        // 车辆没启动时车机不执行这些开关：先拦住并提示，不要让它显示"已打开"骗人
+        if (!engOn) {
+          box.checked = !want;
+          wx.showModal({
+            title: '先启动车辆',
+            content: '车辆没启动，设置改不了。\n先在首页点「启动」，车起来之后再回来改。',
+            showCancel: false, confirmText: '知道了'
+          });
+          return;
+        }
         var saved = {};
         try { saved = wx.getStorageSync('kc_vset') || {}; } catch (e) {}
         saved[k] = want;
         wx.setStorageSync('kc_vset', saved);
-        wx.showLoading({ title: '下发中…', mask: true });
-        api.setSetting(k, want).then(function () {
-          wx.hideLoading();
-          // 等一下车机回包，再读一次真实位图：真变了才算成功，不然明确说没确认
-          setTimeout(function () {
-            var r2 = vsetReal();
-            var now = r2[k];
-            if (now === want) {
-              wx.showToast({ title: want ? '已打开' : '已关闭', icon: 'success' });
-            } else {
-              wx.showToast({ title: '指令已发，车机还没确认', icon: 'none' });
-            }
-            if (cur === 'vset') viewVset();
-          }, 2600);
+        // 和原厂一样：点一下先变位，同时把指令下发到车机。
+        // 车机这些位经常不回传，不能拿"没回传"去把用户刚点的开关弹回去。
+        wx.showToast({ title: want ? '已下发：打开' : '已下发：关闭', icon: 'none', duration: 1600 });
+        var dBefore = curDrole();
+        api.setSetting(k, want).then(function (r) {
+          vsetDiagPush(k, want, r, '', dBefore);
+          try { api.fetchStatus(true); } catch (e0) {}
         }).catch(function (e) {
-          wx.hideLoading();
-          // 失败就回弹（用户很容易以为关掉了）
+          vsetDiagPush(k, want, null, (e && e.message) || '未知', dBefore);
           box.checked = !want;
           saved[k] = !want;
           wx.setStorageSync('kc_vset', saved);
-          wx.showToast({ title: (e && e.message) || '下发失败', icon: 'none' });
-          if (cur === 'vset') viewVset();
+          wx.showToast({ title: (e && e.message) || '下发失败，稍后再试', icon: 'none' });
         });
       });
     });
-    // 进页面时拉一次最新状态（车机位图在状态接口里）；只拉一次，避免自己调自己无限循环
-    if (!viewVset._loaded) {
-      viewVset._loaded = true;
-      api.fetchStatus(true).catch(function () {}).then(function () {
-        if (cur === 'vset') viewVset();
-      });
-    }
+    document.getElementById('toWin').addEventListener('click', function () { go('wincfg'); });
   }
 
   // ---------------- 扩展管理（原厂 dev_mng：设备参数 + 设备模式） ----------------
@@ -5437,7 +5979,15 @@
       '<div class="rows" style="margin-top:16px">' +
         '<div class="row" id="toUser"><span class="k">个人信息设置</span><span class="chev2">›</span></div>' +
         '<div class="row" id="toPwd"><span class="k">修改密码</span><span class="chev2">›</span></div>' +
+        '<div class="row" id="toInfo"><span class="k">车辆信息</span><span class="chev2">›</span></div>' +
+        '<div class="row" id="toManage"><span class="k">车辆管理</span><span class="chev2">›</span></div>' +
         '<div class="row last" id="toSwitch"><span class="k">切换账号</span><span class="chev2">›</span></div>' +
+      '</div>' +
+      '<div style="font-size:12px;color:#93a1b7;margin:18px 2px 0">设置</div>' +
+      '<div class="rows" style="margin-top:10px">' +
+        '<div class="row" id="toNotify"><span class="k">状态通知</span><span class="chev2">›</span></div>' +
+        '<div class="row" id="toWidget"><span class="k">桌面卡片设置</span><span class="chev2">›</span></div>' +
+        '<div class="row last" id="toHelp"><span class="k">使用说明</span><span class="chev2">›</span></div>' +
       '</div>' +
       '<button class="logout-btn" id="accOut">退出登录</button>' +
       '<div class="ver-tip">云联数字钥匙 · com.kongche.app</div></div>';
@@ -5445,7 +5995,12 @@
     document.getElementById('avaBig').addEventListener('click', function () { openAvatar(); });
     document.getElementById('toUser').addEventListener('click', function () { go('userinfo'); });
     document.getElementById('toPwd').addEventListener('click', function () { go('resetpwd'); });
+    document.getElementById('toInfo').addEventListener('click', function () { go('carinfo'); });
+    document.getElementById('toManage').addEventListener('click', function () { go('carmanage'); });
     document.getElementById('toSwitch').addEventListener('click', function () { go('accounts'); });
+    document.getElementById('toNotify').addEventListener('click', function () { go('notify'); });
+    document.getElementById('toWidget').addEventListener('click', function () { go('widgetcfg'); });
+    document.getElementById('toHelp').addEventListener('click', function () { go('help'); });
     document.getElementById('accOut').addEventListener('click', function () {
       wx.showModal({
         title: '退出登录', content: '退出后要重新输账号密码，车牌还留着。',
@@ -5500,13 +6055,19 @@
       '<div class="rows" style="margin-top:14px">' +
         '<div class="row"><span class="k">登录账号</span><span class="v">' + esc(nm) + '</span></div>' +
         '<div class="row"><span class="k">绑定手机</span><span class="v">' + esc(nm) + '</span></div>' +
+        '<div class="row" id="toModel"><span class="k">车型</span>' +
+          '<span class="v" style="margin-left:auto;margin-right:8px">' + esc(modelOf(d)) + '</span>' +
+          '<span class="chev2" style="margin-left:0">›</span></div>' +
         '<div class="row" id="toPlate"><span class="k">当前车辆</span>' +
           '<span class="v" style="margin-left:auto;margin-right:8px">' + (plateOf(d) === '点这里填车牌' ? '未填车牌' : esc(plateOf(d))) + '</span>' +
           '<span class="chev2" style="margin-left:0">›</span></div>' +
         '<div class="row last"><span class="k">设备编号</span><span class="v">' + esc(String(api.curTid() || st.tid || '—').slice(-8)) + '</span></div>' +
       '</div>' +
-      '<div class="tip-txt">点“当前车辆”可以改车牌号，改完主页立刻显示。<br>账号与绑定手机由车联网平台管理，APP 内不能直接改动。</div></div>';
+      '<div class="tip-txt">点“当前车辆”改车牌、点“车型”换车型，改完主页立刻显示。<br>账号与绑定手机由车联网平台管理，APP 内不能直接改动。</div></div>';
 
+    document.getElementById('toModel').addEventListener('click', function () {
+      openModelPick(function () { viewUserinfo(); });
+    });
     document.getElementById('toPlate').addEventListener('click', function () {
       editPlate(plateOf(d) === '点这里填车牌' ? '' : plateOf(d), function () { viewUserinfo(); });
     });
@@ -5818,6 +6379,7 @@
         '<div style="font-size:12px;color:#8b99ad;margin-top:4px">' + esc(modelOf(d)) + ' · ' + esc(plateOf(d)) + '</div></div>' +
         '<div style="margin-left:auto;font-size:12px;color:#0d5cd1">账号 ›</div>' +
       '</div>' +
+
       '<div class="menu-grid" id="mGrid" style="margin-top:14px"></div>' +
       '<div id="mTip" style="display:none;font-size:12px;color:#93a1b7;margin:14px 2px 0">按住任意卡片直接拖动即可换位，松手自动保存</div></div>';
 
@@ -5828,6 +6390,8 @@
     var sk = document.getElementById('mSort');
     sk.addEventListener('click', function () {
       SORTING = !SORTING;
+      // 排序时才禁止默认手势，平时格子放行上下滚动
+      try { root.classList.toggle('sorting-on', SORTING); } catch (e) {}
       sk.textContent = SORTING ? '完成' : '排序';
       sk.style.color = SORTING ? '#12a05a' : '#0d5cd1';
       var tip = document.getElementById('mTip');
@@ -5920,34 +6484,92 @@
       '<div style="height:40px"></div></div>';
   }
 
+  /** 通讯录选人：原生选完回填到当前打开的输入框 */
+  var lastUsrInput = null, lastNoteInput = null;
+  function pickContactNative() {
+    try { if (window.AndroidUi && AndroidUi.pickContact) { AndroidUi.pickContact(); return; } } catch (e) {}
+    wx.showToast({ title: '这台手机打不开通讯录', icon: 'none' });
+  }
+  window.__contactPicked = function (nm, num) {
+    try {
+      if (!lastUsrInput) return;
+      var n0 = String(num || '').replace(/[\s\-()（）]/g, '').replace(/^\+?86/, '');
+      lastUsrInput.value = n0;
+      var wrap = lastUsrInput.parentNode;
+      var tip = wrap && wrap.querySelector('.usr-name');
+      if (tip) {
+        tip.textContent = nm ? String(nm) : '';
+        tip.style.display = nm ? 'block' : 'none';
+      }
+      // 联系人姓名顺手填进备注，用户可再改
+      if (lastNoteInput && nm && !lastNoteInput.value.trim()) lastNoteInput.value = String(nm);
+      wx.showToast({ title: nm ? ('已选 ' + nm) : '号码已填入', icon: 'none' });
+    } catch (e) {}
+  };
+
   function viewShare(noFetch) {
-    // 设备列表还没到手时先拉一次，否则分不清车主/副号
     var devs0 = (api.getDevices ? api.getDevices() : []) || [];
     if (!noFetch && !devs0.length && api.devList) {
       api.devList().then(function () { viewShare(true); }).catch(function () { viewShare(true); });
       return;
     }
-    // 副号：只看自己的授权卡，不进授权列表
     var mv = myDevInfo();
     if (mv && devSubEnd(mv)) { viewShareSub(mv); return; }
     root.innerHTML = '<div class="page"><div class="safe-top"></div>' +
-      topbar('钥匙分享', '<span style="font-size:12px;color:#93a1b7" id="aCount">读取中…</span>') +
-      '<div style="font-size:12px;color:#93a1b7;margin:10px 2px 0">授权后对方用他自己的账号登录，就能看到这辆车、远程控制</div>' +
-      '<div id="alist" style="margin-top:12px"><div class="empty">正在读授权…</div></div>' +
-      '<button class="big-btn" id="aAdd" style="margin-top:16px">添加授权</button></div>';
-
+      topbar('钥匙分享', '<span class="nav-pill">临时</span>') +
+      '<div class="shr-hero">' +
+        '<div class="shr-h-t">临时借车</div>' +
+        '<div class="shr-h-s">给朋友、同事开几天，到点自动收回，不影响自己用。家里固定用车的人走「亲情钥匙」。</div>' +
+        '<div class="shr-h-stat"><span class="shr-h-n" id="aCount">0</span><span class="shr-h-u">把在用</span></div>' +
+      '</div>' +
+      '<div class="shr-sec">授权记录</div>' +
+      '<div id="alist"><div class="empty">正在读授权…</div></div>' +
+      '<button class="big-btn shr-btn" id="aAdd" style="margin-top:18px">临时授权一把钥匙</button></div>';
     document.getElementById('aAdd').addEventListener('click', askShare);
-    loadAuths();
+    loadAuths('temp');
   }
 
-  function loadAuths() {
+  /** 亲情钥匙：家里固定用车的人，长期有效 */
+  function viewFam(noFetch) {
+    var devs0 = (api.getDevices ? api.getDevices() : []) || [];
+    if (!noFetch && !devs0.length && api.devList) {
+      api.devList().then(function () { viewFam(true); }).catch(function () { viewFam(true); });
+      return;
+    }
+    root.innerHTML = '<div class="page"><div class="safe-top"></div>' +
+      topbar('亲情钥匙', '<span class="nav-pill fam">长期</span>') +
+      '<div class="shr-hero fam">' +
+        '<div class="shr-h-t">家里人用车</div>' +
+        '<div class="shr-h-s">他用自己的账号登录就能看到这台车、随时开，不用每次授权。临时借给朋友的走「钥匙分享」。</div>' +
+        '<div class="shr-h-stat"><span class="shr-h-n" id="aCount">0</span><span class="shr-h-u">位家人</span></div>' +
+      '</div>' +
+      '<div class="shr-sec">家人名单</div>' +
+      '<div id="alist"><div class="empty">正在读家人…</div></div>' +
+      '<button class="big-btn fam-add" id="aAdd" style="margin-top:18px">添加家人</button></div>';
+    document.getElementById('aAdd').addEventListener('click', askFam);
+    loadAuths('fam');
+  }
+
+  function loadAuths(mode) {
     api.getAuthList().then(function (r) {
       AUTHS = (r && r.rows) || [];
-      renderAuths(r);
+      renderAuths(r, mode);
     }).catch(function (e) {
       AUTHS = [];
-      renderAuths({ ok: false, msg: (e && e.message) || '' });
+      renderAuths({ ok: false, msg: (e && e.message) || '' }, mode);
     });
+  }
+
+  /** 授权还剩几天（没写到期 = 长期） */
+  function authLeftDays(x) {
+    var e = toSec(x.auth_end !== undefined ? x.auth_end : (x.end !== undefined ? x.end : 0));
+    if (!e) return null;
+    return Math.floor((e - Date.now() / 1000) / 86400);
+  }
+  /** 长期（≥30 天或没到期）算亲情钥匙，30 天以内算临时借车 */
+  function isFamAuth(x) {
+    var l = authLeftDays(x);
+    return l === null || l >= 30;
   }
 
   function authName(x) {
@@ -5965,43 +6587,70 @@
     return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
   }
 
-  function renderAuths(res) {
+  function renderAuths(res, mode) {
     var box = document.getElementById('alist');
     var cnt = document.getElementById('aCount');
     if (!box) return;
-    if (cnt) cnt.textContent = AUTHS.length ? AUTHS.length + ' 个' : '没有';
-    if (!AUTHS.length) {
-      box.innerHTML = '<div class="empty">' + (res && res.ok === false ? '读取失败：' + esc(res.msg || '') : '还没有授权别人用车') + '</div>';
+    var fam = mode === 'fam';
+    var rows = (AUTHS || []).filter(function (x) { return isFamAuth(x) === fam; });
+    // 临时钥匙按“快到期在前”排，让人一眼看到该收回/该续的
+    if (!fam) rows.sort(function (a, b) {
+      var la = authLeftDays(a), lb = authLeftDays(b);
+      if (la === null) la = 9e9; if (lb === null) lb = 9e9;
+      return la - lb;
+    });
+    if (cnt) cnt.textContent = String(rows.length);
+    if (!rows.length) {
+      box.innerHTML = '<div class="empty">' +
+        (res && res.ok === false ? '读取失败：' + esc(res.msg || '') :
+          (fam ? '还没加家里人。加了之后他用自己的账号登录，一直能用车'
+               : '没有临时授权。要给朋友临时用车，点下面加一把')) + '</div>';
       return;
     }
-    box.innerHTML = AUTHS.map(function (x, i) {
+    box.innerHTML = rows.map(function (x) {
+      var gi = AUTHS.indexOf(x);
       var a = authAccount(x);
-      return '<div class="fence-card"><div><div class="n">' + esc(authName(x)) + (a ? ' · ' + esc(a) : '') + '</div>' +
-        '<div class="m">' + (x.auth_begin || x.begin ? '开始 ' + esc(tsDay(x.auth_begin || x.begin)) : '') +
-        (x.auth_end || x.end ? ' · 到期 ' + esc(tsDay(x.auth_end || x.end)) : '') + '</div></div>' +
-        '<button class="shr" data-s="' + i + '">分享</button>' +
-        '<button class="del" data-i="' + i + '">取消</button></div>';
+      var nm = authName(x);
+      var l = authLeftDays(x);
+      var ltxt = (l === null || l > 36500 ? '长期有效' : (l <= 0 ? '已过期' : '还剩 ' + l + ' 天'));
+      if (fam) {
+        return '<div class="fam-card"><div class="fam-av">' + esc(String(nm || '家').slice(0, 1)) + '</div>' +
+          '<div class="fam-b"><div class="fam-n">' + esc(nm) +
+          (l === null || l > 36500 ? '<span class="fam-tag">长期</span>' : '') + '</div>' +
+          '<div class="fam-s">' + esc(a || '') + (a ? ' · ' : '') + esc(ltxt) + '</div></div>' +
+          '<button class="fam-x" data-i="' + gi + '">移除</button></div>';
+      }
+      return '<div class="shr-c' + (l !== null && l <= 0 ? ' dead' : '') + '">' +
+        '<div class="shr-av">' + esc(String(nm || '友').slice(0, 1)) + '</div>' +
+        '<div class="shr-main"><div class="shr-n">' + esc(nm) + '</div>' +
+        '<div class="shr-a">' + esc(a || '未填账号') + '</div>' +
+        '<div class="shr-meta"><span class="shr-lv' + (l !== null && l <= 1 ? ' soon' : '') + '">' +
+        (l !== null && l <= 0 ? '已过期' : esc(ltxt)) + '</span>' +
+        '<span class="shr-b">' + (x.auth_begin || x.begin ? esc(tsDay(x.auth_begin || x.begin)) + ' 起' : '') + '</span></div></div>' +
+        '<div class="shr-acts"><button class="shr" data-s="' + gi + '">转发</button>' +
+        '<button class="del" data-i="' + gi + '">收回</button></div></div>';
     }).join('');
+
     box.querySelectorAll('.shr').forEach(function (b) {
       b.addEventListener('click', function () {
         var row = AUTHS[Number(b.getAttribute('data-s'))];
         sharePanel(authAccount(row) || authName(row), tsDay(row.auth_begin || row.begin), tsDay(row.auth_end || row.end));
       });
     });
-    box.querySelectorAll('.del').forEach(function (b) {
+    box.querySelectorAll('.del, .fam-x').forEach(function (b) {
       b.addEventListener('click', function () {
         var row = AUTHS[Number(b.getAttribute('data-i'))];
         wx.showModal({
-          title: '取消授权',
-          content: '取消后对方就不能再用这台车了。',
+          title: fam ? '移除家人' : '收回这把钥匙',
+          content: fam ? '移除后他就看不到这台车了，之后要重新添加。' : '收回后对方马上就不能再用这台车，到期也会自动收回。',
           success: function (r) {
             if (!r.confirm) return;
             wx.showLoading({ title: '提交中…', mask: true });
             api.delAuth(row).then(function (x) {
               wx.hideLoading();
               if (x && x.ok === false) throw new Error(x.msg || '服务器没接受');
-              wx.showToast({ title: '已取消', icon: 'success' });
-              loadAuths();
+              wx.showToast({ title: fam ? '已移除' : '已收回', icon: 'success' });
+              loadAuths(mode);
             }).catch(function (e) {
               wx.hideLoading();
               wx.showModal({ title: '没成功', content: (e && e.message) || '网络不通', showCancel: false });
@@ -6012,29 +6661,103 @@
     });
   }
 
+  /** 添加家人：称呼 + 手机号 + 长期/1年 */
+  function askFam() {
+    var mask = document.createElement('div');
+    mask.className = 'kc-mask';
+    mask.innerHTML = '<div class="kc-modal"><div class="kc-modal-t">添加家人</div>' +
+      '<div class="kc-modal-c">他用自己的手机号登录，就能长期开这台车</div>' +
+      '<div class="fam-chips">' +
+        ['爸爸', '妈妈', '爱人', '儿子', '女儿', '家人'].map(function (x, i) {
+          return '<button class="fam-chip' + (i === 5 ? ' on' : '') + '" data-w="' + x + '">' + x + '</button>';
+        }).join('') +
+      '</div>' +
+      '<div class="usr-wrap" style="margin-top:12px"><input id="famUsr" inputmode="numeric" placeholder="家人手机号 / 账号" ' +
+      'style="width:100%;height:46px;border:1px solid #dbe4f2;border-radius:12px;padding:0 88px 0 12px;font-size:16px;outline:none;box-sizing:border-box">' +
+      '<button class="usr-pick" id="famPick">通讯录</button></div>' +
+      '<div class="usr-name" style="display:none"></div>' +
+      '<div class="radius-row w5"><button data-d="0" class="on">长期</button><button data-d="365">1 年</button></div>' +
+      '<div class="kc-modal-b"><button class="kc-btn-plain" id="famNo">取消</button>' +
+      '<button class="kc-btn-main" id="famOk">添加</button></div></div>';
+    document.body.appendChild(mask);
+    var who = '家人', days = 0;
+    mask.querySelectorAll('.fam-chip').forEach(function (b) {
+      b.addEventListener('click', function () {
+        mask.querySelectorAll('.fam-chip').forEach(function (x) { x.classList.remove('on'); });
+        b.classList.add('on'); who = b.getAttribute('data-w');
+      });
+    });
+    var durBtns = mask.querySelectorAll('button[data-d]');
+    for (var i = 0; i < durBtns.length; i++) {
+      durBtns[i].addEventListener('click', function (e) {
+        for (var j = 0; j < durBtns.length; j++) durBtns[j].classList.remove('on');
+        this.classList.add('on'); days = Number(this.getAttribute('data-d'));
+      });
+    }
+    var inp = mask.querySelector('#famUsr');
+    lastUsrInput = inp;
+    lastNoteInput = null;
+    var pk = mask.querySelector('#famPick');
+    if (pk) pk.addEventListener('click', function (e) { e.preventDefault(); pickContactNative(); });
+    setTimeout(function () { try { inp.focus(); } catch (e) {} }, 80);
+    mask.querySelector('#famNo').addEventListener('click', function () { mask.remove(); });
+    mask.querySelector('#famOk').addEventListener('click', function () {
+      var usr = inp.value.trim();
+      if (!usr) { wx.showToast({ title: '先填家人手机号', icon: 'none' }); return; }
+      var opt = { usr: usr, name: who };
+      if (days > 0) opt.seconds = days * 86400;
+      else opt.end = Math.floor(new Date(2099, 11, 31, 23, 59, 59).getTime() / 1000);
+      mask.remove();
+      wx.showLoading({ title: '提交中…', mask: true });
+      api.addAuth(opt).then(function (x) {
+        wx.hideLoading();
+        if (x && x.ok === false) throw new Error(x.msg || '服务器没接受');
+        wx.showToast({ title: '已添加' + who, icon: 'success' });
+        loadAuths('fam');
+        sharePanel(usr, tsDay(Math.floor(Date.now() / 1000)), tsDay(opt.end || (Math.floor(Date.now() / 1000) + opt.seconds)));
+      }).catch(function (e2) {
+        wx.hideLoading();
+        wx.showModal({ title: '没成功', content: (e2 && e2.message) || '账号不对或网络不通', showCancel: false });
+      });
+    });
+  }
+
   function askShare() {
     var mask = document.createElement('div');
     mask.className = 'kc-mask';
-    mask.innerHTML = '<div class="kc-modal"><div class="kc-modal-t">添加授权</div>' +
-      '<div class="kc-modal-c">填对方登录用的手机号，选个有效期</div>' +
-      '<div style="margin-top:14px"><input id="shUsr" inputmode="numeric" placeholder="对方手机号 / 账号" ' +
-      'style="width:100%;height:46px;border:1px solid #dbe4f2;border-radius:12px;padding:0 12px;font-size:16px;outline:none;box-sizing:border-box"></div>' +
-      '<div class="radius-row w5"><button data-d="7">7 天</button><button data-d="30">30 天</button><button data-d="90">90 天</button><button data-d="365">1 年</button><button data-d="0">长期</button></div>' +
+    mask.innerHTML = '<div class="kc-modal"><div class="kc-modal-t">临时授权一把钥匙</div>' +
+      '<div class="kc-modal-c">填对方登录用的手机号，选个用车时长，到点自动收回</div>' +
+      '<div class="usr-wrap" style="margin-top:14px"><input id="shUsr" inputmode="numeric" placeholder="对方手机号 / 账号" ' +
+      'style="width:100%;height:46px;border:1px solid #dbe4f2;border-radius:12px;padding:0 88px 0 12px;font-size:16px;outline:none;box-sizing:border-box">' +
+      '<button class="usr-pick" id="shPick">通讯录</button></div>' +
+      '<div class="usr-name" style="display:none"></div>' +
+      '<div style="margin-top:10px"><input id="shNote" placeholder="备注：谁在用，比如 张三 · 同事" ' +
+      'style="width:100%;height:44px;border:1px solid #dbe4f2;border-radius:12px;padding:0 12px;font-size:15px;outline:none;box-sizing:border-box"></div>' +
+      '<div class="radius-row w4"><button data-d="259200">3 天</button><button data-d="604800">7 天</button></div>' +
       '<div class="kc-modal-b"><button class="kc-btn-plain" data-x="0">取消</button></div></div>';
     document.body.appendChild(mask);
     var inp = mask.querySelector('#shUsr');
+    lastUsrInput = inp;
+    lastNoteInput = mask.querySelector('#shNote');
+    var pk = mask.querySelector('#shPick');
+    if (pk) pk.addEventListener('click', function (e) { e.preventDefault(); pickContactNative(); });
     setTimeout(function () { try { inp.focus(); } catch (e) {} }, 80);
     mask.addEventListener('click', function (e) {
       var b = e.target.closest('button');
       if (!b) return;
       if (b.getAttribute('data-x') === '0') { mask.remove(); return; }
-      var days = Number(b.getAttribute('data-d'));
+      var dv = b.getAttribute('data-d');
       var usr = inp.value.trim();
       if (!usr) { wx.showToast({ title: '先填对方账号', icon: 'none' }); return; }
-      // 0 = 长期：直接给 2099-12-31 23:59:59，授权列表里会显示成 2099 年到期
-      var opt = { usr: usr, name: usr };
-      if (days > 0) opt.seconds = days * 86400;
-      else opt.end = Math.floor(new Date(2099, 11, 31, 23, 59, 59).getTime() / 1000);
+      // 临时钥匙只给短期：2 小时 / 今晚 24 点 / 3 天 / 7 天，永久请去亲情钥匙
+      var note = (lastNoteInput && lastNoteInput.value || '').trim();
+      var opt = { usr: usr, name: note || usr };
+      if (dv === 'today') {
+        var t0 = new Date(); t0.setHours(23, 59, 59, 0);
+        opt.end = Math.floor(t0.getTime() / 1000);
+      } else {
+        opt.seconds = Number(dv);
+      }
       mask.remove();
       wx.showLoading({ title: '提交中…', mask: true });
       api.addAuth(opt).then(function (x) {
@@ -6415,85 +7138,370 @@
 
   // ---------- 行驶轨迹 ----------
   var TRACK_DAY = 0;
+  /** 单段行程详情：哪里到哪里、用时、均速、最高速 */
+  var SEG_K = 0;
+  var TK = { pts: [], ll: [], dist: 0, mins: 0, t0: 0, t1: 0, segs: [], series: [] };
+  function viewSeg() {
+    var seg = (TK.segs || [])[SEG_K];
+    if (!seg || !seg.pts || !seg.pts.length) { wx.showToast({ title: '这段没数据', icon: 'none' }); return; }
+    var pts = seg.pts;
+    var labels = ['今天', '昨天', '前天'];
+    var km = seg.dist / 1000;
+    var mm = Math.round(seg.moveT / 60);
+    var durTxt = mm >= 60 ? (Math.floor(mm / 60) + '时' + (mm % 60) + '分') : (mm > 0 ? (mm + '分') : '不足1分');
+    root.innerHTML = '<div class="page"><div class="safe-top"></div>' +
+      topbar('第 ' + (SEG_K + 1) + ' 段', '<span class="nav-pill">' + labels[TRACK_DAY] + '</span>') +
+      '<div class="seg-hero">' +
+        '<div class="seg-hv">' + km.toFixed(1) + '<span>km</span></div>' +
+        '<div class="seg-hs">' + fmtHM(seg.t0) + ' 出发 · ' + fmtHM(seg.t1) + ' 到达 · 用了 ' + durTxt + '</div>' +
+      '</div>' +
+      '<div id="smap" class="seg-map"></div>' +
+      '<div class="seg-grid">' +
+        '<div class="seg-gi"><div class="v">' + durTxt + '</div><div class="k">行驶时长</div></div>' +
+        '<div class="seg-gi"><div class="v">' + (seg.avg ? seg.avg.toFixed(1) : '0') + '<em>km/h</em></div><div class="k">平均速度</div></div>' +
+        '<div class="seg-gi"><div class="v">' + (seg.maxSpeed ? seg.maxSpeed.toFixed(0) : '0') + '<em>km/h</em></div><div class="k">最高速度</div></div>' +
+        '<div class="seg-gi"><div class="v">' + pts.length + '<em>个</em></div><div class="k">定位点</div></div>' +
+      '</div>' +
+      '<div class="seg-route">' +
+        '<div class="sr-row"><span class="sr-dot g">起</span><div class="sr-b"><div class="sr-t" id="sFrom">解析中…</div>' +
+        '<div class="sr-s">' + fmtHM(seg.t0) + '</div></div></div>' +
+        '<div class="sr-line"></div>' +
+        '<div class="sr-row"><span class="sr-dot r">终</span><div class="sr-b"><div class="sr-t" id="sTo">解析中…</div>' +
+        '<div class="sr-s">' + fmtHM(seg.t1) + '</div></div></div>' +
+      '</div>' +
+      '<div class="seg-tip">这就是这一段的起终点和车速，回上一页可以看完整路线</div>' +
+      '</div>';
+
+    // 小地图：只画这一段
+    try {
+      killMap();
+      var gl = [];
+      pts.forEach(function (q) {
+        try { var t = api.wgs2gcj(q.lat, q.lng); gl.push([t && isFinite(t.lat) ? t.lat : q.lat, t && isFinite(t.lng) ? t.lng : q.lng]); }
+        catch (e) { gl.push([q.lat, q.lng]); }
+      });
+      var mid = gl[Math.floor(gl.length / 2)] || [26.58, 107.98];
+      MAP = newMap(document.getElementById('smap'), mid[0], mid[1], 15);
+      if (MAP && gl.length) {
+        L.polyline(gl, { color: '#0d5cd1', weight: 5, opacity: .92 }).addTo(MAP);
+        L.marker(gl[0], { icon: stopIcon('起', '#12a05a') }).addTo(MAP);
+        L.marker(gl[gl.length - 1], { icon: stopIcon('终', '#e2502b') }).addTo(MAP);
+        try { MAP.fitBounds(gl, { padding: [34, 34], maxZoom: 17, animate: false }); } catch (e2) {}
+      }
+    } catch (e3) { MAP = null; }
+
+    // 地址反查
+    var pa = pts[0], pb = pts[pts.length - 1];
+    revGeo(pa.lat, pa.lng, function (nm) {
+      var e = document.getElementById('sFrom');
+      if (e) e.textContent = nm || (pa.lat.toFixed(4) + ', ' + pa.lng.toFixed(4));
+    });
+    revGeo(pb.lat, pb.lng, function (nm) {
+      var e = document.getElementById('sTo');
+      if (e) e.textContent = nm || (pb.lat.toFixed(4) + ', ' + pb.lng.toFixed(4));
+    });
+    setTimeout(function () {
+      var ea = document.getElementById('sFrom'), eb = document.getElementById('sTo');
+      if (ea && ea.textContent === '解析中…') ea.textContent = pa.lat.toFixed(4) + ', ' + pa.lng.toFixed(4);
+      if (eb && eb.textContent === '解析中…') eb.textContent = pb.lat.toFixed(4) + ', ' + pb.lng.toFixed(4);
+    }, 3200);
+  }
+
+  /** 行驶轨迹（照设计稿：地图+均速浮层、三格数据、行程分段、速度曲线、回放/分享） */
   function viewTrack(day) {
     if (day !== undefined) TRACK_DAY = day;
     var labels = ['今天', '昨天', '前天'];
-    var p = carPoint();
+    var oilL = 8;
+    try { oilL = Number(wx.getStorageSync('kc_oil_l100') || 8) || 8; } catch (e0) {}
     root.innerHTML = '<div class="page"><div class="safe-top"></div>' +
-      topbar('行驶轨迹', '<span style="font-size:12px;color:#93a1b7" id="tkInfo">—</span>') +
-      '<div class="radius-row" style="margin-top:10px">' +
-      labels.map(function (x, i) {
-        return '<button data-d="' + i + '" style="' + (i === TRACK_DAY ? 'background:#0d5cd1;color:#fff' : '') + '">' + x + '</button>';
-      }).join('') + '</div>' +
-      '<div class="mapbox tall" id="tmap"></div>' +
-      '<div class="track-kpi">' +
-        '<div><div class="v" id="tkDist">—</div><div class="k">总里程</div></div>' +
-        '<div><div class="v" id="tkDur">—</div><div class="k">用时</div></div>' +
-        '<div><div class="v" id="tkSpan">—</div><div class="k">时段</div></div>' +
+      topbar('行驶轨迹', '<span class="tk-cnt" id="tkInfo">—</span>') +
+      '<div class="tk-tabs">' +
+        labels.map(function (x, i) {
+          return '<button class="tk-tab' + (i === TRACK_DAY ? ' on' : '') + '" data-d="' + i + '">' + x + '</button>';
+        }).join('') +
       '</div>' +
-      '<div class="mapinfo"><div class="t" id="tkTitle">正在查…</div><div class="s" id="tkSub"></div></div></div>';
+      '<div class="tk-map">' +
+        '<div id="tmap" class="tk-tmap"></div>' +
+        '<div class="tk-avg" id="tkAvgBox" style="display:none">' +
+          '<i class="tk-avg-ic"></i>' +
+          '<div><div class="tk-avg-k">平均速度</div><div class="tk-avg-v" id="tkAvg">—</div></div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="tk-kpi">' +
+        '<div class="tk-kpi-i"><div class="v" id="tkDist">—</div><div class="k">总里程</div></div>' +
+        '<div class="tk-kpi-i"><div class="v" id="tkDur">—</div><div class="k">行驶时长</div></div>' +
+        '<div class="tk-kpi-i" id="tkOilTap"><div class="v" id="tkOil">—</div><div class="k">油耗估算</div></div>' +
+      '</div>' +
+      '<div class="tk-card"><div class="tk-card-t">行程分段<span class="tk-card-s" id="tkSegN"></span></div><div class="tk-seg" id="tkSeg"><div class="tk-empty">正在算…</div></div></div>' +
+      '<div class="tk-card"><div class="tk-card-t">速度曲线</div><div class="tk-chart" id="tkChart"><div class="tk-empty">正在算…</div></div></div>' +
+      '<div class="tk-btns">' +
+        '<button class="tk-b tk-replay" id="tkReplay"><i></i>轨迹回放</button>' +
+        '<button class="tk-b tk-main" id="tkShare"><i></i>分享行程</button>' +
+      '</div>' +
+      '</div>';
 
-    root.querySelectorAll('[data-d]').forEach(function (b) {
-      b.addEventListener('click', function () { viewTrack(Number(b.getAttribute('data-d'))); });
+    root.querySelectorAll('.tk-tab').forEach(function (btn) {
+      btn.addEventListener('click', function () { viewTrack(Number(btn.getAttribute('data-d'))); });
     });
 
-    killMap();
-    var c = p || { lat: 26.58, lng: 107.98 };
-    MAP = newMap(document.getElementById('tmap'), c.lat, c.lng, 14); afterMap();
+    try { killMap(); } catch (eK) {}
+    var p0 = carPoint() || { lat: 26.58, lng: 107.98 };
+    try { MAP = newMap(document.getElementById('tmap'), p0.lat, p0.lng, 14); afterMap(); } catch (eM) { MAP = null; }
 
     var now = new Date();
     var base = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - TRACK_DAY * 86400000;
     var bg = Math.floor(base / 1000), ed = Math.floor((base + 86400000) / 1000);
 
+    TK = { pts: [], ll: [], dist: 0, mins: 0, t0: 0, t1: 0, segs: [], series: [] };
+
     api.trackQuery(bg, ed).then(function (r) {
       var info = document.getElementById('tkInfo');
-      var title = document.getElementById('tkTitle');
-      var sub = document.getElementById('tkSub');
       if (!r || !r.ok) {
-        if (title) title.textContent = '查不到';
-        if (sub) sub.textContent = (r && r.msg) || '服务器没回数据';
         if (info) info.textContent = '0 个点';
+        document.getElementById('tkSeg').innerHTML = '<div class="tk-empty">查不到，服务器没回数据</div>';
+        document.getElementById('tkChart').innerHTML = '<div class="tk-empty">查不到数据</div>';
         return;
       }
-      var pts = r.points || [];
+      var pts = (r.points || []).slice();
       if (info) info.textContent = pts.length + ' 个点';
       if (!pts.length) {
-        if (title) title.textContent = '这段没有轨迹';
-        if (sub) sub.textContent = '换个日期试试，或者那天车没动';
+        document.getElementById('tkSeg').innerHTML = '<div class="tk-empty">' + labels[TRACK_DAY] + '没有轨迹，换个日期看看</div>';
+        document.getElementById('tkChart').innerHTML = '<div class="tk-empty">这天车没动</div>';
         return;
       }
-      var ll = [], dist = 0;
-      var prev = null;
+      // 坐标转换 + 里程 + 分速
+      var ll = [], dist = 0, prev = null;
       pts.forEach(function (q) {
-        var g = { lat: q.lat, lng: q.lng };
+        var g = { lat: +q.lat, lng: +q.lng };
         try { var t = api.wgs2gcj(q.lat, q.lng); if (t && isFinite(t.lat)) g = t; } catch (e) {}
-        ll.push([+g.lat, +g.lng]);
-        if (prev) dist += api.haversine({ lat: prev.lat, lng: prev.lng }, { lat: q.lat, lng: q.lng });
-        prev = q;
+        ll.push([g.lat, g.lng]);
+        if (prev) {
+          var d = api.haversine({ lat: prev.q.lat, lng: prev.q.lng }, { lat: q.lat, lng: q.lng });
+          dist += d;
+          var dt = (Number(q.t) || 0) - (Number(prev.q.t) || 0);
+          if (dt > 2 && dt < 900) {
+            var sp = (d / dt) * 3.6;
+            if (isFinite(sp) && sp > 0 && sp < 160) TK.series.push({ t: Number(q.t) || 0, v: sp });
+          }
+        }
+        prev = { q: q };
       });
+      TK.pts = pts; TK.ll = ll; TK.dist = dist;
+      TK.t0 = Number(pts[0].t) || 0;
+      TK.t1 = Number(pts[pts.length - 1].t) || 0;
+      TK.mins = Math.max(0, Math.round((TK.t1 - TK.t0) / 60));
+
       if (MAP) {
-        L.polyline(ll, { color: '#0d5cd1', weight: 4, opacity: .9 }).addTo(MAP);
+        L.polyline(ll, { color: '#0d5cd1', weight: 5, opacity: .92 }).addTo(MAP);
         L.marker(ll[0], { icon: stopIcon('起', '#12a05a') }).addTo(MAP);
         L.marker(ll[ll.length - 1], { icon: stopIcon('终', '#e2502b') }).addTo(MAP);
-        // 自适应到轨迹范围，能放大就放大，街道看得清
-        try { MAP.fitBounds(ll, { padding: [46, 46], maxZoom: 17, animate: false }); } catch (e) {}
+        try { MAP.fitBounds(ll, { padding: [46, 46], maxZoom: 17, animate: false }); } catch (e2) {}
       }
+
+      // 分段：车停住（连续点几乎不动、停够 4 分钟）就断开；用时只算真正在动的时间
+      var segs = [], cur = { i0: 0, dist: 0, moveT: 0, t0: Number(pts[0].t) || 0, t1: Number(pts[0].t) || 0 };
+      var stillFrom = 0, allMoveT = 0;
+      for (var i = 1; i < pts.length; i++) {
+        var d2 = api.haversine({ lat: pts[i - 1].lat, lng: pts[i - 1].lng }, { lat: pts[i].lat, lng: pts[i].lng });
+        var gap = Math.max(0, (Number(pts[i].t) || 0) - (Number(pts[i - 1].t) || 0));
+        var ti = Number(pts[i].t) || 0;
+        cur.dist += d2;
+        cur.t1 = ti;
+        if (d2 >= Math.max(25, gap * 1.2)) {
+          cur.moveT += gap;
+          allMoveT += gap;
+          stillFrom = 0;
+        } else {
+          if (!stillFrom) stillFrom = Number(pts[i - 1].t) || ti;
+          if (ti - stillFrom >= 240) {
+            cur.i1 = i - 1;
+            segs.push(cur);
+            cur = { i0: i, dist: 0, moveT: 0, t0: ti, t1: ti };
+            stillFrom = 0;
+          }
+        }
+      }
+      cur.i1 = pts.length - 1;
+      segs.push(cur);
+      TK.segs = segs.filter(function (x) { return x.dist > 80; });
+      TK.segs.forEach(function (x) {
+        x.pts = pts.slice(x.i0, x.i1 + 1);
+        var mx = 0;
+        x.pts.forEach(function (pp) { var sp = Number(pp.speed) || 0; if (sp > mx) mx = sp; });
+        x.maxSpeed = mx;
+        x.avg = x.moveT > 0 ? (x.dist / 1000) / (x.moveT / 3600) : 0;
+        x.begin = Number(x.pts[0].t) || 0;
+        x.endT = Number(x.pts[x.pts.length - 1].t) || 0;
+      });
+      var moveMin = Math.round(allMoveT / 60);
+      if (moveMin < 1) moveMin = TK.mins;   // 点太稀、算不出移动时长时退回首尾差
+
+      // 三格
       var dEl = document.getElementById('tkDist');
       var duEl = document.getElementById('tkDur');
-      var spEl = document.getElementById('tkSpan');
-      var t0 = Number(pts[0].t) || 0, t1 = Number(pts[pts.length - 1].t) || 0;
-      var mins = Math.max(0, Math.round((t1 - t0) / 60));
       if (dEl) dEl.textContent = (dist / 1000).toFixed(1) + ' km';
-      if (duEl) duEl.textContent = mins >= 60 ? (Math.floor(mins / 60) + '时' + (mins % 60) + '分') : (mins + '分');
-      if (spEl) spEl.textContent = fmtTime(t0).slice(0, 5) + '-' + fmtTime(t1).slice(0, 5);
-      if (title) title.textContent = labels[TRACK_DAY] + ' · 起点到终点';
-      if (sub) sub.textContent = '绿点出发 · 红点到达 · 共 ' + pts.length + ' 个定位点';
+      if (duEl) duEl.textContent = moveMin >= 60 ? (Math.floor(moveMin / 60) + '时' + (moveMin % 60) + '分') : (moveMin + '分');
+      var oil = dist / 1000 * oilL / 100;
+      var oEl = document.getElementById('tkOil');
+      if (oEl) oEl.textContent = oil.toFixed(1) + ' L';
+
+      // 平均速度只按"在动的时间"算，停车不算进去
+      var avg = moveMin > 0 ? (dist / 1000) / (moveMin / 60) : 0;
+      var box = document.getElementById('tkAvgBox');
+      var ae = document.getElementById('tkAvg');
+      if (ae) ae.textContent = (avg ? avg.toFixed(1) : '0') + ' km/h';
+      if (box) box.style.display = 'flex';
+
+      var segHtml = TK.segs.length ? TK.segs.map(function (x, k) {
+        var km = (x.dist / 1000);
+        var mm = Math.round(x.moveT / 60);
+        var dur = mm >= 60 ? (Math.floor(mm / 60) + '时' + (mm % 60) + '分') : (mm > 0 ? (mm + '分') : '不足1分');
+        return '<div class="seg-c" data-k="' + k + '">' +
+          '<div class="seg-tl"><div class="seg-hh">' + fmtHM(x.t0) + '</div>' +
+          '<div class="seg-vline"><i></i><b></b></div>' +
+          '<div class="seg-hh2">' + fmtHM(x.t1) + '</div></div>' +
+          '<div class="seg-main">' +
+          '<div class="seg-p from"><span class="seg-dot g"></span><span class="seg-addr" id="sa' + k + '">起点解析中…</span></div>' +
+          '<div class="seg-p to"><span class="seg-dot r"></span><span class="seg-addr" id="sb' + k + '">终点解析中…</span></div>' +
+          '<div class="seg-kpi3"><b>' + km.toFixed(1) + ' km</b><span>' + dur + '</span>' +
+          '<span>均速 ' + (x.avg ? x.avg.toFixed(1) : '0') + ' km/h</span></div>' +
+          '</div><span class="tk-chev">›</span></div>';
+      }).join('') : '<div class="tk-empty">这段基本没挪动，没分出独立行程</div>';
+      var segEl = document.getElementById('tkSeg');
+      if (segEl) segEl.innerHTML = segHtml;
+      if (segEl) {
+        // 每段起点 / 终点地址（高德逆地理，带缓存；失败就留坐标）
+        TK.segs.forEach(function (x, k) {
+          var pa = x.pts[0], pb = x.pts[x.pts.length - 1];
+          revGeo(pa.lat, pa.lng, function (nm) {
+            var e = document.getElementById('sa' + k);
+            if (e) e.textContent = nm || (pa.lat.toFixed(4) + ', ' + pa.lng.toFixed(4));
+          });
+          revGeo(pb.lat, pb.lng, function (nm) {
+            var e = document.getElementById('sb' + k);
+            if (e) e.textContent = nm || (pb.lat.toFixed(4) + ', ' + pb.lng.toFixed(4));
+          });
+        });
+        // 网络查不到地址时，3 秒后回退成坐标，别一直挂“解析中”
+        setTimeout(function () {
+          TK.segs.forEach(function (x, k) {
+            var pa = x.pts[0], pb = x.pts[x.pts.length - 1];
+            var ea = document.getElementById('sa' + k), eb = document.getElementById('sb' + k);
+            if (ea && ea.textContent === '起点解析中…') ea.textContent = pa.lat.toFixed(4) + ', ' + pa.lng.toFixed(4);
+            if (eb && eb.textContent === '终点解析中…') eb.textContent = pb.lat.toFixed(4) + ', ' + pb.lng.toFixed(4);
+          });
+        }, 3200);
+        segEl.querySelectorAll('.seg-c').forEach(function (b) {
+          b.addEventListener('click', function () {
+            SEG_K = Number(b.getAttribute('data-k'));
+            go('seg');
+          });
+        });
+      }
+      var sn = document.getElementById('tkSegN');
+      if (sn) sn.textContent = TK.segs.length ? ('共 ' + TK.segs.length + ' 段') : '';
+
+      // 速度曲线
+      var ch = document.getElementById('tkChart');
+      if (ch) ch.innerHTML = tkSpeedChart(TK.series, TK.t0, TK.t1);
+
+      // 轨迹回放
+      var rb = document.getElementById('tkReplay');
+      if (rb) rb.addEventListener('click', function () { tkReplay(ll); });
+      // 分享行程（复制摘要）
+      var sb = document.getElementById('tkShare');
+      if (sb) sb.addEventListener('click', function () {
+        var txt = labels[TRACK_DAY] + '行程：总里程 ' + (dist / 1000).toFixed(1) + ' km，实际开了 ' +
+          (moveMin >= 60 ? (Math.floor(moveMin / 60) + '时' + (moveMin % 60) + '分') : (moveMin + '分')) +
+          '，平均 ' + (avg ? avg.toFixed(1) : '0') + ' km/h，' + pts.length + ' 个定位点';
+        try { wx.setClipboardData({ data: txt }); } catch (e3) {}
+        wx.showToast({ title: '行程摘要已复制', icon: 'success' });
+      });
     }).catch(function (e) {
-      var title = document.getElementById('tkTitle');
-      if (title) title.textContent = '查询失败';
-      var sub = document.getElementById('tkSub');
-      if (sub) sub.textContent = (e && e.message) || '';
+      var segEl = document.getElementById('tkSeg');
+      if (segEl) segEl.innerHTML = '<div class="tk-empty">查询失败：' + esc((e && e.message) || '') + '</div>';
     });
+
+    // 油耗估算：点一下改百公里油耗
+    var ot = document.getElementById('tkOilTap');
+    if (ot) ot.addEventListener('click', function () {
+      askInput('百公里油耗（用来估算当天用油）', String(oilL), function (v) {
+        var n = Number(v);
+        if (!n || n <= 0 || n > 60) { wx.showToast({ title: '填 1~60 之间', icon: 'none' }); return; }
+        try { wx.setStorageSync('kc_oil_l100', n); } catch (e4) {}
+        viewTrack(TRACK_DAY);
+      });
+    });
+  }
+
+  function fmtHM(sec) {
+    if (!sec) return '—';
+    var d = new Date(Number(sec) * 1000);
+    function p2(n) { return (n < 10 ? '0' : '') + n; }
+    return p2(d.getHours()) + ':' + p2(d.getMinutes());
+  }
+
+  /** 速度曲线（纯 SVG，不依赖图表库） */
+  function tkSpeedChart(series, t0, t1) {
+    if (!series || !series.length) return '<div class="tk-empty">这台车这次没上报分段时间，画不出速度曲线</div>';
+    // 滑动平均压掉 GPS 抖动，曲线才像真的
+    var sm = series.map(function (x, i) {
+      var a = 0, n = 0;
+      for (var k = Math.max(0, i - 2); k <= Math.min(series.length - 1, i + 2); k++) { a += series[k].v; n++; }
+      return { t: x.t, v: a / n };
+    });
+    series = sm;
+    var W = 600, H = 150, PAD = 8;
+    var vmax = 0;
+    series.forEach(function (x) { if (x.v > vmax) vmax = x.v; });
+    vmax = Math.max(60, Math.ceil(vmax / 30) * 30);
+    var span = Math.max(1, t1 - t0);
+    var pts = series.map(function (x, i) {
+      var px = PAD + ((x.t - t0) / span) * (W - PAD * 2);
+      var py = H - PAD - (x.v / vmax) * (H - PAD * 2);
+      return (i ? 'L' : 'M') + px.toFixed(1) + ' ' + py.toFixed(1);
+    }).join('');
+    var area = 'M' + PAD + ' ' + (H - PAD) + pts.replace(/^M/, 'L') + 'L' + (W - PAD) + ' ' + (H - PAD) + 'Z';
+    var grid = '';
+    for (var g = 1; g <= 3; g++) {
+      var gy = H - PAD - (g / 4) * (H - PAD * 2);
+      grid += '<line x1="' + PAD + '" y1="' + gy + '" x2="' + (W - PAD) + '" y2="' + gy + '" stroke="#eef2f7" stroke-width="1"/>';
+    }
+    var labels = '';
+    var marks = [0, .25, .5, .75, 1];
+    marks.forEach(function (m) {
+      var tx = PAD + m * (W - PAD * 2);
+      labels += '<text x="' + tx.toFixed(0) + '" y="' + (H - 1) + '" font-size="10" fill="#93a1b7" text-anchor="' + (m === 0 ? 'start' : (m === 1 ? 'end' : 'middle')) + '">' +
+        fmtHM(t0 + span * m) + '</text>';
+    });
+    return '<svg class="tk-svg" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none">' +
+      '<linearGradient id="tkgrad" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0" stop-color="#2f7ff5" stop-opacity=".28"/><stop offset="1" stop-color="#2f7ff5" stop-opacity="0"/>' +
+      '</linearGradient>' + grid +
+      '<path d="' + area + '" fill="url(#tkgrad)"/>' +
+      '<path d="' + pts + '" fill="none" stroke="#2f7ff5" stroke-width="2.4" stroke-linejoin="round"/>' +
+      labels + '</svg>';
+  }
+
+  /** 轨迹回放：一个发光小点沿轨迹跑一遍 */
+  function tkReplay(ll) {
+    if (!MAP || !ll || !ll.length) { wx.showToast({ title: '没有轨迹可回放', icon: 'none' }); return; }
+    if (window.__tkRun) { try { clearInterval(window.__tkRun); } catch (e) {} }
+    var dot = L.circleMarker(ll[0], { radius: 7, color: '#fff', weight: 2, fillColor: '#0d5cd1', fillOpacity: 1 }).addTo(MAP);
+    var walked = L.polyline([], { color: '#7fb2ff', weight: 6, opacity: .95 }).addTo(MAP);
+    var i = 0;
+    try { MAP.fitBounds(ll, { padding: [46, 46], maxZoom: 17, animate: false }); } catch (e1) {}
+    window.__tkRun = setInterval(function () {
+      i++;
+      if (i >= ll.length) {
+        clearInterval(window.__tkRun); window.__tkRun = null;
+        wx.showToast({ title: '回放结束', icon: 'none' });
+        return;
+      }
+      dot.setLatLng(ll[i]);
+      walked.addLatLng(ll[i]);
+    }, Math.max(40, Math.min(120, Math.round(9000 / ll.length))));
+    wx.showToast({ title: '开始回放', icon: 'none' });
   }
 
   function fmtTime(sec) {
@@ -6507,22 +7515,32 @@
   // 主页/全部功能页默认锁住上下滑动，全部功能页长按 3 秒解锁
   var menuUnlocked = false;
   function lockScroll(on) {
-    // 不再挂“全部功能”浮标；内容放得下才锁，放不下必须能滚到底
+    // 页面一律允许上下滑动：之前靠“高度判断”去锁，判错就把整页锁死，用户滚不动
     try { document.body.classList.remove('noscroll'); } catch (e) {}
-    if (!on || !root) return;
-    function chk() {
-      var over = false;
-      try {
-        over = (root.scrollHeight - root.clientHeight > 8) ||
-               (document.documentElement.scrollHeight - window.innerHeight > 8);
-      } catch (e) { over = false; }
-      try {
-        if (over) document.body.classList.remove('noscroll');
-        else document.body.classList.add('noscroll');
-      } catch (e) {}
-    }
-    setTimeout(chk, 300);
-    setTimeout(chk, 1000);   // 车图/字体慢加载完再核一次，避免误锁
+  }
+
+  /** 原生接口能调就调；调不到就走内部连接，由原生在跳转拦截里接住 */
+  function ncDo(name, scheme, arg) {
+    try {
+      if (window.KCNotify && typeof KCNotify[name] === 'function') {
+        if (arg === undefined) KCNotify[name]();
+        else KCNotify[name](arg);
+        return true;
+      }
+    } catch (e) {}
+    try { if (scheme) location.href = 'kongche://' + scheme; } catch (e2) {}
+    return false;
+  }
+
+  /** 原生把状态注入到 window.KCN，读不到再用旧接口 */
+  function nState(key, dflt) {
+    try {
+      if (window.KCN && window.KCN.ok) {
+        var v = window.KCN[key];
+        return v === undefined ? dflt : v;
+      }
+    } catch (e) {}
+    return dflt;
   }
 
   function go(v, opts) {
@@ -6558,6 +7576,7 @@
     else if (v === 'devcfg') viewDevCfg();
     else if (v === 'wincfg') viewWincfg();
     else if (v === 'widgetcfg') viewWidgetCfg();
+    else if (v === 'recharge') viewRecharge();
     else if (v === 'status') {
       viewStatus();
       api.getCarState().catch(function () {}).then(function () { if (cur === 'status') { viewStatus(); refreshHome(); } });
@@ -6583,6 +7602,8 @@
     else if (v === 'fence') { viewFence(); }
     else if (v === 'track') { viewTrack(); }
     else if (v === 'share') { viewShare(); }
+    else if (v === 'family') { viewFam(); }
+    else if (v === 'seg') { viewSeg(); }
     else if (v === 'menu') { viewMenu(); }
     else if (v === 'userinfo') { viewUserinfo(); }
     else if (v === 'resetpwd') { viewResetpwd(); }

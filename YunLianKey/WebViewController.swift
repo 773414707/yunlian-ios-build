@@ -1,8 +1,11 @@
 import UIKit
 import WebKit
+import ContactsUI
+import Contacts
+import AudioToolbox
 
 /// 用 WKWebView 承载 www/ 下的网页版界面，保持与安卓/小程序一致的体验。
-final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler {
+final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler, CNContactPickerDelegate {
 
     private var webView: WKWebView!
 
@@ -21,8 +24,9 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         content.add(self, name: "iosHttp")
         content.add(self, name: "kcNotify")
         content.add(self, name: "kcBle")
+        content.add(self, name: "kcUi")
         // 通知桥 + 蓝牙桥：网页里的 KCNotify / AndroidBle 在文档开始就挂上，避免页面判断成「没有能力」
-        content.addUserScript(WKUserScript(source: WebViewController.kcNotifyJS + "\n" + WebViewController.kcBleJS,
+        content.addUserScript(WKUserScript(source: WebViewController.kcNotifyJS + "\n" + WebViewController.kcBleJS + "\n" + WebViewController.androidUiJS,
                                            injectionTime: .atDocumentStart,
                                            forMainFrameOnly: true))
         config.userContentController = content
@@ -126,6 +130,23 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     })();
     """
 
+    /// 注入网页的 UI 桥：名字与安卓的 AndroidUi 一致（深色、震动、摇一摇、相机、通讯录）
+    static let androidUiJS = """
+    (function(){
+      if (window.AndroidUi) return;
+      function post(m,a){
+        try { window.webkit.messageHandlers.kcUi.postMessage({m:m, a:(a===undefined||a===null)?'':String(a)}); } catch(e){}
+      }
+      window.AndroidUi = {
+        dark: function(v){ post('dark', v); },
+        vibrate: function(ms){ post('vibrate', ms); },
+        shake: function(on, lv){ post('shake', String(on)); },
+        askCamera: function(){ post('askCamera'); },
+        pickContact: function(){ post('pickContact'); }
+      };
+    })();
+    """
+
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage) {
         if message.name == "kcNotify" {
@@ -138,6 +159,10 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
                                           argJSON: body["arg"] as? String ?? "{}",
                                           cb: body["cb"] as? String ?? "")
             }
+            return
+        }
+        if message.name == "kcUi" {
+            if let body = message.body as? [String: Any] { handleUi(body) }
             return
         }
         guard message.name == "iosHttp",
@@ -195,6 +220,30 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
                 }
             }.resume()
         }
+    }
+
+    // MARK: - UI 桥（震动 / 通讯录）
+
+    private func handleUi(_ body: [String: Any]) {
+        let m = body["m"] as? String ?? ""
+        switch m {
+        case "vibrate":
+            AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
+        case "pickContact":
+            let picker = CNContactPickerViewController()
+            picker.delegate = self
+            present(picker, animated: true, completion: nil)
+        default:
+            break
+        }
+    }
+
+    func contactPicker(_ picker: CNContactPickerViewController, didSelect contact: CNContact) {
+        let name = CNContactFormatter.string(from: contact, style: .fullName) ?? ""
+        var num = ""
+        if let p = contact.phoneNumbers.first { num = p.value.stringValue }
+        let js = "window.__contactPicked&&window.__contactPicked(\(jsLiteral(name)),\(jsLiteral(num)))"
+        webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
     private func jsLiteral(_ s: String) -> String {

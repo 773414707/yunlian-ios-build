@@ -1389,8 +1389,8 @@ const SETTING_FIELDS = {
   mirror:    { field: '303154', code: '303154', idx: 0x064, src: 'drole' }, // 倒车后视镜自动下翻
   gps:       { field: 'mod_0D', code: '303551', idx: 0x00D, src: 'urole' }, // GPS 开关
   horn:      { field: '303155', code: '303155', idx: 0x065, src: 'drole' }, // 锁车喇叭提示音
-  revHazard: { field: '303156', code: '303156', idx: 0x066, src: 'drole' }, // 倒车双闪提示
-  doorHazard:{ field: '303157', code: '303157', idx: 0x067, src: 'drole' }  // 开门双闪提示
+  revHazard: { field: '303157', code: '303157', idx: 0x067, src: 'drole' }, // 倒车双闪提示（与开门双闪同一位组：实测车上两位是反的）
+  doorHazard:{ field: '303156', code: '303156', idx: 0x066, src: 'drole' }  // 开门双闪提示（实测与上一项对调）
 };
 
 /** 从车机上报的 urole/drole 位图里取某一位（真实值，车机在线时有效） */
@@ -3217,8 +3217,10 @@ function pairStart() {
   if (!state.connected) return Promise.reject(new Error('还没连上车机'));
   if (!ensureKey()) return Promise.reject(new Error('缺配对密钥，回登录页重登一次'));
   // 原厂发这条不等握手回包，握不上也照发；这里最多补 3 秒，不卡流程
-  return readyUp(3000).catch(function () { return false; }).then(function () {
-    return sendPacket('3F', '010000', false);
+  return readyUp(2500).catch(function () { return false; }).then(function () {
+    // 关键：这条必须发明文 FF00。配对前车机的加密密钥还没在手机上生效，
+    // 加密帧它一律丢掉，就进不了配对态，createBond 也会被系统拒。
+    return sendPacket('3F', '010000', true);
   });
 }
 
@@ -3641,34 +3643,50 @@ async function handshake() {
   return sendPacket('33', '303030303030', false);
 }
 
-async function sendPacket(type, dataHex, plain) {
+async function sendPacket(type, dataHex, plain, needAck) {
   if (!state.connected) throw new Error('未连接');
   const frame = buildFrame(type, dataHex, !!plain);
   if (!state.history) state.history = [];
   state.lastHex = frame;
-  // 原厂写 FFE1；不同固件写通道不一样，所以主通道 + 其余可写通道各发一遍
+  // 原厂只写 FFE1。以前为兼容不同固件“所有可写通道各发一遍”，
+  // 车机会收到重复帧并按异常丢弃，握手就永远不回——所以只在主通道失败时退备。
   const prefUuid = (WRITES.filter((u) => (state.chars || []).some((c) => c.uuid === u && c.write))[0]) ||
     ((state.chars || []).filter((c) => c.write)[0] || {}).uuid || state.writeId;
-  const targets = [prefUuid].concat((state.chars || [])
-    .filter((c) => c.write && c.uuid !== prefUuid)
-    .map((c) => c.uuid));
   let ok = 0;
   let lastErr = null;
-  for (const id of targets) {
-    if (!id) continue;
+  const tryWrite = async function (id) {
+    if (!id) return false;
     try {
       await writeTo(id, frame);
       ok += 1;
       state.writeId = id;
       state.history.push({ t: Date.now(), h: '>' + frame + ' @' + id.slice(4, 8) });
+      return true;
     } catch (e) {
       lastErr = e;
       state.history.push({ t: Date.now(), h: '!写失败' + id.slice(4, 8) + ' ' + ((e && e.errCode) || '') });
+      return false;
+    }
+  };
+  if (!(await tryWrite(prefUuid))) {
+    const alts = (state.chars || []).filter((c) => c.write && c.uuid !== prefUuid).map((c) => c.uuid);
+    for (const id of alts) {
+      if (await tryWrite(id)) break;
     }
   }
   if (state.history.length > 60) state.history.splice(0, state.history.length - 60);
   emit();
   if (!ok) throw (lastErr || new Error('写不进去（设备拒绝写入）'));
+  // 控车指令必须“车机回包”才算真送到；只写进去不算，否则界面报成功而车没动
+  if (needAck) {
+    const f0 = state.frames || 0;
+    const t0 = Date.now();
+    while (Date.now() - t0 < 2200) {
+      if ((state.frames || 0) > f0) return true;
+      await sleep(100);
+    }
+    throw new Error('车机没应答（帧已写入，车机没回包）');
+  }
   return true;
 }
 
@@ -3691,35 +3709,85 @@ function writeTo(characteristicId, hexStr) {
  * 303132 开窗       → 3A 04000000
  * 303133 关窗       → 3A 00040000
  */
-function cmdLock(mute) { return sendPacket('3A', mute ? '00800000' : '00010000', false); }
-function cmdUnlock(mute) { return sendPacket('3A', mute ? '80000000' : '01000000', false); }
-function cmdTrunk(close) { return sendPacket('3A', close ? '00080000' : '08000000', false); }
+function cmdLock(mute) { return sendPacket('3A', mute ? '00800000' : '00010000', false, true); }
+function cmdUnlock(mute) { return sendPacket('3A', mute ? '80000000' : '01000000', false, true); }
+function cmdTrunk(close) { return sendPacket('3A', close ? '00080000' : '08000000', false, true); }
 function cmdFind() { return sendPacket('3A', '00000100', false); }
-function cmdEngine(on) { return sendPacket('3A', on ? '02000000' : '00020000', false); }
+function cmdEngine(on) { return sendPacket('3A', on ? '02000000' : '00020000', false, true); }
 function cmdWindow(open) { return sendPacket('3A', open ? '04000000' : '00040000', false); }
+
+/** 明文兜底：不少固件允许不握手直接发明文 3A，密钥失效时这条还能用 */
+const PLAIN_CMD = {
+  unlock: '01000000', lock: '00010000', trunk: '08000000', trunkClose: '00080000',
+  find: '00000100', engineOn: '02000000', engineOff: '00020000',
+  windowOpen: '04000000', windowClose: '00040000'
+};
+async function controlPlain(name) {
+  if (!state.connected) throw new Error('蓝牙没连上车机');
+  const d = PLAIN_CMD[name];
+  if (!d) throw new Error('这条指令没有明文兜底');
+  await sendPacket('3A', d, true, true);
+  return true;
+}
 
 /** 发控车指令前确保已握手（未握手就先补一次握手） */
 /** 反复握手直到车机应答，最长等 ms 毫秒（车机唤醒慢，原来只等 2.4 秒太短） */
+/** 服务器给的 btkey 可能是整串，也可能车机只用其中 16 字节；挨个试，对上哪个就锁哪个 */
+function keyList() {
+  const raw = String(state.key || '').replace(/[^0-9A-Fa-f]/g, '').toUpperCase();
+  const out = [];
+  const add = function (x) { if (x && x.length >= 32 && out.indexOf(x) < 0) out.push(x); };
+  add(raw);
+  if (raw.length > 32) { add(raw.slice(0, 32)); add(raw.slice(-32)); }
+  return out;
+}
+
 async function readyUp(ms) {
   if (!state.connected) return false;
   if (state.ready) return true;
   const t0 = Date.now();
-  while (Date.now() - t0 < (ms || 10000)) {
+  const budget = ms || 10000;
+  const keys = keyList();
+  const first = state.key;
+  let i = 0;
+  let plainDone = false;
+  while (Date.now() - t0 < budget) {
+    if (!state.connected) return false;
+    if (keys.length) state.key = keys[Math.min(i, keys.length - 1)];
+    state.mode = 0; state.rand = ''; state.buf = '';
     try { await handshake(); } catch (e) {}
-    for (let i = 0; i < 6; i++) {
-      await sleep(400);
+    for (let j = 0; j < 4; j++) {
+      await sleep(350);
       if (state.ready) return true;
-      if (!state.connected) return false;
     }
+    if (i < keys.length - 1) { i += 1; continue; }
+    if (!plainDone) {
+      plainDone = true;
+      state.key = first;
+      try { await sendPacket('33', '303030303030', true); } catch (e) {}
+      for (let j = 0; j < 4; j++) { await sleep(400); if (state.ready) return true; }
+      continue;
+    }
+    break;
   }
+  if (!state.ready) state.key = first;
   return !!state.ready;
 }
 
 async function ensureReady() {
   if (!state.connected) throw new Error('蓝牙没连上车机');
   if (state.ready) return true;
-  if (await readyUp(12000)) return true;
-  throw new Error('车机没应答握手（车机可能休眠了，按一下车门键或靠近再试）');
+  if (await readyUp(2500)) return true;
+
+  // 这车机不允许系统配对（系统直接回「该设备不允许配对」），只能走应用层密钥握手。
+  // 先发明文 303457 唤醒车机，再补一轮多密钥握手，最后把链路诊断一起抛出来。
+  // 不再发 303457：车机收到会断开当前连接等新连接，一点就掉线。这里只补握手。
+  if (await readyUp(4000)) return true;
+  let d = {};
+  try { d = pairDiag() || {}; } catch (e) {}
+  throw new Error('车机没应答握手（发 ' + (d.sent || 0) + ' 帧 / 收 ' + (d.got || 0) + ' 帧）。' +
+    ((d.got ? '车机有回包但对不上密钥，多半是服务器下发的 btkey 不是这台车的' :
+      '车机一帧都没回，说明它没认这个写入通道或帧格式')));
 }
 
 async function control(name, arg) {
@@ -3727,6 +3795,7 @@ async function control(name, arg) {
   if (name === 'lock') return cmdLock(false);
   if (name === 'unlock') return cmdUnlock(false);
   if (name === 'trunk') return cmdTrunk(false);
+  if (name === 'trunkClose') return cmdTrunk(true);
   if (name === 'find') return cmdFind();
   if (name === 'engineOn') return cmdEngine(true);
   if (name === 'engineOff') return cmdEngine(false);
@@ -3961,6 +4030,7 @@ module.exports = {
   pairDiag,
   sendPacket,
   ensureReady,
+  controlPlain,
   control,
   SERVICES,
   WRITES,
