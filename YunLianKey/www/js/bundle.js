@@ -1297,7 +1297,7 @@ function fetchStatus(preferTid) {
       if (hit) dev = hit;
     }
     const s = mapDevice(dev) || {};
-    s.tid = firstOf(dev, ['tid', 'devid', 'sn']) || '';
+    s.tid = firstOf(dev, ['tid', 'term_id', 'devid', 'dev_id', 'sn']) || '';
     s.raw = dev;
     const prevS = (getStatus().data) || {};
     if (!s.range && prevS.range) s.range = prevS.range;
@@ -1343,7 +1343,7 @@ const CMD_MODE = { unlock: '0', lock: '1' };
 function control(key, extra) {
   const code = CMD[key] || key;
   const st = getStatus().data || {};
-  const tid = session.tid || st.tid || '';
+  const tid = session.tid || st.tid || st.term_id || '';
   const body = { operator: '1' };
   if (CMD_MODE[key]) body.mode = CMD_MODE[key];
   if (tid) body.tid = tid;
@@ -1446,7 +1446,8 @@ function setSetting(key, on) {
 }
 
 function curTid() {
-  return session.tid || (getStatus().data || {}).tid || '';
+  const st = getStatus().data || {};
+  return session.tid || st.tid || st.term_id || '';
 }
 
 /** 洗护（修理厂）模式：状态位在 dev.urole index 0x052；进 303143，出 303144 */
@@ -1590,7 +1591,7 @@ function refreshDevRaw(tid) {
       if (hit) dev = hit;
     }
     const s = mapDevice(dev) || {};
-    s.tid = firstOf(dev, ['tid', 'devid', 'sn']) || tid || '';
+    s.tid = firstOf(dev, ['tid', 'term_id', 'devid', 'dev_id', 'sn']) || tid || '';
     s.raw = dev;
     const prev = getStatus().data || {};
     if (prev.state) s.state = prev.state;
@@ -1807,24 +1808,67 @@ function getAuthList() {
   });
 }
 
-/** 新增授权：原厂 100033，authmode=shareusr（按账号名/手机号授权） */
+/** 新增授权：原厂 100033。
+ *   - shareusr：分享授权(已有账号)，对方用自己现有账号登录 —— 实测能读到车况
+ *   - tempusr ：临时用户，要给对方设密码建账号 —— 实测后台不收（对方号码已注册）
+ *  权限位：grp 四位（bit0 开关锁 / bit1 启动 / bit2 蓝牙 / bit3 定位），显式给满，
+ *  否则后台按 0 处理，被授权账号就只能看不能控。
+ */
+// 后台时间字段按 32 位整型存，超过 2038-01-19 会溢出成负数 → 授权立刻被判过期（能读不能控）
+function clampEnd(v) {
+  const n = Number(v) || 0;
+  return n > 2140000000 ? 2145916799 : n;
+}
+
+/** 授权权限位单独下发：原厂 10003510（auth_role）。100033 只建授权关系，不带权限就不给控车 */
+function setAuthRole(role) {
+  const tid = curTid();
+  return call('10003510', { tid: tid, term_id: tid, auth_role: String(role == null ? 15 : role) });
+}
+
+/** 读回当前授权权限位：原厂 20108011 */
+function getAuthRole() {
+  const tid = curTid();
+  return call('20108011', { tid: tid, term_id: tid });
+}
+
 function addAuth(opt) {
   const o = typeof opt === 'string' ? { usr: opt } : (opt || {});
   const tid = curTid();
-  // 原厂 ActionDateRange：auth_begin = 当前秒 + bgdt，auth_end = 当前秒 + eddt
   const nowSec = Math.floor(Date.now() / 1000);
-  // 原厂 auth_add_share 表单字段：term_id(终端) / auth_usr(对方账号) /
-  // auth_lname(名称) / auth_begin / auth_end(有效期)，加上 authmode=shareusr
+  const pwd = o.pwd ? String(o.pwd) : '';
+  // 登录时密码按 SHA1 大写发送（见 login()），授权设的密码必须同一规则，否则对方登不上
+  const pwdSend = pwd ? sha1(pwd).toUpperCase() : '';
   const body = {
     tid: tid,
     term_id: tid,
     authmode: 'shareusr',
     auth_usr: o.usr || '',
+    lname: o.usr || '',
     auth_lname: o.name || o.usr || '',
+    // 权限位：lock(1)+start(2)+bt(4)+gps(8) 全给
+    grp: '15',
+    auth_role: '15',
     auth_begin: String(o.seconds ? nowSec : (o.begin || nowSec)),
-    auth_end: String(o.seconds ? nowSec + o.seconds : (o.end || nowSec + 31536000))
+    auth_end: String(clampEnd(o.seconds ? nowSec + o.seconds : (o.end || nowSec + 31536000)))
   };
-  return call('100033', body);
+  if (pwdSend) {
+    body.authmode = 'tempusr';
+    body.paswd = pwdSend;
+  }
+  return call('100033', body).then(function (r) {
+    if (r && r.ok === false) return r;
+    // 原厂流程：100033 建关系 → 10003510 下发权限位。少了这步就是"能读不能控"
+    return setAuthRole('15').then(function (rr) {
+      if (rr && rr.ok === false) {
+        window.__authRoleErr = (rr.sysHead && (rr.sysHead.ret_msg || rr.sysHead.ret_code)) || '权限位被拒';
+      } else { window.__authRoleErr = ''; }
+      return r;
+    }, function (e) {
+      window.__authRoleErr = (e && e.message) || '权限接口异常';
+      return r;
+    });
+  });
 }
 
 /** 删除授权：原厂 100034 */

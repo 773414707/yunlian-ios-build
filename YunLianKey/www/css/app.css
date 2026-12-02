@@ -1819,3 +1819,47 @@ body[data-t="night"] .dkx-btc, body[data-t="blue"] .dkx-btc { background: linear
   color: #0d5cd1; background: rgba(13,92,209,.08); letter-spacing: .5px; }
 .usr-pick:active { background: rgba(13,92,209,.16); }
 .usr-name { margin-top: 7px; font-size: 12px; color: #0d9a63; padding-left: 2px; }
+
+/* 车况页「位置与提醒」地图卡 */
+.loccard{margin-top:10px;border-radius:18px;overflow:hidden;background:#fff;box-shadow:0 6px 18px rgba(15,42,80,.08)}
+.locmap{height:190px;background:#eef3fa;position:relative}
+.locempty{height:190px;display:flex;align-items:center;justify-content:center;color:#93a1b7;font-size:13px}
+.locbar{padding:10px 14px 12px;background:#fff}
+.lcb{display:flex;align-items:center;gap:8px}
+.lcb b{font-size:15px;color:#14263f;font-weight:600}
+.locst{font-style:normal;font-size:11px;color:#0a7a4b;background:#e8f7ef;border-radius:20px;padding:2px 8px}
+.locst.mv{color:#0b5cff;background:#e8f0ff}
+.lca{font-size:12px;color:#7c8ba1;margin-top:4px;line-height:1.45}
+
+/* 车辆位置页：原厂式信息卡 + 五个圆形入口 */
+.poscard{margin-top:12px;background:#fff;border-radius:16px;padding:12px 14px;box-shadow:0 4px 14px rgba(15,42,80,.06)}
+.pc-h{display:flex;align-items:center;gap:8px}
+.pc-h b{font-size:15px;color:#14263f;font-weight:600}
+.pc-tid{margin-left:auto;font-size:12px;color:#7c8ba1}
+.pc-r{display:flex;justify-content:space-between;font-size:12px;color:#7c8ba1;margin-top:7px}
+.pc-r em{font-style:normal;color:#3d4c63}
+.pc-r2{display:flex;gap:30px;font-size:12px;color:#7c8ba1;margin-top:7px}
+.pc-r2 em{font-style:normal;color:#3d4c63;margin-left:6px}
+.pc-addr{font-size:12px;color:#7c8ba1;margin-top:9px;line-height:1.45;border-top:1px solid #f0f3f8;padding-top:9px}
+.map5{display:flex;justify-content:space-around;margin-top:16px}
+.map5 button{border:none;background:none;display:flex;flex-direction:column;align-items:center;gap:7px;font-size:12px;color:#3a4a60;padding:0}
+.map5 .i5c{width:46px;height:46px;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 12px rgba(15,42,80,.10)}
+.map5 button:active .i5c{transform:scale(.94)}
+
+/* 车辆位置页地图控件 */
+.mapwrap{position:relative}
+.mapctl{position:absolute;right:10px;top:10px;z-index:900;display:flex;flex-direction:column;gap:9px}
+.mapctl .mcb{width:42px;height:42px;border-radius:12px;border:none;background:rgba(255,255,255,.96);color:#41506b;
+  display:flex;align-items:center;justify-content:center;box-shadow:0 3px 10px rgba(15,42,80,.16)}
+.mapctl .mcb:active{transform:scale(.95)}
+.mapctl .mcb.on{background:#0d5cd1;color:#fff;box-shadow:0 4px 12px rgba(13,92,209,.36)}
+.me-dot{width:16px;height:16px;border-radius:50%;background:#1a73e8;border:2.5px solid #fff;box-shadow:0 0 0 3px rgba(26,115,232,.22)}
+
+/* 车辆位置：全屏地图 + 底部浮层 */
+.page.mapfull{padding:0;overflow:hidden}
+.page.mapfull .mapbox.full{height:calc(100vh - 54px)!important;min-height:0;border-radius:0;margin:0}
+.page.mapfull .mapctl{top:64px}
+.page.mapfull .mzoombox{bottom:auto;top:300px}
+.mapbottom{position:absolute;left:0;right:0;bottom:0;z-index:910;padding:0 12px calc(12px + env(safe-area-inset-bottom,0px));pointer-events:none}
+.mapbottom .poscard{pointer-events:auto;margin:0 0 12px}
+.mapbottom .map5{pointer-events:auto;margin-top:0}

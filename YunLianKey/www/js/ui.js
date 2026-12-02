@@ -272,7 +272,16 @@
     return /^\d/.test(n) || !n ? '我' : n.slice(0, 1).toUpperCase();
   }
 
-  function esc(s) {
+  // 服务器拒绝时把真实错误码带出来，别只甩一句"服务器没接受"
+function errText(x) {
+  if (!x) return '服务器没接受';
+  if (x.msg) return x.msg;
+  var h = x.sysHead || {};
+  var t = h.ret_msg || h.ret_code || '';
+  return t ? ('服务器说：' + t) : '服务器没接受';
+}
+
+function esc(s) {
     return String(s === null || s === undefined ? '' : s)
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
@@ -2740,6 +2749,49 @@
     });
   }
 
+  var LOCMAP = null;
+  function carMoving() {
+    var d = (api.getStatus().data) || {};
+    var l = api.liveCar() || {};
+    var sp = Number(l.speed !== undefined && l.speed !== null ? l.speed : d.speed);
+    return isFinite(sp) && sp > 0;
+  }
+  function locAddrText() {
+    var p = carPoint();
+    if (!p) return '车机还没上报位置';
+    return p.addr || ('坐标 ' + p.lat.toFixed(5) + ', ' + p.lng.toFixed(5));
+  }
+  function initLocCard() {
+    var box = document.getElementById('locmap');
+    if (!box) return;
+    var p = carPoint();
+    if (LOCMAP && LOCMAP.getContainer() !== box) {
+      try { LOCMAP.remove(); } catch (e) {}
+      LOCMAP = null;
+    }
+    if (!p) { box.innerHTML = '<div class="locempty">车机还没上报位置</div>'; return; }
+    if (LOCMAP) return;
+    if (!window.L) { box.innerHTML = '<div class="locempty">地图没加载出来</div>'; return; }
+    LOCMAP = L.map(box, {
+      zoomControl: false, attributionControl: false, scrollWheelZoom: false,
+      dragging: true, tap: true, zoomSnap: 0.5
+    }).setView([p.lat, p.lng], 15);
+    L.tileLayer('https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}', {
+      subdomains: ['1', '2', '3', '4'], maxZoom: 18, minZoom: 3
+    }).addTo(LOCMAP);
+    try { L.marker([p.lat, p.lng], { icon: carIcon(), interactive: false }).addTo(LOCMAP); } catch (e) {}
+    setTimeout(function () { try { LOCMAP.invalidateSize(); } catch (e) {} }, 160);
+  }
+  function updLocBar() {
+    var d = (api.getStatus().data) || {};
+    var p = carPoint();
+    var nm = document.getElementById('locPlate'); if (nm) nm.textContent = plateOf(d) || '我的车';
+    var st = document.getElementById('locSt');
+    if (st) { var mv = carMoving(); st.textContent = mv ? '行驶中' : '静止'; st.className = 'locst' + (mv ? ' mv' : ''); }
+    var ad = document.getElementById('locAddr'); if (ad) ad.textContent = locAddrText();
+    if (!LOCMAP && p) initLocCard();
+  }
+
   function viewStatus() {
     var d = (api.getStatus().data) || {};
     var live = api.liveCar() || {};
@@ -2772,17 +2824,63 @@
       ['蓝牙状态帧', btSt().st69 ? '已收到' : '未收到']
     ];
     var sig = JSON.stringify(rows);
-    if (window.__statusSig === sig && document.getElementById('statusRows')) return;
-    window.__statusSig = sig;
-    root.innerHTML = '<div class="page"><div class="safe-top"></div>' +
-      topbar('车况状态', '<span style="font-size:12px;color:#93a1b7">2 秒自动刷新</span>') +
-      '<div class="rows" id="statusRows">' + rows.map(function (r) {
+
+    function rowsHtml() {
+      return rows.map(function (r) {
         var tappable = (r[0] === '车型' || r[0] === '总里程' || r[0] === '蓝牙状态帧');
         return '<div class="row' + (tappable ? ' row-tap' : '') + '"' +
           (r[0] === '车型' ? ' id="modelRow"' : (r[0] === '总里程' ? ' id="mileRow"' : (r[0] === '蓝牙状态帧' ? ' id="btRow"' : ''))) +
           '><span class="k">' + esc(r[0]) + '</span><span class="v">' + esc(r[1]) +
           (tappable ? ' ›' : '') + '</span></div>';
-      }).join('') + '</div>' +
+      }).join('');
+    }
+
+    function bindStatus() {
+      var mr = document.getElementById('modelRow');
+      if (mr) mr.addEventListener('click', function () { go('userinfo'); });
+      var rMap = document.getElementById('toMap');
+      if (rMap) rMap.addEventListener('click', function () { go('map'); });
+      var lc = document.getElementById('locCard');
+      if (lc) lc.addEventListener('click', function () { go('map'); });
+      var rFen = document.getElementById('toFence');
+      if (rFen) rFen.addEventListener('click', function () { go('fence'); });
+      var rMaint = document.getElementById('toMaint');
+      if (rMaint) rMaint.addEventListener('click', function () { go('maint'); });
+      var br = document.getElementById('btRow');
+      if (br) br.addEventListener('click', function () { openBtFrames(); });
+      var mlr = document.getElementById('mileRow');
+      if (mlr) mlr.addEventListener('click', function () {
+        var dd = (api.getStatus().data) || {};
+        var liveNow = api.liveCar() || {};
+        var curM = mileOf(dd, liveNow);
+        if (curM === null) { wx.showToast({ title: '还没读到里程', icon: 'none' }); return; }
+        askInput('车上仪表显示的总里程', String(Math.round(curM - mileOff())), function (v) {
+          var real = Number(String(v).replace(/[^0-9.]/g, ''));
+          if (!real) return;
+          try { localStorage.setItem('kc_mile_off', String(Math.round(curM - real))); } catch (e) {}
+          wx.showToast({ title: '已按仪表校正', icon: 'success' });
+          window.__statusSig = '';
+          viewStatus();
+        });
+      });
+    }
+
+    // 已经建过页面就只换数据，绝不重建整页 —— 否则每 2 秒刷新会把地图干掉
+    if (document.getElementById('statusRows')) {
+      if (window.__statusSig !== sig) {
+        var sr0 = document.getElementById('statusRows');
+        if (sr0) sr0.innerHTML = rowsHtml();
+        window.__statusSig = sig;
+        bindStatus();
+      }
+      updLocBar();
+      return;
+    }
+    window.__statusSig = sig;
+
+    root.innerHTML = '<div class="page"><div class="safe-top"></div>' +
+      topbar('车况状态', '<span style="font-size:12px;color:#93a1b7">2 秒自动刷新</span>') +
+      '<div class="rows" id="statusRows">' + rowsHtml() + '</div>' +
       '<div style="font-size:12px;color:#93a1b7;margin:18px 2px 0">位置与提醒</div>' +
       '<div class="rows" style="margin-top:10px">' +
         '<div class="row" id="toMap"><span class="k">车辆位置</span><span class="chev2">›</span></div>' +
@@ -2790,31 +2888,7 @@
         '<div class="row last" id="toMaint"><span class="k">保养进度</span><span class="chev2">›</span></div>' +
       '</div>' +
       '</div>';
-    var mr = document.getElementById('modelRow');
-    if (mr) mr.addEventListener('click', function () { go('userinfo'); });
-    var rMap = document.getElementById('toMap');
-    if (rMap) rMap.addEventListener('click', function () { go('map'); });
-    var rFen = document.getElementById('toFence');
-    if (rFen) rFen.addEventListener('click', function () { go('fence'); });
-    var rMaint = document.getElementById('toMaint');
-    if (rMaint) rMaint.addEventListener('click', function () { go('maint'); });
-    var br = document.getElementById('btRow');
-    if (br) br.addEventListener('click', function () { openBtFrames(); });
-    var mlr = document.getElementById('mileRow');
-    if (mlr) mlr.addEventListener('click', function () {
-      var dd = (api.getStatus().data) || {};
-      var liveNow = api.liveCar() || {};
-      var cur = mileOf(dd, liveNow);
-      if (cur === null) { wx.showToast({ title: '还没读到里程', icon: 'none' }); return; }
-      askInput('车上仪表显示的总里程', String(Math.round(cur - mileOff())), function (v) {
-        var real = Number(String(v).replace(/[^0-9.]/g, ''));
-        if (!real) return;
-        try { localStorage.setItem('kc_mile_off', String(Math.round(cur - real))); } catch (e) {}
-        wx.showToast({ title: '已按仪表校正', icon: 'success' });
-        window.__statusSig = '';
-        viewStatus();
-      });
-    });
+    bindStatus();
   }
 
   // ---------------- 空调 ----------------
@@ -4030,8 +4104,8 @@
   function revGeo(lat, lng, cb) {
     var la = num(lat), ln = num(lng);
     if (la === null || ln === null) return cb('');
-    var g = la.toFixed(2) + ',' + ln.toFixed(2);
-    if (!_geoMem) { try { _geoMem = JSON.parse(localStorage.getItem('kc_geo') || '{}') || {}; } catch (e) { _geoMem = {}; } }
+    var g = la.toFixed(4) + ',' + ln.toFixed(4);
+    if (!_geoMem) { try { _geoMem = JSON.parse(localStorage.getItem('kc_geo2') || '{}') || {}; } catch (e) { _geoMem = {}; } }
     if (_geoMem[g]) return cb(_geoMem[g]);
     var done = false;
     function fin(name) {
@@ -4042,7 +4116,7 @@
         try {
           var ks = Object.keys(_geoMem);
           if (ks.length > 40) delete _geoMem[ks[0]];
-          localStorage.setItem('kc_geo', JSON.stringify(_geoMem));
+          localStorage.setItem('kc_geo2', JSON.stringify(_geoMem));
         } catch (e) {}
       }
       cb(name || '');
@@ -4080,16 +4154,27 @@
     function buildDitu(d) {
       if (!d) return '';
       var base = [d.province, d.city, d.district].filter(Boolean).join('');
+      if (d.township) base += String(d.township);          // 街道/乡镇，原厂地址里就有"开怀街道"
       var r0 = (d.road_list && d.road_list[0]) || null;
       var road = r0 && r0.name ? String(r0.name) : '';
       var hn = d.hn ? String(d.hn) : '';
-      if (!road) return base ? base + '附近' : '';
-      var out = base + road + (hn || '');
-      if (d.pos) {
-        var p0 = String(d.pos).split(/[,，]/)[0].trim();
-        if (p0) out += '（' + p0 + '）';
-      }
-      return out;
+      var out = base + (road ? road + hn : '');
+      // pos 形如：在凯里蓝色港湾附近, 在石龙路旁边, 靠近虹祥路--金山大道路口
+      var posTxt = String(d.pos || '');
+      var poi = '';
+      var m1 = posTxt.match(/在(.+?)附近/);
+      if (m1 && m1[1]) poi = m1[1];
+      var m2 = posTxt.match(/靠近(.+?)路口/);
+      var cross = m2 && m2[1] ? m2[1].replace(/--/g, '与') + '路口' : '';
+      var side = '';
+      var m3 = posTxt.match(/在(.+?)旁边/);
+      if (m3 && m3[1] && m3[1] !== poi) side = m3[1];
+      if (poi) out += '[' + poi + ']';
+      var tail = [];
+      if (side) tail.push(side + '旁边');
+      if (cross) tail.push('靠近' + cross); else if (posTxt && !poi) tail.push(posTxt.split(/[,，]/)[0]);
+      if (tail.length) out += '（' + tail.join('，') + '）';
+      return out || (base ? base + '附近' : '');
     }
     function ditu() {
       req('https://ditu.amap.com/service/regeo?longitude=' + ln + '&latitude=' + la, function (t) {
@@ -4153,10 +4238,7 @@
     }
 
     var om = document.getElementById('openMap');
-    if (om) om.addEventListener('click', function () {
-      var u = 'geo:' + gl.lat + ',' + gl.lng + '?q=' + gl.lat + ',' + gl.lng + '(我的车)';
-      try { window.location.href = u; } catch (e) {}
-    });
+    if (om) om.addEventListener('click', function () { openNavTo(gl.lat, gl.lng, '我的车'); });
     var cp = document.getElementById('copyPos');
     if (cp) cp.addEventListener('click', function () {
       wx.setClipboardData({
@@ -6561,6 +6643,27 @@
   }
 
   /** 授权还剩几天（没写到期 = 长期） */
+  function famWhoOf(usr) {
+    try { return localStorage.getItem('kc_fam_who_' + usr) || ''; } catch (e) { return ''; }
+  }
+
+  // ---------- 调手机地图 ----------
+  // 原厂走高德 scheme：amapuri://route/plan?sourceApplication=maxuslife&dlat=&dlon=&dname=&dev=0&t=0
+  // 不能用 geo: —— geo 的 q 参数高德不解码，中文会显示成 %E6%88%91%E7%9A%84%E8%BD%A6
+  function openNavTo(lat, lng, name) {
+    var la = Number(lat), ln = Number(lng);
+    if (!isFinite(la) || !isFinite(ln) || !la || !ln) { wx.showToast({ title: '还没拿到车辆位置', icon: 'none' }); return; }
+    var nm = encodeURIComponent(name || '我的车');
+    var app = 'amapuri://route/plan?sourceApplication=whkc&dlat=' + la + '&dlon=' + ln + '&dname=' + nm + '&dev=0&t=0';
+    var web = 'https://uri.amap.com/marker?position=' + ln + ',' + la + '&name=' + nm + '&src=whkc&coordinate=gaode&callnative=1';
+    try { window.location.href = app; } catch (e) {}
+    // 没跳走（没装高德）就退回高德网页版，一样带终点名字
+    setTimeout(function () {
+      if (document.visibilityState && document.visibilityState !== 'visible') return;
+      try { window.location.href = web; } catch (e) {}
+    }, 1200);
+  }
+
   function authLeftDays(x) {
     var e = toSec(x.auth_end !== undefined ? x.auth_end : (x.end !== undefined ? x.end : 0));
     if (!e) return null;
@@ -6610,13 +6713,13 @@
     box.innerHTML = rows.map(function (x) {
       var gi = AUTHS.indexOf(x);
       var a = authAccount(x);
-      var nm = authName(x);
+      var nm = (fam ? famWhoOf(a) : '') || authName(x);
       var l = authLeftDays(x);
-      var ltxt = (l === null || l > 36500 ? '长期有效' : (l <= 0 ? '已过期' : '还剩 ' + l + ' 天'));
+      var ltxt = (l === null || l > 3650 ? '长期有效' : (l <= 0 ? '已过期' : '还剩 ' + l + ' 天'));
       if (fam) {
         return '<div class="fam-card"><div class="fam-av">' + esc(String(nm || '家').slice(0, 1)) + '</div>' +
           '<div class="fam-b"><div class="fam-n">' + esc(nm) +
-          (l === null || l > 36500 ? '<span class="fam-tag">长期</span>' : '') + '</div>' +
+          (l === null || l > 3650 ? '<span class="fam-tag">长期</span>' : '') + '</div>' +
           '<div class="fam-s">' + esc(a || '') + (a ? ' · ' : '') + esc(ltxt) + '</div></div>' +
           '<button class="fam-x" data-i="' + gi + '">移除</button></div>';
       }
@@ -6648,7 +6751,7 @@
             wx.showLoading({ title: '提交中…', mask: true });
             api.delAuth(row).then(function (x) {
               wx.hideLoading();
-              if (x && x.ok === false) throw new Error(x.msg || '服务器没接受');
+              if (x && x.ok === false) throw new Error(errText(x));
               wx.showToast({ title: fam ? '已移除' : '已收回', icon: 'success' });
               loadAuths(mode);
             }).catch(function (e) {
@@ -6704,15 +6807,19 @@
     mask.querySelector('#famOk').addEventListener('click', function () {
       var usr = inp.value.trim();
       if (!usr) { wx.showToast({ title: '先填家人手机号', icon: 'none' }); return; }
-      var opt = { usr: usr, name: who };
+      // auth_lname 跟钥匙分享一样用账号本身（后台按它认人），称呼只存本地做显示
+      var opt = { usr: usr, name: usr };
+      try { localStorage.setItem('kc_fam_who_' + usr, who); } catch (e0) {}
       if (days > 0) opt.seconds = days * 86400;
-      else opt.end = Math.floor(new Date(2099, 11, 31, 23, 59, 59).getTime() / 1000);
+      else opt.end = Math.floor(new Date(2037, 11, 31, 23, 59, 59).getTime() / 1000); // 不能超过 2038-01-19，后台按 32 位整型存时间会溢出成过期
       mask.remove();
       wx.showLoading({ title: '提交中…', mask: true });
       api.addAuth(opt).then(function (x) {
         wx.hideLoading();
-        if (x && x.ok === false) throw new Error(x.msg || '服务器没接受');
-        wx.showToast({ title: '已添加' + who, icon: 'success' });
+        if (x && x.ok === false) throw new Error(errText(x));
+        if (window.__authRoleErr) {
+          wx.showModal({ title: '权限没下发成功', content: String(window.__authRoleErr), showCancel: false });
+        } else wx.showToast({ title: '已添加' + who, icon: 'success' });
         loadAuths('fam');
         sharePanel(usr, tsDay(Math.floor(Date.now() / 1000)), tsDay(opt.end || (Math.floor(Date.now() / 1000) + opt.seconds)));
       }).catch(function (e2) {
@@ -6762,8 +6869,10 @@
       wx.showLoading({ title: '提交中…', mask: true });
       api.addAuth(opt).then(function (x) {
         wx.hideLoading();
-        if (x && x.ok === false) throw new Error(x.msg || '服务器没接受');
-        wx.showToast({ title: '已授权', icon: 'success' });
+        if (x && x.ok === false) throw new Error(errText(x));
+        if (window.__authRoleErr) {
+          wx.showModal({ title: '权限没下发成功', content: String(window.__authRoleErr), showCancel: false });
+        } else wx.showToast({ title: '已授权', icon: 'success' });
         loadAuths();
         var btxt = tsDay(opt.seconds ? (Math.floor(Date.now() / 1000) + opt.seconds) : opt.end);
         var atxt = tsDay(Math.floor(Date.now() / 1000));
@@ -6776,16 +6885,19 @@
   }
 
   /** 授权生成后的“发给对方”：可以复制，也可以直接调系统分享发到微信 */
-  function sharePanel(usr, bTxt, eTxt) {
+  function sharePanel(usr, bTxt, eTxt, pwd) {
     var car = '';
     try { car = String(plateOf((api.getStatus().data) || {}) || ''); } catch (e) {}
     if (!car || car === '点这里填车牌') car = '我的车';
-    var txt = '【用车授权】\n车辆：' + car + '\n已授权给：' + (usr || '') + '\n有效期：' + (bTxt || '') + ' 至 ' + (eTxt || '') +
-      '\n用你的手机号登录控车 App / 小程序，就能看到这台车并远程控制。';
+    var txt = '【用车授权】\n车辆：' + car + '\n授权给：' + (usr || '') +
+      '\n登录账号：' + (usr || '') + (pwd ? '\n登录密码：' + pwd : '') +
+      '\n有效期：' + (bTxt || '') + ' 至 ' + (eTxt || '') +
+      (pwd ? '\n打开云联数字钥匙 App，用这个手机号和密码登录，就能看到这台车并远程开关锁、开尾箱、启动。'
+           : '\n用你的手机号登录控车 App / 小程序，就能看到这台车。');
     var mask = document.createElement('div');
     mask.className = 'kc-mask';
     mask.innerHTML = '<div class="kc-modal"><div class="kc-modal-t">发给对方</div>' +
-      '<div class="kc-modal-c" style="text-align:left">把下面这段发给对方，他用自己账号登录就能控车</div>' +
+      '<div class="kc-modal-c" style="text-align:left">把下面这段发给对方本人，密码别发群里</div>' +
       '<div id="shTxt" style="margin-top:12px;background:var(--card2);border-radius:12px;padding:12px;font-size:13px;line-height:1.7;color:var(--sub);white-space:pre-wrap;word-break:break-all">' + esc(txt) + '</div>' +
       '<div class="kc-modal-b"><button class="kc-btn-plain" id="shCopy">复制</button>' +
       '<button class="kc-btn-main" id="shSend">发送到微信</button></div>' +
@@ -6919,16 +7031,38 @@
     var p = carPoint();
     LAST_CAR_PT = p;
     var d = (api.getStatus().data) || {};
-    root.innerHTML = '<div class="page"><div class="safe-top"></div>' +
+    var live = api.liveCar() || {};
+    var vv = voltOf(), tt = tempOf();
+    var tid = '';
+    try { tid = (api.curTid && api.curTid()) || (api.getSession() || {}).tid || d.tid || ''; } catch (e) {}
+    var gpsT = d.gpsTime || d.gps_time || d.gpstime || live.gpsTime || d.lastReport || '';
+    var addr = p ? (p.addr || ('坐标 ' + p.lat.toFixed(5) + ', ' + p.lng.toFixed(5))) : '车机还没上报位置';
+
+    var ctl = '<div class="mapctl">' +
+      '<button class="mcb" id="mLyr" title="切换图层">' + '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3.4l8.6 4.7-8.6 4.7L3.4 8.1z"/><path d="M3.4 12.3l8.6 4.7 8.6-4.7"/><path d="M3.4 16.5l8.6 4.7 8.6-4.7"/></svg>' + '</button>' +
+      '<button class="mcb" id="mMe" title="我的位置">' + '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.2v3M12 18.8v3M2.2 12h3M18.8 12h3"/></svg>' + '</button>' +
+      '<button class="mcb on" id="mCar" title="车辆位置">' + '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 14.6l1.7-4.6c.2-.6.8-1 1.4-1h7.8c.6 0 1.2.4 1.4 1L19 14.6"/><rect x="4.2" y="13.6" width="15.6" height="4.4" rx="2"/><circle cx="8.2" cy="18.6" r="1.3"/><circle cx="15.8" cy="18.6" r="1.3"/></svg>' + '</button>' +
+      '</div>';
+
+    root.innerHTML = '<div class="page mapfull"><div class="safe-top"></div>' +
       topbar('车辆位置', '<span style="font-size:12px;color:#93a1b7">' + (p ? '已定位' : '未定位') + '</span>') +
-      '<div class="mapbox tall" id="mapbox"></div>' +
-      '<div class="mapinfo"><div class="top"><div class="t">' + esc(p ? (p.addr || ('坐标 ' + p.lat.toFixed(5) + ', ' + p.lng.toFixed(5) + '（反查地址中…）')) : '车机还没上报位置') + '</div>' +
-        '<span class="badge' + (p ? ' on' : '') + '">' + (p ? '已定位' : '无信号') + '</span></div>' +
-        '<div class="s">最后上报 ' + esc(String(dash(d.lastReport))) +
-        (p ? ' · ' + p.lat.toFixed(5) + ', ' + p.lng.toFixed(5) : '') + '</div></div>' +
-      '<div class="radius-row"><button id="mRefresh" class="pri">刷新位置</button>' +
-        '<button id="mOpen"' + (p ? '' : ' disabled') + '>手机地图打开</button></div>' +
-      '<div class="radius-row" style="margin-top:8px"><button id="mAddrBtn" style="background:#f1f4f9;color:#52627c;box-shadow:none">精确到门牌</button></div></div>';
+      '<div class="mapbox full" id="mapbox"></div>' + ctl +
+      '<div class="mapbottom"><div class="poscard">' +
+        '<div class="pc-h"><b>' + esc(plateOf(d) || '我的车') + '</b>' +
+          '<i class="locst' + (carMoving() ? ' mv' : '') + '">' + (carMoving() ? '行驶中' : '静止') + '</i>' +
+          '<span class="pc-tid">' + esc(tid) + '</span></div>' +
+        '<div class="pc-r"><span>更新时间</span><em>' + esc(dash(d.lastReport)) + '</em></div>' +
+        '<div class="pc-r"><span>定位时间</span><em>' + esc(dash(gpsT)) + '</em></div>' +
+        '<div class="pc-r2"><div><span>电压</span><em>' + (vv === null ? '—' : vv.toFixed(1) + 'V') + '</em></div>' +
+          '<div><span>温度</span><em>' + (tt === null ? '—' : tt + '°') + '</em></div></div>' +
+        '<div class="pc-addr" id="pcAddr">地址 ' + esc(addr) + '</div>' +
+      '</div>' +
+      '<div class="map5">' +
+        '<button id="mTrace"><span class="i5c">' + '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#16a34a" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="2.6"/><circle cx="12" cy="12" r="6.6"/><path d="M12 2.2v2.6M12 19.2v2.6M2.2 12h2.6M19.2 12h2.6"/></svg>' + '</span>实时追踪</button>' +
+        '<button id="mFence"><span class="i5c">' + '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#0d5cd1" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="5.2"/><circle cx="12" cy="12" r="9" stroke-dasharray="3.2 2.6"/><circle cx="12" cy="12" r="1.4" fill="#0d5cd1" stroke="none"/></svg>' + '</span>电子围栏</button>' +
+        '<button id="mNavi"><span class="i5c">' + '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#2563eb" stroke-width="1.9" stroke-linejoin="round"><path d="M12 3.2l7.4 18-7.4-4.2-7.4 4.2z"/></svg>' + '</span>导航到车</button>' +
+        '<button id="mSet"><span class="i5c">' + '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#f59e0b" stroke-width="1.8" stroke-linecap="round"><path d="M5 14.6l1.7-4.6c.2-.6.8-1 1.4-1h7.8c.6 0 1.2.4 1.4 1L19 14.6"/><rect x="4.2" y="13.6" width="15.6" height="4.4" rx="2"/><circle cx="8.2" cy="18.6" r="1.3"/><circle cx="15.8" cy="18.6" r="1.3"/></svg>' + '</span>车辆设置</button>' +
+      '</div></div></div>';
 
     killMap();
     if (!p) return;
@@ -6937,57 +7071,95 @@
     if (!MAP) { box.innerHTML = '<div class="empty">地图组件没加载出来</div>'; return; }
     MAP_MARK = L.marker([p.lat, p.lng], { icon: carIcon() }).addTo(MAP);
 
-    if (!p.addr) {
-      revGeo(p.lat, p.lng, function (nm) {
-        var t0 = root.querySelector('.mapinfo .t');
-        if (t0) t0.textContent = nm ? (nm + '（' + p.lat.toFixed(5) + ', ' + p.lng.toFixed(5) + '）') : ('坐标 ' + p.lat.toFixed(5) + ', ' + p.lng.toFixed(5));
-      });
+    var STD_URL = 'https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}';
+    var SAT_URL = 'https://webst0{s}.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}';
+    var tileNow = null, tileKind = 'std';
+    var meMark = null;
+
+    function setBtn(id, on) {
+      var b = document.getElementById(id);
+      if (!b) return;
+      if (on) b.classList.add('on'); else b.classList.remove('on');
     }
 
-    document.getElementById('mRefresh').addEventListener('click', function () {
+    // 图层：标准 ⇄ 卫星
+    function applyTile(kind) {
+      tileKind = kind;
+      try {
+        MAP.eachLayer(function (l) { if (l && l._url) MAP.removeLayer(l); });
+      } catch (e) {}
+      tileNow = L.tileLayer(kind === 'sat' ? SAT_URL : STD_URL, {
+        subdomains: ['1', '2', '3', '4'], maxZoom: 18, minZoom: 3
+      }).addTo(MAP);
+      setBtn('mLyr', kind === 'sat');
+      wx.showToast({ title: kind === 'sat' ? '卫星图' : '标准图', icon: 'none' });
+    }
+
+    // 手机定位：蓝点，定位到自己
+    function locateMe() {
+      if (!navigator.geolocation) { wx.showToast({ title: '手机不支持网页定位', icon: 'none' }); return; }
+      wx.showLoading({ title: '定位中…', mask: false });
+      navigator.geolocation.getCurrentPosition(function (pos) {
+        wx.hideLoading();
+        var la = pos.coords.latitude, ln = pos.coords.longitude;
+        var g = { lat: la, lng: ln };
+        try { var t = api.wgs2gcj(la, ln); if (t && isFinite(t.lat)) g = t; } catch (e) {}
+        if (meMark) { try { MAP.removeLayer(meMark); } catch (e) {} }
+        meMark = L.marker([g.lat, g.lng], {
+          icon: L.divIcon({ className: 'me-dot', html: '', iconSize: [16, 16], iconAnchor: [8, 8] })
+        }).addTo(MAP);
+        MAP.setView([g.lat, g.lng], 16);
+        setBtn('mMe', true); setBtn('mCar', false);
+        wx.showToast({ title: '已定位到我的位置', icon: 'none' });
+      }, function (err) {
+        wx.hideLoading();
+        wx.showToast({ title: '定位失败：' + ((err && err.message) || '检查定位权限'), icon: 'none' });
+      }, { enableHighAccuracy: true, timeout: 9000, maximumAge: 0 });
+    }
+
+    document.getElementById('mLyr').addEventListener('click', function () { applyTile(tileKind === 'std' ? 'sat' : 'std'); });
+    document.getElementById('mMe').addEventListener('click', function () {
+      if (meMark) { MAP.setView(meMark.getLatLng(), 16); setBtn('mMe', true); setBtn('mCar', false); } else locateMe();
+    });
+    document.getElementById('mCar').addEventListener('click', function () {
+      var q = LAST_CAR_PT || p;
+      MAP.setView([q.lat, q.lng], 16);
+      setBtn('mCar', true); setBtn('mMe', false);
+    });
+
+    function setAddr(nm) {
+      var el = document.getElementById('pcAddr');
+      if (!el) return;
+      el.textContent = '地址 ' + (nm || addr);
+    }
+    if (!p.addr) revGeo(p.lat, p.lng, function (nm) { setAddr(nm); });
+
+    document.getElementById('mTrace').addEventListener('click', function () {
       wx.showLoading({ title: '定位中…', mask: true });
       api.fetchStatus().then(function () {
         wx.hideLoading();
         var q = carPoint();
         if (!q) { wx.showToast({ title: '还没定位', icon: 'none' }); return; }
         LAST_CAR_PT = q;
-        if (MAP_MARK) MAP_MARK.setLatLng([q.lat, q.lng]);
-        MAP.setView([q.lat, q.lng], 16);
-        var t = root.querySelector('.mapinfo .t');
-        if (t) t.textContent = q.addr || '车辆当前位置';
+        try { if (MAP_MARK) MAP_MARK.setLatLng([q.lat, q.lng]); MAP.setView([q.lat, q.lng], 16); } catch (e) {}
+        var dd2 = (api.getStatus().data) || {};
+        var rows = root.querySelectorAll('.pc-r em');
+        if (rows && rows[0]) rows[0].textContent = dash(dd2.lastReport);
+        var gt = dd2.gpsTime || dd2.gps_time || dd2.gpstime || (api.liveCar() || {}).gpsTime || dd2.lastReport || '';
+        if (rows && rows[1]) rows[1].textContent = dash(gt);
+        setAddr(q.addr || ('坐标 ' + q.lat.toFixed(5) + ', ' + q.lng.toFixed(5)));
         wx.showToast({ title: '已刷新', icon: 'success' });
-      }).catch(function (e) {
+      }).catch(function (e2) {
         wx.hideLoading();
-        wx.showToast({ title: (e && e.message) || '刷新失败', icon: 'none' });
+        wx.showToast({ title: (e2 && e2.message) || '刷新失败', icon: 'none' });
       });
     });
-
-    var ab = document.getElementById('mAddrBtn');
-    if (ab) ab.addEventListener('click', function () {
-      var k0 = '';
-      try { k0 = localStorage.getItem('kc_amap_key') || ''; } catch (e) {}
-      askInput('高德 Web服务 key（填了就能精确到门牌/园区+距离）', k0, function (v) {
-        v = String(v || '').trim();
-        if (!v) return;
-        try { localStorage.setItem('kc_amap_key', v); localStorage.removeItem('kc_geo'); } catch (e) {}
-        _geoMem = null;
-        var q = LAST_CAR_PT || carPoint();
-        if (!q) return wx.showToast({ title: '还没有坐标', icon: 'none' });
-        wx.showLoading({ title: '查门牌地址…', mask: true });
-        revGeo(q.lat, q.lng, function (nm) {
-          wx.hideLoading();
-          var t1 = root.querySelector('.mapinfo .t');
-          if (t1) t1.textContent = nm ? (nm + '（' + q.lat.toFixed(5) + ', ' + q.lng.toFixed(5) + '）') : '没查到，key 可能不对';
-        });
-      });
+    document.getElementById('mFence').addEventListener('click', function () { go('fence'); });
+    document.getElementById('mNavi').addEventListener('click', function () {
+      var q = LAST_CAR_PT || p;
+      openNavTo(q.lat, q.lng, '我的车');
     });
-
-    var op = document.getElementById('mOpen');
-    if (op) op.addEventListener('click', function () {
-      if (!LAST_CAR_PT) return;
-      var q = LAST_CAR_PT;
-      try { window.location.href = 'geo:' + q.wlat + ',' + q.wlng + '?q=' + q.wlat + ',' + q.wlng + '(我的车)'; } catch (e) {}
-    });
+    document.getElementById('mSet').addEventListener('click', function () { go('vset'); });
   }
 
   // ---------- 电子围栏 ----------
@@ -7091,7 +7263,7 @@
             wx.showLoading({ title: '删除中…', mask: true });
             api.fenceDel(f).then(function (x) {
               wx.hideLoading();
-              if (x && x.ok === false) throw new Error(x.msg || '服务器没接受');
+              if (x && x.ok === false) throw new Error(errText(x));
               wx.showToast({ title: '已删除', icon: 'success' });
               loadFences();
             }).catch(function (e) {
@@ -7126,7 +7298,7 @@
         name: '围栏 ' + (FENCES.length + 1), enter: true, leave: true
       }).then(function (x) {
         wx.hideLoading();
-        if (x && x.ok === false) throw new Error(x.msg || '服务器没接受');
+        if (x && x.ok === false) throw new Error(errText(x));
         wx.showToast({ title: '建好了', icon: 'success' });
         loadFences();
       }).catch(function (e) {
