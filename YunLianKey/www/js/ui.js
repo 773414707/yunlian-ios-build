@@ -2842,8 +2842,6 @@ function esc(s) {
       if (rMap) rMap.addEventListener('click', function () { go('map'); });
       var lc = document.getElementById('locCard');
       if (lc) lc.addEventListener('click', function () { go('map'); });
-      var rFen = document.getElementById('toFence');
-      if (rFen) rFen.addEventListener('click', function () { go('fence'); });
       var rMaint = document.getElementById('toMaint');
       if (rMaint) rMaint.addEventListener('click', function () { go('maint'); });
       var br = document.getElementById('btRow');
@@ -2884,7 +2882,6 @@ function esc(s) {
       '<div style="font-size:12px;color:#93a1b7;margin:18px 2px 0">位置与提醒</div>' +
       '<div class="rows" style="margin-top:10px">' +
         '<div class="row" id="toMap"><span class="k">车辆位置</span><span class="chev2">›</span></div>' +
-        '<div class="row" id="toFence"><span class="k">电子围栏</span><span class="chev2">›</span></div>' +
         '<div class="row last" id="toMaint"><span class="k">保养进度</span><span class="chev2">›</span></div>' +
       '</div>' +
       '</div>';
@@ -7067,12 +7064,13 @@ function esc(s) {
     killMap();
     if (!p) return;
     var box = document.getElementById('mapbox');
-    MAP = newMap(box, p.lat, p.lng, 16); afterMap();
+    MAP = newMap(box, p.lat, p.lng, 17); afterMap();
     if (!MAP) { box.innerHTML = '<div class="empty">地图组件没加载出来</div>'; return; }
     MAP_MARK = L.marker([p.lat, p.lng], { icon: carIcon() }).addTo(MAP);
 
     var STD_URL = 'https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}';
     var SAT_URL = 'https://webst0{s}.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}';
+    var LAB_URL = 'https://webst0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}';  // webst 的 style=8 是透明注记层
     var tileNow = null, tileKind = 'std';
     var meMark = null;
 
@@ -7088,11 +7086,27 @@ function esc(s) {
       try {
         MAP.eachLayer(function (l) { if (l && l._url) MAP.removeLayer(l); });
       } catch (e) {}
-      tileNow = L.tileLayer(kind === 'sat' ? SAT_URL : STD_URL, {
-        subdomains: ['1', '2', '3', '4'], maxZoom: 18, minZoom: 3
-      }).addTo(MAP);
+      if (kind === 'sat') {
+        // 影像层
+        tileNow = L.tileLayer(SAT_URL, {
+          subdomains: ['1', '2', '3', '4'], maxZoom: 18, minZoom: 3
+        }).addTo(MAP);
+        // 注记层：webst 的 style=8 本身就是透明底 + 白字 + 彩色图标，直接叠上去即可
+        var lab = L.tileLayer(LAB_URL, {
+          subdomains: ['1', '2', '3', '4'], maxZoom: 18, minZoom: 3, opacity: 1
+        });
+        lab.addTo(MAP);
+        try {
+          var c = lab.getContainer();
+          if (c) c.style.zIndex = 20;
+        } catch (e) {}
+      } else {
+        tileNow = L.tileLayer(STD_URL, {
+          subdomains: ['1', '2', '3', '4'], maxZoom: 18, minZoom: 3
+        }).addTo(MAP);
+      }
       setBtn('mLyr', kind === 'sat');
-      wx.showToast({ title: kind === 'sat' ? '卫星图' : '标准图', icon: 'none' });
+      wx.showToast({ title: kind === 'sat' ? '卫星图（带地名）' : '标准图', icon: 'none' });
     }
 
     // 手机定位：蓝点，定位到自己
