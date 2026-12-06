@@ -68,10 +68,12 @@ enum KCWidgetStore {
     static func saveCarPhoto(_ img: UIImage) -> Bool {
         guard let url = carPhotoURL() else { return false }
         // 卡片里车模那块最大也就 200pt 上下，用 1200 宽足够清晰，也不至于把容器撑爆
-        let maxW: CGFloat = 1200
         var out: UIImage? = nil
         autoreleasepool {
-            let scale = min(1, maxW / max(img.size.width, 1))
+            // 按最长边缩到 1200：竖拍的照片也不会被拉成超长条
+            let maxSide: CGFloat = 1200
+            let longSide = max(img.size.width, img.size.height, 1)
+            let scale = min(1, maxSide / longSide)
             let size = CGSize(width: max(1, img.size.width * scale), height: max(1, img.size.height * scale))
             let r = UIGraphicsImageRenderer(size: size)
             // 保持透明底：只有原图真有透明通道才会保留

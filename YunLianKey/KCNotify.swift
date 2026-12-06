@@ -501,23 +501,52 @@ extension KCNotify: PHPickerViewControllerDelegate {
         picker.dismiss(animated: true) { [weak self] in
             guard let self = self else { return }
             self.picker = nil
+            self.webView?.endEditing(true)      // 弹层关掉后把焦点还给网页，别让它"点不动"
             guard let first = results.first else {
                 self.backToJS("try{window.__wgPhotoBack&&window.__wgPhotoBack(0);}catch(e){}")
                 return
             }
-            let provider = first.itemProvider
-            guard provider.canLoadObject(ofClass: UIImage.self) else {
-                self.backToJS("try{window.__wgPhotoBack&&window.__wgPhotoBack(0);}catch(e){}")
-                return
-            }
-            provider.loadObject(ofClass: UIImage.self) { obj, _ in
-                guard let img = obj as? UIImage else {
-                    self.backToJS("try{window.__wgPhotoBack&&window.__wgPhotoBack(0);}catch(e){}")
+            self.loadPickedImage(first.itemProvider)
+        }
+    }
+
+    /// 相册照片多半是 HEIC：先按 UIImage 取；取不到就退回原始数据再解一次，
+    /// 都不行才报失败（以前只走第一条，HEIC 解不出来就一律失败）
+    private func loadPickedImage(_ provider: NSItemProvider) {
+        if provider.canLoadObject(ofClass: UIImage.self) {
+            provider.loadObject(ofClass: UIImage.self) { [weak self] obj, _ in
+                guard let self = self else { return }
+                if let img = obj as? UIImage {
+                    self.storeCarImage(img)
                     return
                 }
-                KCWidgetStore.saveCarPhoto(img)
-                self.backToJS("try{window.__wgPhotoBack&&window.__wgPhotoBack(1);}catch(e){}")
+                self.loadRawImage(provider)
             }
+            return
         }
+        loadRawImage(provider)
+    }
+
+    private func loadRawImage(_ provider: NSItemProvider) {
+        let ids = provider.registeredTypeIdentifiers
+        let want = ids.first { $0.contains("heic") || $0.contains("heif") }
+            ?? ids.first { UTType($0)?.conforms(to: .image) == true }
+        if let id = want {
+            provider.loadDataRepresentation(forTypeIdentifier: id) { [weak self] data, _ in
+                guard let self = self else { return }
+                if let d = data, let img = UIImage(data: d) {
+                    self.storeCarImage(img)
+                    return
+                }
+                self.backToJS("try{window.__wgPhotoBack&&window.__wgPhotoBack(0);}catch(e){}")
+            }
+            return
+        }
+        backToJS("try{window.__wgPhotoBack&&window.__wgPhotoBack(0);}catch(e){}")
+    }
+
+    private func storeCarImage(_ img: UIImage) {
+        let ok = KCWidgetStore.saveCarPhoto(img) && KCWidgetStore.hasCarPhoto()
+        backToJS("try{window.__wgPhotoBack&&window.__wgPhotoBack(\(ok ? 1 : 0));}catch(e){}")
     }
 }
