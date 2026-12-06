@@ -5,6 +5,8 @@ html, body {
   font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
   color: var(--txt);
   -webkit-user-select: none;
+  /* iOS：长按不要弹“拷贝/查询”气泡，否则按住 5 秒进蓝牙配对会被系统菜单打断 */
+  -webkit-touch-callout: none;
 }
 body { overflow-x: hidden; }
 /* 页面内容统一放进 #root 自己滚：小屏内容超出也能滑到底，不再依赖 body 高度判断 */

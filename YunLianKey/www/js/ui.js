@@ -1449,7 +1449,7 @@ function esc(s) {
       if (pressT) { clearTimeout(pressT); pressT = null; }
       pressAt = 0;
     }
-    goBtn.addEventListener('pointerdown', function () {
+    function pressStart() {
       pressAt = Date.now();
       if (pressT) clearTimeout(pressT);
       pressT = setTimeout(function () {
@@ -1461,10 +1461,16 @@ function esc(s) {
         setBleOnly(true);
         go('pair');
       }, 5000);
-    });
+    }
+    goBtn.addEventListener('pointerdown', pressStart);
+    // iOS 上长按会被系统手势吃掉 pointer 事件，补一套 touch 事件兜底
+    goBtn.addEventListener('touchstart', function () { pressStart(); }, { passive: true });
     goBtn.addEventListener('pointerup', pressEnd);
     goBtn.addEventListener('pointercancel', pressEnd);
     goBtn.addEventListener('pointerleave', pressEnd);
+    goBtn.addEventListener('touchend', pressEnd);
+    goBtn.addEventListener('touchcancel', pressEnd);
+    goBtn.addEventListener('touchmove', pressEnd, { passive: true });
     document.getElementById('pwd').addEventListener('keydown', function (e) { if (e.key === 'Enter') doLogin(); });
     document.getElementById('forgot').addEventListener('click', function () { go('resetpwd'); });
     document.getElementById('save').addEventListener('change', function () {
@@ -11016,6 +11022,22 @@ function esc(s) {
     else if (v === 'accounts') viewAccounts();
     lockScroll(cur === 'menu');
   }
+
+  /* 长按桌面图标的快捷项（iOS 原生 UIApplicationShortcutItem 递进来的路由）：
+     蓝牙控车 = 免登录进蓝牙配对扫描；蓝牙设置 = 蓝牙设置页；桌面卡片 = 卡片设置页 */
+  window.__kcQuick = function (r) {
+    try {
+      if (r === 'pair') {
+        blePending = true;
+        setBleOnly(true);
+        go('pair');
+        return true;
+      }
+      if (r === 'ble') { go('ble'); return true; }
+      if (r === 'widgetcfg') { go('widgetcfg'); return true; }
+    } catch (e) {}
+    return false;
+  };
 
   window.UI = {
     back: function () {

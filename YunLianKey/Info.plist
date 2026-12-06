@@ -72,6 +72,39 @@
 	<array>
 		<string>bluetooth-central</string>
 	</array>
+	<key>UIApplicationShortcutItems</key>
+	<array>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>kc.quick.ble</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>蓝牙控车</string>
+			<key>UIApplicationShortcutItemSubtitle</key>
+			<string>不用登录，直接扫车机</string>
+			<key>UIApplicationShortcutItemIconType</key>
+			<string>UIApplicationShortcutIconTypeTask</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>kc.quick.blecfg</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>蓝牙设置</string>
+			<key>UIApplicationShortcutItemSubtitle</key>
+			<string>扫描 / PKE / 配对</string>
+			<key>UIApplicationShortcutItemIconType</key>
+			<string>UIApplicationShortcutIconTypeCompose</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>kc.quick.widget</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>桌面卡片</string>
+			<key>UIApplicationShortcutItemSubtitle</key>
+			<string>卡片显示项与车模</string>
+			<key>UIApplicationShortcutItemIconType</key>
+			<string>UIApplicationShortcutIconTypeHome</string>
+		</dict>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>

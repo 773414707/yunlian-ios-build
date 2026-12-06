@@ -18,6 +18,10 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         if let url = launchOptions?[.url] as? URL {
             _ = handleDeepLink(url, post: false)   // 页面还没建好，只存待办，等 webView 加载完再跑
         }
+        // 长按图标进 App：快捷项也是从 launchOptions 递进来的
+        if let item = launchOptions?[.shortcutItem] as? UIApplicationShortcutItem {
+            _ = applyShortcut(item)
+        }
         return true
     }
 
@@ -43,6 +47,25 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         handleDeepLink(url, post: true)
     }
 
+    /// 长按桌面图标弹出的快捷项（蓝牙控车 / 蓝牙设置 / 桌面卡片）
+    func application(_ application: UIApplication,
+                     performActionFor shortcutItem: UIApplicationShortcutItem,
+                     completionHandler: @escaping (Bool) -> Void) {
+        completionHandler(applyShortcut(shortcutItem))
+    }
+
+    /// 快捷项 -> 网页路由。冷启动时网页还没好，先存待办，WebViewController 加载完再补跑。
+    @discardableResult
+    private func applyShortcut(_ item: UIApplicationShortcutItem) -> Bool {
+        let map = ["kc.quick.ble": "pair",
+                   "kc.quick.blecfg": "ble",
+                   "kc.quick.widget": "widgetcfg"]
+        guard let route = map[item.type] else { return false }
+        UserDefaults.standard.set(route, forKey: "kcPendingRoute")
+        NotificationCenter.default.post(name: .kcQuickRoute, object: route)
+        return true
+    }
+
     func applicationDidEnterBackground(_ application: UIApplication) {
         KCNotify.shared.didEnterBackground()
     }
@@ -54,4 +77,5 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
 extension Notification.Name {
     static let kcWidgetCmd = Notification.Name("kcWidgetCmd")
+    static let kcQuickRoute = Notification.Name("kcQuickRoute")
 }

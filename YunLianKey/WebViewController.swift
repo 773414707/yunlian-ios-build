@@ -44,6 +44,9 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
 
         NotificationCenter.default.addObserver(self, selector: #selector(onWidgetCmd(_:)),
                                                name: .kcWidgetCmd, object: nil)
+        // 长按图标快捷项 -> 网页路由
+        NotificationCenter.default.addObserver(self, selector: #selector(onQuickRoute(_:)),
+                                               name: .kcQuickRoute, object: nil)
         loadIndex()
         KCNotify.shared.attach(webView)
         KCBluetooth.shared.attach(webView)
@@ -58,6 +61,21 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
 
     private func runWidgetCmd(_ c: String) {
         let js = "window.__wgCmd && window.__wgCmd('" + c.replacingOccurrences(of: "'", with: "") + "')"
+        DispatchQueue.main.async { [weak self] in
+            self?.webView?.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+
+    /// 长按图标快捷项：蓝牙控车 / 蓝牙设置 / 桌面卡片
+    @objc private func onQuickRoute(_ note: Notification) {
+        guard let r = note.object as? String, !r.isEmpty else { return }
+        UserDefaults.standard.removeObject(forKey: "kcPendingRoute")
+        runQuickRoute(r)
+    }
+
+    private func runQuickRoute(_ r: String) {
+        let safe = r.replacingOccurrences(of: "'", with: "")
+        let js = "window.__kcQuick && window.__kcQuick('" + safe + "')"
         DispatchQueue.main.async { [weak self] in
             self?.webView?.evaluateJavaScript(js, completionHandler: nil)
         }
@@ -100,6 +118,13 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         if let c = UserDefaults.standard.string(forKey: "kcPendingCmd"), !c.isEmpty {
             UserDefaults.standard.removeObject(forKey: "kcPendingCmd")
             runWidgetCmd(c)
+        }
+        if let r = UserDefaults.standard.string(forKey: "kcPendingRoute"), !r.isEmpty {
+            UserDefaults.standard.removeObject(forKey: "kcPendingRoute")
+            // 页面刚加载完，给它一拍初始化再切路由
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                self?.runQuickRoute(r)
+            }
         }
     }
 
