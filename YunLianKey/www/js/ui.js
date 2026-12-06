@@ -3745,14 +3745,31 @@ function esc(s) {
     } catch (e) {}
   }
 
-  /** iOS 桌面小组件的按钮：走深链 kongche://cmd?c=lock 进来，这里转成同一套快捷控车 */
+  /** iOS 桌面小组件的按钮：走深链 kongche://cmd?c=lock 进来，这里转成同一套快捷控车。
+   *  冷启动时网页还没加载完，命令先排队，等首页就绪再执行，避免"第一下点没反应要再点一下"。 */
+  var _wgQ = [];
+  function wgRun(k) {
+    if (k === 'start' || k === 'stop') k = 'engine';
+    if (k === 'winclose' || k === 'windowClose') k = 'winclose';
+    doQuick(k);
+  }
+  function wgFlush() {
+    if (!_wgQ.length) return;
+    if (!window.__kcUiReady || busy) { setTimeout(wgFlush, 600); return; }
+    var k = _wgQ.shift();
+    wgRun(k);
+    if (_wgQ.length) setTimeout(wgFlush, 1200);
+  }
   window.__wgCmd = function (c) {
     try {
       var k = String(c || '');
-      if (k === 'start' || k === 'stop') k = 'engine';
-      if (k === 'winclose' || k === 'windowClose') k = 'winclose';
-      doQuick(k);
-    } catch (e) {}
+      if (!k) return 'no';
+      // 同一条命令重复进来（连点两下 / 系统重投递）只算一次，引擎和尾门是切换类，重复会自己关掉
+      if (_wgQ.indexOf(k) >= 0) return 'ok';
+      if (!window.__kcUiReady || busy) { _wgQ.push(k); wgFlush(); return 'ok'; }
+      wgRun(k);
+      return 'ok';
+    } catch (e) { return 'err'; }
   };
 
   /** 本机有车牌、车机侧 vel_lpn 却不是这个 -> 用原厂通道(103019)补推一次，原厂 App 才会显示车牌 */
@@ -10990,7 +11007,7 @@ function esc(s) {
     if (timer) { clearInterval(timer); timer = null; }
     if (acTimer) { clearInterval(acTimer); acTimer = null; }
     if (v === 'login') viewLogin();
-    else if (v === 'home') { homeTick = 0; viewHome(); timer = setInterval(refreshHome, 1000); }
+    else if (v === 'home') { homeTick = 0; viewHome(); timer = setInterval(refreshHome, 1000); window.__kcUiReady = true; setTimeout(function(){ try { wgFlush(); } catch (e) {} }, 900); }
     else if (v === 'notify') viewNotify();
     else if (v === 'maint') viewMaint();
     else if (v === 'ext') viewExt();

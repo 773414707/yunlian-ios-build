@@ -17,6 +17,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     /// 桌面小组件点按钮：kongche://cmd?c=lock 等，交给网页执行对应指令
+    /// 注意：点小组件空白区域时系统也会拉起 App（iOS 固定行为，App 侧关不掉），
+    /// 那种情况下 host 不是 cmd，这里什么都不做，绝不会误发控车指令。
     func application(_ app: UIApplication, open url: URL,
                      options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
         guard url.scheme == "kongche" else { return false }
