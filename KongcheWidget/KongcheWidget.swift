@@ -1,6 +1,7 @@
 import WidgetKit
 import SwiftUI
 import UIKit
+import ImageIO
 
 private let kGroup = "group.com.kongche.app"
 
@@ -202,7 +203,10 @@ struct Provider: TimelineProvider {
             let armCmd = ud?.string(forKey: "armCmd") ?? ""
             let armed = !armCmd.isEmpty && armAt > 0 && now - armAt <= 10
             let justTapped = tapAt > 0 && now - tapAt <= 20
-            if !armed && !justTapped {
+            // 刚换过车模：立刻按本地状态画，别在网络上等 6 秒，否则看着像"没换"
+            let photoAt = ud?.double(forKey: "carPhotoAt") ?? 0
+            let justPhoto = photoAt > 0 && now - photoAt <= 120
+            if !armed && !justTapped && !justPhoto {
                 await KCWNet.refreshStatus(timeout: 6)
             }
             let entry = Entry(date: Date(), car: loadCarData())
@@ -254,14 +258,34 @@ struct CardView: View {
         return "wg_car"
     }
 
-    /// 自定义车模：用户从相册选的那张图（存在 App Group 共享容器里）
+    /// 自定义车模：用户选的那张图。
+    /// 先读共享容器里的文件（按需降采样，别把扩展内存撑爆），读不到再读共享偏好里的小图。
     private var customCar: UIImage? {
         guard car.carMode == 3 else { return nil }
-        guard let url = FileManager.default
+        if let url = FileManager.default
             .containerURL(forSecurityApplicationGroupIdentifier: kGroup)?
-            .appendingPathComponent("custom_car.png") else { return nil }
-        guard let d = try? Data(contentsOf: url) else { return nil }
-        return UIImage(data: d)
+            .appendingPathComponent("custom_car.png"),
+           let img = downsample(url, maxSide: 700) {
+            return img
+        }
+        if let ud = UserDefaults(suiteName: kGroup),
+           let d = ud.data(forKey: "carPhotoThumb"),
+           let img = UIImage(data: d) {
+            return img
+        }
+        return nil
+    }
+
+    private func downsample(_ url: URL, maxSide: CGFloat) -> UIImage? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxSide
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+        return UIImage(cgImage: cg)
     }
 
     @ViewBuilder

@@ -62,32 +62,55 @@ enum KCWidgetStore {
             .appendingPathComponent("custom_car.png")
     }
 
-    /// 把相册选的图缩放后存进共享容器，并把卡片车模切到"我的车模"（carMode = 3）
-    /// 返回是否真的写进去了：写不进去就不能把卡片切到 3，否则卡片会变成空白车模
+    private static func scaled(_ img: UIImage, maxSide: CGFloat) -> UIImage? {
+        let longSide = max(img.size.width, img.size.height, 1)
+        let scale = min(1, maxSide / longSide)
+        let size = CGSize(width: max(1, img.size.width * scale), height: max(1, img.size.height * scale))
+        var out: UIImage? = nil
+        autoreleasepool {
+            let r = UIGraphicsImageRenderer(size: size)
+            out = r.image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
+        }
+        return out
+    }
+
+    /// 是否真有透明通道：抠图车模走 PNG，普通照片走 JPEG（体积小一个量级，
+    /// 小组件里解码也不会因为图太大被系统掐掉）
+    private static func hasAlpha(_ img: UIImage) -> Bool {
+        guard let cg = img.cgImage else { return false }
+        switch cg.alphaInfo {
+        case .first, .last, .premultipliedFirst, .premultipliedLast, .alphaOnly: return true
+        default: return false
+        }
+    }
+
+    /// 把相册选的图缩放后存进共享容器 + 再存一份小图到共享偏好，
+    /// 卡片哪条路能读到就用哪条；并把车模切到"我的车模"（carMode = 3）
     @discardableResult
     static func saveCarPhoto(_ img: UIImage) -> Bool {
         guard let url = carPhotoURL() else { return false }
-        // 卡片里车模那块最大也就 200pt 上下，用 1200 宽足够清晰，也不至于把容器撑爆
-        var out: UIImage? = nil
+        var full: UIImage? = nil
+        var thumb: UIImage? = nil
         autoreleasepool {
-            // 按最长边缩到 1200：竖拍的照片也不会被拉成超长条
-            let maxSide: CGFloat = 1200
-            let longSide = max(img.size.width, img.size.height, 1)
-            let scale = min(1, maxSide / longSide)
-            let size = CGSize(width: max(1, img.size.width * scale), height: max(1, img.size.height * scale))
-            let r = UIGraphicsImageRenderer(size: size)
-            // 保持透明底：只有原图真有透明通道才会保留
-            out = r.image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
+            full = scaled(img, maxSide: 900)
+            thumb = scaled(img, maxSide: 600)
         }
-        guard let png = out?.pngData() else { return false }
+        guard let f = full, let t = thumb else { return false }
+        let alpha = hasAlpha(f)
+        let fullData = alpha ? f.pngData() : f.jpegData(compressionQuality: 0.92)
+        guard let d1 = fullData else { return false }
         do {
-            try png.write(to: url, options: .atomic)
+            try d1.write(to: url, options: .atomic)
         } catch {
             return false
         }
+        // 第二份：小图直接进共享偏好，绕开"扩展读不到容器文件"的情况
+        let tData = alpha ? t.pngData() : t.jpegData(compressionQuality: 0.9)
+        if let d2 = tData { shared()?.set(d2, forKey: "carPhotoThumb") }
         let ok = FileManager.default.fileExists(atPath: url.path)
         if ok {
             shared()?.set(3, forKey: "carMode")
+            shared()?.set(Date().timeIntervalSince1970, forKey: "carPhotoAt")
             reload()
         }
         return ok
@@ -105,6 +128,7 @@ enum KCWidgetStore {
 
     private static func reload() {
         if #available(iOS 14.0, *) {
+            WidgetCenter.shared.reloadTimelines(ofKind: "KongcheWidget")
             WidgetCenter.shared.reloadAllTimelines()
         }
     }
