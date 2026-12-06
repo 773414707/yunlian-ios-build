@@ -132,6 +132,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         push: function(j){ post('push', j); },
         mtSet: function(j){ post('mtSet', j); },
         widgetCfg: function(j){ post('widgetCfg', j); },
+        widgetSess: function(j){ post('widgetSess', j); },
         pickCarPhoto: function(){ post('pickCarPhoto'); }
       };
     })();

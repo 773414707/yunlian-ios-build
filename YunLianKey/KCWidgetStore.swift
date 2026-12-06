@@ -44,6 +44,15 @@ enum KCWidgetStore {
         reload()
     }
 
+    /// 网页登录票据 -> App Group，让小组件能自己调后台下控车指令（不用开 App）
+    static func saveSession(_ json: String) {
+        guard let d = shared(),
+              let obj = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] else { return }
+        if let v = obj["ssk"] as? String, !v.isEmpty { d.set(v, forKey: "ssk") }
+        if let v = obj["uid"] as? String, !v.isEmpty { d.set(v, forKey: "uid") }
+        if let v = obj["tid"] as? String, !v.isEmpty { d.set(v, forKey: "tid") }
+    }
+
     private static func reload() {
         if #available(iOS 14.0, *) {
             WidgetCenter.shared.reloadAllTimelines()

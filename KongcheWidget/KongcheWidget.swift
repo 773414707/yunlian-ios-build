@@ -175,8 +175,10 @@ struct Provider: TimelineProvider {
         completion(Entry(date: Date(), car: context.isPreview ? demo() : loadCarData()))
     }
     func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) {
+        // 卡片自己跟后台对一次车况，App 没开着状态也不会停在旧数据上
+        KCWNet.refreshStatus()
         let entry = Entry(date: Date(), car: loadCarData())
-        let next = Calendar.current.date(byAdding: .minute, value: 15, to: Date()) ?? Date().addingTimeInterval(900)
+        let next = Calendar.current.date(byAdding: .minute, value: 3, to: Date()) ?? Date().addingTimeInterval(180)
         completion(Timeline(entries: [entry], policy: .after(next)))
     }
 }
@@ -380,21 +382,43 @@ struct CardView: View {
 
     // MARK: 零件
 
+    @ViewBuilder
     private func iconButton(_ img: String, _ cmd: String) -> some View {
-        Link(destination: link(cmd)) {
-            Image(img)
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        if #available(iOS 17.0, *) {
+            Button(intent: KCCarCmd(cmd: cmd)) {
+                Image(img)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .buttonStyle(.plain)
+        } else {
+            Link(destination: link(cmd)) {
+                Image(img)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
     }
 
+    @ViewBuilder
     private func textButton(_ title: String, _ cmd: String) -> some View {
-        Link(destination: link(cmd)) {
-            Text(title)
-                .font(.system(size: 12))
-                .foregroundColor(skin.btnText)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        if #available(iOS 17.0, *) {
+            Button(intent: KCCarCmd(cmd: cmd)) {
+                Text(title)
+                    .font(.system(size: 12))
+                    .foregroundColor(skin.btnText)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .buttonStyle(.plain)
+        } else {
+            Link(destination: link(cmd)) {
+                Text(title)
+                    .font(.system(size: 12))
+                    .foregroundColor(skin.btnText)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
     }
 }

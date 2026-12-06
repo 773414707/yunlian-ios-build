@@ -38,6 +38,7 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
         case "push":      KCWidgetStore.saveSnapshot(a)   // 车况快照 -> App Group -> 桌面小组件
         case "mtSet":     d.set(a, forKey: "kcMaint")
         case "widgetCfg": KCWidgetStore.saveCfg(a)
+        case "widgetSess": KCWidgetStore.saveSession(a)   // 登录票据给小组件用，卡片按钮才不用开 App
         case "pickCarPhoto": break
         default: break
         }

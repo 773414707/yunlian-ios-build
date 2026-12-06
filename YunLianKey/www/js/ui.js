@@ -3742,6 +3742,14 @@ function esc(s) {
       } catch (eB) {}
       _wgPushAt = Date.now();
       KCNotify.push(JSON.stringify(o));
+      // 把登录票据也给小组件一份，卡片按钮才能在扩展里直接发指令、不拉起 App
+      try {
+        var ss = api.getSession ? api.getSession() : null;
+        if (ss && ss.ssk) {
+          KCNotify.widgetSess(JSON.stringify({ ssk: ss.ssk, uid: ss.uid || '00000000',
+            tid: (api.curTid && api.curTid()) || ss.tid || '' }));
+        }
+      } catch (eS) {}
     } catch (e) {}
   }
 
@@ -6615,6 +6623,14 @@ function esc(s) {
   /** 把登录票据交给原生守护服务：锁屏、退后台也能收提醒；关掉就停服务 */
   function syncNotifyGuard() {
     try {
+      // 先把登录票据交给原生（给桌面卡片用），这一步跟通知开关无关
+      try {
+        var sx = (api.getSession && api.getSession()) || {};
+        if (sx.ssk) {
+          KCNotify.widgetSess(JSON.stringify({ ssk: sx.ssk, uid: sx.uid || '00000000',
+            tid: (api.curTid && api.curTid()) || sx.tid || '' }));
+        }
+      } catch (eS0) {}
       if (!notifySupported()) return;
       var on0 = cfg('kc_notify', '1') === '1';
       var wid0 = false;
