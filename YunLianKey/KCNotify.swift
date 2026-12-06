@@ -286,6 +286,58 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    /// 长按快捷项直接控车：不经过网页，App 一启动就由原生发请求，
+    /// 发出去就可以立刻退回桌面，用户看不到任何自定义界面。
+    func sendQuickCmd(_ key: String, done: (() -> Void)? = nil) {
+        let codes: [String: String] = ["unlock": "303115", "lock": "303110",
+                                       "engineOn": "303120", "engineOff": "303125",
+                                       "find": "303101", "trunk": "303130", "trunkClose": "303131"]
+        guard let code = codes[key] else { done?(); return }
+        let ssk = quickSess("ssk", "kcSsk")
+        let tid = quickSess("tid", "kcTid")
+        var uid = quickSess("uid", "kcUid")
+        if uid.isEmpty { uid = "00000000" }
+        guard !ssk.isEmpty, !tid.isEmpty else { done?(); return }
+        let payload = cmdBody(code: code, tid: tid, ssk: ssk, uid: uid, key: key)
+        post(d.string(forKey: "kcBase") ?? "https://www.zxy268.com/wxapp/do", payload) { _ in
+            done?()
+        }
+        // 兜底：网络再慢也不能把用户留在 App 里
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2.0) { done?() }
+    }
+
+    /// 票据优先从后台守护那份读，没有就读 App Group（登录时网页写进去的那份）
+    private func quickSess(_ groupKey: String, _ stdKey: String) -> String {
+        let a = d.string(forKey: stdKey) ?? ""
+        if !a.isEmpty { return a }
+        let g = UserDefaults(suiteName: KCWidgetStore.group)
+        return g?.string(forKey: groupKey) ?? ""
+    }
+
+    private func cmdBody(code: String, tid: String, ssk: String, uid: String, key: String) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyyMMdd"
+        let t = DateFormatter()
+        t.locale = Locale(identifier: "en_US_POSIX")
+        t.dateFormat = "HHmmss"
+        let rnd = String(Int.random(in: 10000...99999))
+        let head: [String: String] = [
+            "code": code, "consumer_ssn": uid + rnd,
+            "trans_date": f.string(from: Date()), "trans_time": t.string(from: Date()),
+            "build_make": "ios", "distribute": "whkc", "build_model": "ios-app",
+            "build_release": "1.0.0", "chnl": "ios", "ver": "1.0"
+        ]
+        let app: [String: String] = ["ssk": ssk, "uid": uid, "lang": "cn", "tid": tid, "ver": "1.0"]
+        var b: [String: String] = ["operator": "1", "tid": tid]
+        if key == "unlock" { b["mode"] = "0" }
+        if key == "lock" { b["mode"] = "1" }
+        let root: [String: Any] = ["sys_head": head, "app_head": app, "body": b]
+        if let data = try? JSONSerialization.data(withJSONObject: root),
+           let s = String(data: data, encoding: .utf8) { return s }
+        return "{}"
+    }
+
     private func body(tid: String, ssk: String, uid: String) -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")

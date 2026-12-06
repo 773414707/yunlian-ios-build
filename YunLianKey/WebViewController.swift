@@ -54,13 +54,20 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         KCNotify.shared.attach(webView)
         KCBluetooth.shared.attach(webView)
 
-        // 从长按快捷项冷启动：第一帧就盖住界面，别让用户看见网页在加载
-        if UserDefaults.standard.bool(forKey: "kcQuiet"),
-           let r = UserDefaults.standard.string(forKey: "kcPendingRoute"), r.hasPrefix("cmd:") {
-            showQuietOverlay(quietTitle(r))
-            let t = DispatchWorkItem { [weak self] in self?.leaveQuiet() }
-            quietTimer = t
-            DispatchQueue.main.asyncAfter(deadline: .now() + 6.0, execute: t)
+        // 从长按快捷项控车冷启动：整屏纯黑、网页先藏起来，用户看不见任何界面，0.3 秒就回桌面
+        if UserDefaults.standard.bool(forKey: "kcQuickOnly") {
+            view.backgroundColor = .black
+            webView.isHidden = true
+            NotificationCenter.default.addObserver(self, selector: #selector(onAppActive),
+                                                   name: UIApplication.didBecomeActiveNotification, object: nil)
+            // 万一本机 suspend 不生效，1.5 秒后自己把界面还回来，绝不让用户对着黑屏
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                guard let self = self else { return }
+                if UIApplication.shared.applicationState == .active,
+                   UserDefaults.standard.bool(forKey: "kcQuickOnly") {
+                    self.restoreUI()
+                }
+            }
         }
     }
 
@@ -152,6 +159,22 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         quietOverlay = v
     }
 
+    /// 恢复正常界面（快捷控车那一趟结束、或用户下次真的打开 App 时）
+    private func restoreUI() {
+        UserDefaults.standard.set(false, forKey: "kcQuickOnly")
+        webView?.isHidden = false
+        view.backgroundColor = .white
+    }
+
+    @objc private func onAppActive() {
+        // 只有“静默控车那一趟”收完（kcQuickDone）才还原；否则刚启动这一下会把黑屏撤掉、露出网页
+        if UserDefaults.standard.bool(forKey: "kcQuickOnly"),
+           UserDefaults.standard.bool(forKey: "kcQuickDone") {
+            UserDefaults.standard.set(false, forKey: "kcQuickDone")
+            restoreUI()
+        }
+    }
+
     /// 卸掉遮罩并让 App 自己退到后台（用户看到的就是回到了桌面）
     private func leaveQuiet() {
         quietTimer?.cancel()
@@ -205,9 +228,6 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         }
         if let r = UserDefaults.standard.string(forKey: "kcPendingRoute"), !r.isEmpty {
             UserDefaults.standard.removeObject(forKey: "kcPendingRoute")
-            if UserDefaults.standard.bool(forKey: "kcQuiet"), r.hasPrefix("cmd:") {
-                showQuietOverlay(quietTitle(r))
-            }
             // 页面刚加载完，给它一拍初始化再切路由
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
                 self?.runQuickRoute(r)

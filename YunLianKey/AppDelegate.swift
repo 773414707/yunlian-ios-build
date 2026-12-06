@@ -64,11 +64,74 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                    "kc.quick.find": "cmd:find",
                    "kc.quick.trunk": "cmd:trunk"]
         guard let route = map[item.type] else { return false }
-        // 控车类快捷项：网页执行完立刻退回桌面，不让用户停在 App 里
-        UserDefaults.standard.set(route.hasPrefix("cmd:"), forKey: "kcQuiet")
+        if route.hasPrefix("cmd:") {
+            // 还没登录过（没票据）：没法静默发，交回网页弹提示，别让用户点了没反应
+            let grp = UserDefaults(suiteName: KCWidgetStore.group)
+            var ssk = UserDefaults.standard.string(forKey: "kcSsk") ?? ""
+            if ssk.isEmpty { ssk = grp?.string(forKey: "ssk") ?? "" }
+            var tid = UserDefaults.standard.string(forKey: "kcTid") ?? ""
+            if tid.isEmpty { tid = grp?.string(forKey: "tid") ?? "" }
+            if ssk.isEmpty || tid.isEmpty {
+                UserDefaults.standard.set(route, forKey: "kcPendingRoute")
+                NotificationCenter.default.post(name: .kcQuickRoute, object: route)
+                return true
+            }
+            // 控车快捷项：由原生直接发请求，不加载网页、不显示任何页面，
+            // 请求一发出 0.3 秒就退回桌面（系统那一下拉起动画去不掉，这是 iOS 的硬限制）
+            let k = String(route.dropFirst(4))
+            coverWindow()
+            UserDefaults.standard.set(true, forKey: "kcQuickOnly")
+            bgQuick = UIApplication.shared.beginBackgroundTask(withName: "quickCmd") { [weak self] in
+                self?.endQuick()
+            }
+            KCNotify.shared.sendQuickCmd(k) { [weak self] in self?.endQuick() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                self?.leaveApp()
+            }
+            return true
+        }
         UserDefaults.standard.set(route, forKey: "kcPendingRoute")
         NotificationCenter.default.post(name: .kcQuickRoute, object: route)
         return true
+    }
+
+    private var bgQuick: UIBackgroundTaskIdentifier = .invalid
+
+    /// 纯黑一层盖住窗口：热启动时也不让旧界面露出来
+    private func coverWindow() {
+        guard let w = window else { return }
+        if w.viewWithTag(99) != nil { return }
+        let v = UIView(frame: w.bounds)
+        v.backgroundColor = .black
+        v.tag = 99
+        v.isUserInteractionEnabled = false
+        v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        w.addSubview(v)
+    }
+
+    func applicationDidBecomeActive(_ application: UIApplication) {
+        // 静默控车那一趟已经结束了：撤掉黑幕，App 正常可用
+        if UserDefaults.standard.bool(forKey: "kcQuickDone"),
+           UserDefaults.standard.bool(forKey: "kcQuickOnly") {
+            window?.viewWithTag(99)?.removeFromSuperview()
+            UserDefaults.standard.set(false, forKey: "kcQuickDone")
+        }
+    }
+
+    private func endQuick() {
+        guard bgQuick != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(bgQuick)
+        bgQuick = .invalid
+    }
+
+    /// 让 App 自己退到后台（用户看到的就是回到桌面）
+    private func leaveApp() {
+        // 记一笔“这一趟静默控车结束了”，下次用户真正打开 App 时才把界面还回来
+        UserDefaults.standard.set(true, forKey: "kcQuickDone")
+        let sel = NSSelectorFromString("suspend")
+        if UIApplication.shared.responds(to: sel) {
+            UIApplication.shared.perform(sel)
+        }
     }
 
     func applicationDidEnterBackground(_ application: UIApplication) {
