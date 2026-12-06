@@ -3737,8 +3737,7 @@ function esc(s) {
       var k = String(c || '');
       if (k === 'start' || k === 'stop') k = 'engine';
       if (k === 'winclose' || k === 'windowClose') k = 'winclose';
-      if (k === 'ac_on' || k === 'ac_off') { try { quick('ac'); } catch (e0) {} return; }
-      quick(k);
+      doQuick(k);
     } catch (e) {}
   };
 
