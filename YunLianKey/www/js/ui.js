@@ -6765,7 +6765,7 @@ function esc(s) {
       // 桥不可用时改走内部连接，原生在跳转拦截里接住
       try { location.href = 'kongche://wg-cfg?show=' + o.show + '&car=' + o.carMode + '&skin=' + o.skin; } catch (e2) {}
     }
-    pushWidgetData(true);
+    try { pushWidgetData(true); } catch (e3) {}
   }
   function viewWidgetCfg() {
     var show = wgShow();
@@ -6795,12 +6795,6 @@ function esc(s) {
         '<div class="wgc-row last" id="wgSkin"><span class="k">卡片皮肤</span>' +
           '<span class="wgc-val">' + WG_SKIN_NAMES[wgSkin()] + ' ›</span></div>' +
       '</div>' +
-      '<div class="wgc-sec"><span>诊断</span><i>卡片不刷新时看这里</i></div>' +
-      '<div class="wgc-list">' +
-        '<div class="wgc-row" id="wgDiagHead"><span class="k">卡片诊断</span>' +
-          '<span class="wgc-val" id="wgDiagRe">刷新 ›</span></div>' +
-        '<div id="wgDiagTxt" class="wgc-diagtxt">读取中…</div>' +
-      '</div>' +
       '<button class="wgc-now" id="wgNow">立即刷新卡片</button>' +
       '<div class="wgc-note">数据取自平台车况，APP 退出后卡片仍会自己更新。<br>卡片皮肤十套与安卓一致；卡片上的车可选银色车模、应用图标、我的车模（从相册选）或隐藏。</div>' +
       '</div>';
@@ -6809,40 +6803,94 @@ function esc(s) {
       var el = document.getElementById('wg_' + o.k);
       if (!el) return;
       el.addEventListener('click', function () {
-        var cur0 = wgShow();
-        var arr = cur0.split('');
-        arr[o.i] = arr[o.i] === '0' ? '1' : '0';
-        cfgSet('kc_wg_show', arr.join(''));
-        wgApply();
-        viewWidgetCfg();
+        // 每一段都单独兜住：任何一步出问题，也不能让整页按钮变成点不动
+        try {
+          var cur0 = wgShow();
+          var arr = cur0.split('');
+          arr[o.i] = arr[o.i] === '0' ? '1' : '0';
+          cfgSet('kc_wg_show', arr.join(''));
+        } catch (eS1) {}
+        try { wgApply(); } catch (eS2) {}
+        try { viewWidgetCfg(); } catch (eS3) {}
       });
     });
     Array.prototype.forEach.call(root.querySelectorAll('.wgc-chip'), function (b) {
       b.addEventListener('click', function () {
         var v = b.getAttribute('data-car');
-        if (v === '3') { chooseCarPhoto(); return; }
-        cfgSet('kc_wg_car', v);
-        wgApply();
-        viewWidgetCfg();
+        if (v === '3') { try { chooseCarPhoto(); } catch (eC0) {} return; }
+        try { cfgSet('kc_wg_car', v); } catch (eC1) {}
+        try { wgApply(); } catch (eC2) {}
+        try { viewWidgetCfg(); } catch (eC3) {}
         try { wx.showToast({ title: v === '1' ? '已换成车模' : (v === '2' ? '已换成应用图标' : '已隐藏'), icon: 'none' }); } catch (e0) {}
       });
     });
-    // 我的车模：选一张相册里的图，存进卡片共享区，卡片立刻换图
+    // 我的车模：页面里直接选图 -> 缩到 1200 宽 -> 交给原生存进卡片共享区
+    // 不再弹原生相册控制器（弹层回来后页面会变"点不动"，这条路径已废掉）
     function chooseCarPhoto() {
       try {
-        if (!window.KCNotify || !KCNotify.pickCarPhoto) {
-          try { wx.showToast({ title: '这个版本不支持选图', icon: 'none' }); } catch (e0) {}
-          return;
-        }
-        window.__wgPhotoBack = function (ok) {
-          window.__wgPhotoBack = null;
-          if (!ok) return;
-          cfgSet('kc_wg_car', '3');
-          wgApply();
-          try { viewWidgetCfg(); } catch (e1) {}
-          try { wx.showToast({ title: '已换成你的车模', icon: 'success' }); } catch (e2) {}
-        };
-        KCNotify.pickCarPhoto();
+        var inp = document.createElement('input');
+        inp.type = 'file';
+        inp.accept = 'image/*';
+        inp.style.display = 'none';
+        document.body.appendChild(inp);
+        inp.addEventListener('change', function () {
+          var f = inp.files && inp.files[0];
+          try { document.body.removeChild(inp); } catch (eR) {}
+          if (!f) return;
+          if (!window.KCNotify || !KCNotify.saveCarPhoto) {
+            try { wx.showToast({ title: '这个版本不支持选图', icon: 'none' }); } catch (e0) {}
+            return;
+          }
+          try { wx.showLoading({ title: '正在处理…' }); } catch (eL) {}
+          var rd = new FileReader();
+          rd.onload = function () {
+            var img = new Image();
+            img.onload = function () {
+              var b64 = '';
+              try {
+                var maxW = 1200;
+                var sc = Math.min(1, maxW / Math.max(img.width, 1));
+                var cv = document.createElement('canvas');
+                cv.width = Math.max(1, Math.round(img.width * sc));
+                cv.height = Math.max(1, Math.round(img.height * sc));
+                cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+                b64 = String(cv.toDataURL('image/png')).replace(/^data:image\/png;base64,/, '');
+              } catch (eC) { b64 = ''; }
+              if (!b64) {
+                try { wx.hideLoading(); } catch (eH0) {}
+                try { wx.showToast({ title: '这张图读不出来', icon: 'none' }); } catch (eH1) {}
+                return;
+              }
+              window.__wgPhotoBack = function (ok) {
+                window.__wgPhotoBack = null;
+                try { wx.hideLoading(); } catch (eH2) {}
+                if (!ok) {
+                  try { wx.showToast({ title: '车模没存上，再试一次', icon: 'none' }); } catch (eH3) {}
+                  return;
+                }
+                cfgSet('kc_wg_car', '3');
+                wgApply();
+                try { viewWidgetCfg(); } catch (e1) {}
+                try { wx.showToast({ title: '已换成你的车模', icon: 'success' }); } catch (e2) {}
+              };
+              try { KCNotify.saveCarPhoto(b64); } catch (e5) {
+                try { wx.hideLoading(); } catch (eH4) {}
+                try { wx.showToast({ title: '车模没存上，再试一次', icon: 'none' }); } catch (eH5) {}
+              }
+            };
+            img.onerror = function () {
+              try { wx.hideLoading(); } catch (eH6) {}
+              try { wx.showToast({ title: '这张图读不出来', icon: 'none' }); } catch (eH7) {}
+            };
+            img.src = String(rd.result || '');
+          };
+          rd.onerror = function () {
+            try { wx.hideLoading(); } catch (eH8) {}
+            try { wx.showToast({ title: '这张图读不出来', icon: 'none' }); } catch (eH9) {}
+          };
+          try { rd.readAsDataURL(f); } catch (eF) {}
+        }, false);
+        inp.click();
       } catch (e) {
         try { wx.showToast({ title: '相册打不开', icon: 'none' }); } catch (e3) {}
       }
@@ -6850,44 +6898,12 @@ function esc(s) {
     var sk = document.getElementById('wgSkin');
     if (sk) sk.addEventListener('click', function () {
       pickSheet('卡片皮肤', WG_SKIN_NAMES.map(function (t, i) { return { v: String(i), t: t }; }), wgSkin(), function (o) {
-        cfgSet('kc_wg_skin', o.v);
-        wgApply();
-        viewWidgetCfg();
+        try { cfgSet('kc_wg_skin', o.v); } catch (eK1) {}
+        try { wgApply(); } catch (eK2) {}
+        try { viewWidgetCfg(); } catch (eK3) {}
         try { wx.showToast({ title: '皮肤已切换', icon: 'success' }); } catch (e) {}
       });
     });
-    function refreshWgDiag() {
-      var box = document.getElementById('wgDiagTxt');
-      if (!box) return;
-      var s0 = {};
-      try { s0 = (api.getSession && api.getSession()) || {}; } catch (e) { s0 = {}; }
-      var tid0 = String((api.curTid && api.curTid()) || s0.tid || '');
-      var d0 = {};
-      try { d0 = api.getStatus().data || {}; } catch (e) { d0 = {}; }
-      var rv0 = 0;
-      try { rv0 = rangeView(d0, api.liveCar() || {}).v || 0; } catch (e) { rv0 = 0; }
-      var last0 = '';
-      try { last0 = String(d0.lastReport || ''); } catch (e) { last0 = ''; }
-      // 后台状态能读到就显示，读不到就写"读不到"，不影响其它行
-      var svc0 = '读不到（不影响卡片）';
-      var msg0 = '';
-      try {
-        if (window.KCNotify && KCNotify.diagInfo) {
-          var o0 = JSON.parse(String(KCNotify.diagInfo() || '{}'));
-          if (o0 && !o0.err) { svc0 = (o0.svc ? '在跑' : '没跑（去系统设置允许自启动/电池不限制）'); msg0 = o0.msg || ''; }
-        }
-      } catch (e) {}
-      box.innerHTML =
-        '车机票据：' + (s0.ssk ? '<b style="color:#1c9b52">有</b>' : '<b style="color:#d0453e">没有</b>') +
-        '<br>车辆编号：' + (tid0 ? esc(tid0) : '<b style="color:#d0453e">空（没绑到车）</b>') +
-        '<br>后台守护：' + svc0 +
-        '<br>最后上报：' + (last0 ? esc(last0.slice(11, 16)) + '（车机时间）' : '—') +
-        '<br>当前续航：' + (rv0 ? Math.round(rv0) + ' km' : '—') +
-        (msg0 ? '<br>上次消息：' + esc(msg0) : '');
-    }
-    refreshWgDiag();
-    var dre = document.getElementById('wgDiagRe');
-    if (dre) dre.addEventListener('click', function () { refreshWgDiag(); });
     var now = document.getElementById('wgNow');
     if (now) now.addEventListener('click', function () {
       wgApply();

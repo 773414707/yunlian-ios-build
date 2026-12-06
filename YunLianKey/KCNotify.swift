@@ -40,6 +40,7 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
         case "mtSet":     d.set(a, forKey: "kcMaint")
         case "widgetCfg": KCWidgetStore.saveCfg(a)
         case "widgetSess": KCWidgetStore.saveSession(a)   // 登录票据给小组件用，卡片按钮才不用开 App
+        case "saveCarPhoto": saveCarPhotoBase64(a)
         case "pickCarPhoto": pickCarPhoto()
         case "clearCarPhoto": KCWidgetStore.clearCarPhoto()
         default: break
@@ -62,6 +63,20 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
     // MARK: - 自定义车模（从相册选一张图给桌面卡片用）
 
     private var picker: PHPickerViewController?
+
+    /// 网页里选好图、缩到 1200 宽后丢 base64 过来，这里解码写进卡片共享区。
+    /// 走这条路不用弹原生相册控制器，选完页面也不会变成"点不动"。
+    func saveCarPhotoBase64(_ b64: String) {
+        let s = b64.contains(",") ? String(b64.split(separator: ",").last ?? "") : b64
+        guard !s.isEmpty,
+              let data = Data(base64Encoded: s, options: .ignoreUnknownCharacters),
+              let img = UIImage(data: data) else {
+            backToJS("try{window.__wgPhotoBack&&window.__wgPhotoBack(0);}catch(e){}")
+            return
+        }
+        let ok = KCWidgetStore.saveCarPhoto(img) && KCWidgetStore.hasCarPhoto()
+        backToJS("try{window.__wgPhotoBack&&window.__wgPhotoBack(\(ok ? 1 : 0));}catch(e){}")
+    }
 
     func pickCarPhoto() {
         DispatchQueue.main.async { [weak self] in

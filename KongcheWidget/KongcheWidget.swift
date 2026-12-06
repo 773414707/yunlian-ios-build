@@ -85,8 +85,9 @@ func loadCarData() -> CarData {
     let s = ud.string(forKey: "show") ?? "111111"
     d.show = String((s + "111111").prefix(6))
     d.skin = ud.integer(forKey: "skin")
-    let cm = ud.integer(forKey: "carMode")
-    d.carMode = cm > 0 ? cm : 1
+    // 0 = 不显示，是个有效选择，不能再被当成"没设置过"顶回 1
+    if ud.object(forKey: "carMode") != nil { d.carMode = ud.integer(forKey: "carMode") }
+    else { d.carMode = 1 }
     d.everSynced = ud.object(forKey: "locked") != nil || ud.object(forKey: "range") != nil
         || ud.object(forKey: "volt") != nil
     d.armCmd = ud.string(forKey: "armCmd") ?? ""

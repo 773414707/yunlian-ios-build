@@ -63,18 +63,32 @@ enum KCWidgetStore {
     }
 
     /// 把相册选的图缩放后存进共享容器，并把卡片车模切到"我的车模"（carMode = 3）
-    static func saveCarPhoto(_ img: UIImage) {
-        guard let url = carPhotoURL() else { return }
+    /// 返回是否真的写进去了：写不进去就不能把卡片切到 3，否则卡片会变成空白车模
+    @discardableResult
+    static func saveCarPhoto(_ img: UIImage) -> Bool {
+        guard let url = carPhotoURL() else { return false }
         // 卡片里车模那块最大也就 200pt 上下，用 1200 宽足够清晰，也不至于把容器撑爆
         let maxW: CGFloat = 1200
-        let scale = min(1, maxW / max(img.size.width, 1))
-        let size = CGSize(width: img.size.width * scale, height: img.size.height * scale)
-        let r = UIGraphicsImageRenderer(size: size)
-        // 保持透明底：只有原图真有透明通道才会保留
-        let out = r.image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
-        if let data = out.pngData() { try? data.write(to: url) }
-        shared()?.set(3, forKey: "carMode")
-        reload()
+        var out: UIImage? = nil
+        autoreleasepool {
+            let scale = min(1, maxW / max(img.size.width, 1))
+            let size = CGSize(width: max(1, img.size.width * scale), height: max(1, img.size.height * scale))
+            let r = UIGraphicsImageRenderer(size: size)
+            // 保持透明底：只有原图真有透明通道才会保留
+            out = r.image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
+        }
+        guard let png = out?.pngData() else { return false }
+        do {
+            try png.write(to: url, options: .atomic)
+        } catch {
+            return false
+        }
+        let ok = FileManager.default.fileExists(atPath: url.path)
+        if ok {
+            shared()?.set(3, forKey: "carMode")
+            reload()
+        }
+        return ok
     }
 
     static func clearCarPhoto() {
