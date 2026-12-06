@@ -11038,6 +11038,12 @@ function esc(s) {
      系统长按菜单最多 4 项，所以开锁和上锁在原生那边合成一项，按车当前是锁还是开自动切。 */
   var QUICK_NM = { unlock: '开锁', lock: '上锁', engineOn: '启动', engineOff: '熄火', find: '寻车', trunk: '开尾门' };
   var QUICK_OK = { unlock: '车门已开', lock: '车门已锁', engineOn: '已发启动', engineOff: '已发熄火', find: '已鸣笛闪灯', trunk: '尾门已开' };
+  // 快捷项执行完通知原生退后台（用户看到的就是回到桌面，没进 App）
+  function quickDoneSoon(ms) {
+    try { setTimeout(function () {
+      if (window.AndroidUi && window.AndroidUi.quickDone) window.AndroidUi.quickDone();
+    }, (ms === undefined ? 450 : ms)); } catch (e) {}
+  }
   window.__kcQuick = function (r) {
     var r0 = String(r || '');
     if (r0.indexOf('cmd:') === 0) {
@@ -11045,6 +11051,7 @@ function esc(s) {
       if (!QUICK_NM[k]) return false;
       if (!api.hasSession() || api.isKicked()) {
         wx.showToast({ title: '先打开 App 登录一次', icon: 'none', duration: 3000 });
+        quickDoneSoon(900);
         return true;
       }
       try { vibr(25); } catch (e0) {}
@@ -11053,6 +11060,7 @@ function esc(s) {
       try { st0 = api.getStatus() || {}; } catch (e1) {}
       var tid0 = (st0 && st0.data && st0.data.tid) ? String(st0.data.tid) : '';
       var pre = tid0 ? Promise.resolve() : Promise.resolve(api.fetchStatus()).catch(function () {});
+      quickDoneSoon(500);
       pre.then(function () { return api.control(k); }).then(function (res) {
         var ok = !!(res && (res.ok || (res.sysHead && res.sysHead.status === 'S')));
         wx.showToast({ title: ok ? (QUICK_OK[k] || '已发送') : '车机没回，稍后再点一次', icon: 'none', duration: 2800 });

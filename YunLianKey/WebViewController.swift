@@ -8,6 +8,9 @@ import AudioToolbox
 final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler, CNContactPickerDelegate {
 
     private var webView: WKWebView!
+    /// 长按快捷项执行时盖住界面的那层：点完自动回桌面，不让用户看见 App 界面
+    private var quietOverlay: UIView?
+    private var quietTimer: DispatchWorkItem?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -50,6 +53,15 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         loadIndex()
         KCNotify.shared.attach(webView)
         KCBluetooth.shared.attach(webView)
+
+        // 从长按快捷项冷启动：第一帧就盖住界面，别让用户看见网页在加载
+        if UserDefaults.standard.bool(forKey: "kcQuiet"),
+           let r = UserDefaults.standard.string(forKey: "kcPendingRoute"), r.hasPrefix("cmd:") {
+            showQuietOverlay(quietTitle(r))
+            let t = DispatchWorkItem { [weak self] in self?.leaveQuiet() }
+            quietTimer = t
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6.0, execute: t)
+        }
     }
 
     /// 桌面小组件按钮 -> 让网页执行对应控车指令
@@ -74,10 +86,82 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     }
 
     private func runQuickRoute(_ r: String) {
+        let quiet = UserDefaults.standard.bool(forKey: "kcQuiet")
+        UserDefaults.standard.removeObject(forKey: "kcQuiet")
+        if quiet {
+            showQuietOverlay(quietTitle(r))
+            // 兜底：网页万一没回调，3 秒后也自己退回桌面，绝不把用户卡在这一屏
+            let t = DispatchWorkItem { [weak self] in self?.leaveQuiet() }
+            quietTimer = t
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0, execute: t)
+        }
         let safe = r.replacingOccurrences(of: "'", with: "")
         let js = "window.__kcQuick && window.__kcQuick('" + safe + "')"
         DispatchQueue.main.async { [weak self] in
             self?.webView?.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+
+    private func quietTitle(_ r: String) -> String {
+        let k = r.hasPrefix("cmd:") ? String(r.dropFirst(4)) : r
+        switch k {
+        case "unlock": return "正在开锁…"
+        case "lock": return "正在上锁…"
+        case "engineOn": return "正在启动…"
+        case "engineOff": return "正在熄火…"
+        case "find": return "正在寻车…"
+        case "trunk": return "正在开尾门…"
+        default: return "正在执行…"
+        }
+    }
+
+    /// 深色一屏：只有一句“正在开锁…”，看不到 App 界面
+    private func showQuietOverlay(_ title: String) {
+        guard quietOverlay == nil else { return }
+        let v = UIView(frame: view.bounds)
+        v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        v.backgroundColor = UIColor(red: 0.055, green: 0.075, blue: 0.11, alpha: 1.0)
+        let icon = UIImageView(image: UIImage(named: "AppIcon60") ?? UIImage(named: "qk_unlock"))
+        icon.contentMode = .scaleAspectFit
+        icon.tintColor = .white
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        let t = UILabel()
+        t.text = title
+        t.textColor = .white
+        t.font = .systemFont(ofSize: 30, weight: .semibold)
+        t.textAlignment = .center
+        t.translatesAutoresizingMaskIntoConstraints = false
+        let s = UILabel()
+        s.text = "指令已发出，马上回到桌面"
+        s.textColor = UIColor(white: 1, alpha: 0.55)
+        s.font = .systemFont(ofSize: 14)
+        s.textAlignment = .center
+        s.translatesAutoresizingMaskIntoConstraints = false
+        v.addSubview(icon); v.addSubview(t); v.addSubview(s)
+        NSLayoutConstraint.activate([
+            icon.centerXAnchor.constraint(equalTo: v.centerXAnchor),
+            icon.centerYAnchor.constraint(equalTo: v.centerYAnchor, constant: -70),
+            icon.widthAnchor.constraint(equalToConstant: 72),
+            icon.heightAnchor.constraint(equalToConstant: 72),
+            t.centerXAnchor.constraint(equalTo: v.centerXAnchor),
+            t.topAnchor.constraint(equalTo: icon.bottomAnchor, constant: 22),
+            s.centerXAnchor.constraint(equalTo: v.centerXAnchor),
+            s.topAnchor.constraint(equalTo: t.bottomAnchor, constant: 10)
+        ])
+        view.addSubview(v)
+        quietOverlay = v
+    }
+
+    /// 卸掉遮罩并让 App 自己退到后台（用户看到的就是回到了桌面）
+    private func leaveQuiet() {
+        quietTimer?.cancel()
+        quietTimer = nil
+        guard quietOverlay != nil else { return }
+        quietOverlay?.removeFromSuperview()
+        quietOverlay = nil
+        let sel = NSSelectorFromString("suspend")
+        if UIApplication.shared.responds(to: sel) {
+            UIApplication.shared.perform(sel)
         }
     }
 
@@ -121,6 +205,9 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         }
         if let r = UserDefaults.standard.string(forKey: "kcPendingRoute"), !r.isEmpty {
             UserDefaults.standard.removeObject(forKey: "kcPendingRoute")
+            if UserDefaults.standard.bool(forKey: "kcQuiet"), r.hasPrefix("cmd:") {
+                showQuietOverlay(quietTitle(r))
+            }
             // 页面刚加载完，给它一拍初始化再切路由
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
                 self?.runQuickRoute(r)
@@ -201,7 +288,8 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         vibrate: function(ms){ post('vibrate', ms); },
         shake: function(on, lv){ post('shake', String(on)); },
         askCamera: function(){ post('askCamera'); },
-        pickContact: function(){ post('pickContact'); }
+        pickContact: function(){ post('pickContact'); },
+        quickDone: function(){ post('quickDone'); }
       };
     })();
     """
@@ -292,6 +380,11 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
             let picker = CNContactPickerViewController()
             picker.delegate = self
             present(picker, animated: true, completion: nil)
+        case "quickDone":
+            // 指令已经发出去：闪一下状态就退回桌面
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                self?.leaveQuiet()
+            }
         default:
             break
         }

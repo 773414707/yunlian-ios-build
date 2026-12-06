@@ -71,8 +71,28 @@
 	<key>UIApplicationShortcutItems</key>
 	<array>
 		<dict>
-			<key>UIApplicationShortcutItemIconType</key>
-			<string>UIApplicationShortcutIconTypePlay</string>
+			<key>UIApplicationShortcutItemIconFile</key>
+			<string>qk_unlock</string>
+			<key>UIApplicationShortcutItemSubtitle</key>
+			<string>点一下直接开锁</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>开锁</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>kc.quick.unlock</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemIconFile</key>
+			<string>qk_lock</string>
+			<key>UIApplicationShortcutItemSubtitle</key>
+			<string>点一下直接上锁</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>上锁</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>kc.quick.lock</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemIconFile</key>
+			<string>qk_start</string>
 			<key>UIApplicationShortcutItemSubtitle</key>
 			<string>远程启动车辆</string>
 			<key>UIApplicationShortcutItemTitle</key>
@@ -81,24 +101,14 @@
 			<string>kc.quick.engine</string>
 		</dict>
 		<dict>
-			<key>UIApplicationShortcutItemIconType</key>
-			<string>UIApplicationShortcutIconTypeSearch</string>
+			<key>UIApplicationShortcutItemIconFile</key>
+			<string>qk_horn</string>
 			<key>UIApplicationShortcutItemSubtitle</key>
 			<string>鸣笛闪灯找车</string>
 			<key>UIApplicationShortcutItemTitle</key>
 			<string>寻车</string>
 			<key>UIApplicationShortcutItemType</key>
 			<string>kc.quick.find</string>
-		</dict>
-		<dict>
-			<key>UIApplicationShortcutItemIconType</key>
-			<string>UIApplicationShortcutIconTypeBookmark</string>
-			<key>UIApplicationShortcutItemSubtitle</key>
-			<string>打开后备箱</string>
-			<key>UIApplicationShortcutItemTitle</key>
-			<string>尾门</string>
-			<key>UIApplicationShortcutItemType</key>
-			<string>kc.quick.trunk</string>
 		</dict>
 	</array>
 	<key>UIBackgroundModes</key>

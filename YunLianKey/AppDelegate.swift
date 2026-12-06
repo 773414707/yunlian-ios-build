@@ -64,6 +64,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                    "kc.quick.find": "cmd:find",
                    "kc.quick.trunk": "cmd:trunk"]
         guard let route = map[item.type] else { return false }
+        // 控车类快捷项：网页执行完立刻退回桌面，不让用户停在 App 里
+        UserDefaults.standard.set(route.hasPrefix("cmd:"), forKey: "kcQuiet")
         UserDefaults.standard.set(route, forKey: "kcPendingRoute")
         NotificationCenter.default.post(name: .kcQuickRoute, object: route)
         return true
@@ -78,19 +80,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     /// iOS 长按菜单最多 4 项，所以开锁/上锁合成一项，按车当前状态自动变成该用的那个：
     /// 车锁着 → 显示「开锁」；车开着 → 显示「上锁」。另外三项固定为启动/寻车/尾门。
     func refreshQuickActions() {
-        let g = UserDefaults(suiteName: KCWidgetStore.group)
-        let locked = (g?.string(forKey: "locked") ?? "1") != "0"
-        let item: UIApplicationShortcutItem
-        if locked {
-            item = UIApplicationShortcutItem(type: "kc.quick.unlock", localizedTitle: "开锁",
-                                             localizedSubtitle: "车现在锁着",
-                                             icon: UIApplicationShortcutIcon(type: .confirmation))
-        } else {
-            item = UIApplicationShortcutItem(type: "kc.quick.lock", localizedTitle: "上锁",
-                                             localizedSubtitle: "车现在没锁",
-                                             icon: UIApplicationShortcutIcon(type: .prohibit))
-        }
-        UIApplication.shared.shortcutItems = [item]
+        // 开锁/上锁/启动/寻车 四项都用 Info.plist 里的静态项（图标是主页那套原厂图标），
+        // 系统上限就是 4 项，这里再塞动态项会把其中一个挤掉，所以动态项清空。
+        UIApplication.shared.shortcutItems = []
     }
 
     func applicationWillEnterForeground(_ application: UIApplication) {
