@@ -423,7 +423,60 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         ])
     }
 
+    // MARK: - 给原生页面用（PKE 设置页，不经过网页）
+
+    var isConnected: Bool { conn?.state == .connected ?? false }
+    var connectedName: String { conn?.name ?? conn?.identifier.uuidString.uppercased() ?? "" }
+
+    private var pendingRssiNative: [(Int?) -> Void] = []
+
+    func readRSSINative(_ done: @escaping (Int?) -> Void) {
+        guard let p = conn, p.state == .connected else { done(nil); return }
+        pendingRssiNative.append(done)
+        p.readRSSI()
+    }
+
+    private var pkeSeq: UInt8 = 0
+
+    /// 直接给车机写一帧 FF00 明文（PKE 参数帧），完全不经过网页。
+    /// payload 6 字节：无钥匙进入开关 / 速率 / 开锁信号 / 关锁灵敏度 / 两个钥匙位。返回 nil 表示已写出去。
+    func sendPkeFrame(_ payload: [UInt8]) -> String? {
+        guard let p = conn, p.state == .connected else { return "蓝牙还没连上车机" }
+        guard let ch = writableChar(p) else { return "没找到车机的写入通道，断开后重连一次" }
+        var body = Array(payload.prefix(15))
+        while body.count < 15 { body.append(0) }
+        pkeSeq = pkeSeq &+ 1
+        var bytes: [UInt8] = [0xFF, 0x00, 0x11, pkeSeq]
+        bytes.append(contentsOf: body)
+        let sum = UInt8(bytes.reduce(0) { ($0 + Int($1)) & 0xFF })
+        bytes.append(sum)
+        let type: CBCharacteristicWriteType = ch.properties.contains(.write) ? .withResponse : .withoutResponse
+        p.writeValue(Data(bytes), for: ch, type: type)
+        return nil
+    }
+
+    private func writableChar(_ p: CBPeripheral) -> CBCharacteristic? {
+        let svcs = p.services ?? []
+        // 原厂主通道 FFE0/FFE1 优先，没有再挑第一个能写的
+        for s in svcs where full(s.uuid).hasPrefix("FFE0") {
+            if let c = s.characteristics?.first(where: { full($0.uuid).hasPrefix("FFE1") }) {
+                if c.properties.contains(.write) || c.properties.contains(.writeWithoutResponse) { return c }
+            }
+        }
+        for s in svcs {
+            if let c = (s.characteristics ?? []).first(where: { $0.properties.contains(.write) || $0.properties.contains(.writeWithoutResponse) }) {
+                return c
+            }
+        }
+        return nil
+    }
+
     func peripheral(_ peripheral: CBPeripheral, didReadRSSI RSSI: NSNumber, error: Error?) {
+        if !pendingRssiNative.isEmpty {
+            let d = pendingRssiNative.removeFirst()
+            d(RSSI.intValue)
+            return
+        }
         guard !waitRssi.isEmpty else { return }
         let c = waitRssi.removeFirst()
         ok(c, ["rssi": RSSI.intValue])

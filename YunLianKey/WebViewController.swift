@@ -309,7 +309,8 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         shake: function(on, lv){ post('shake', String(on)); },
         askCamera: function(){ post('askCamera'); },
         pickContact: function(){ post('pickContact'); },
-        quickDone: function(){ post('quickDone'); }
+        quickDone: function(){ post('quickDone'); },
+        openPke: function(){ post('openPke'); }
       };
     })();
     """
@@ -400,6 +401,11 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
             let picker = CNContactPickerViewController()
             picker.delegate = self
             present(picker, animated: true, completion: nil)
+        case "openPke":
+            // 原生 PKE 设置页：不再用网页壳，蓝牙/组帧全在原生里做
+            let vc = KCPKEViewController()
+            vc.modalPresentationStyle = .fullScreen
+            present(vc, animated: true, completion: nil)
         case "quickDone":
             // 指令已经发出去：闪一下状态就退回桌面
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in

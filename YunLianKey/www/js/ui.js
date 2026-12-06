@@ -11012,7 +11012,16 @@ function esc(s) {
         try { fillScanRows(ble.getState() || {}); } catch (e) {}
       }, 1500);
     }
-    else if (v === 'pke') viewPke();
+    else if (v === 'pke') {
+      // iOS：PKE 设置页已经是纯原生页，网页不渲染，点完关掉直接回到上一页
+      if (window.AndroidUi && window.AndroidUi.openPke) {
+        var pv = navStack.length ? navStack.pop() : 'ble';
+        cur = pv || 'ble';
+        try { window.AndroidUi.openPke(); } catch (e3) {}
+        return;
+      }
+      viewPke();
+    }
     else if (v === 'gps') { viewGps(); api.fetchStatus().catch(function () {}).then(function () { if (cur === 'gps') viewGps(); }); }
     else if (v === 'map') { viewMap(); }
     else if (v === 'fence') { viewFence(); }
