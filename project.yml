@@ -37,11 +37,11 @@ targets:
         MARKETING_VERSION: "1.0.0.1"
         CURRENT_PROJECT_VERSION: "1424"
         TARGETED_DEVICE_FAMILY: "1"
-        CODE_SIGN_IDENTITY: ""
-        CODE_SIGNING_REQUIRED: NO
-        CODE_SIGNING_ALLOWED: NO
         CODE_SIGN_ENTITLEMENTS: YunLianKey/YunLianKey.entitlements
-        DEVELOPMENT_TEAM: ""
+        DEVELOPMENT_TEAM: UMACBN562C
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "Apple Distribution: han wei"
+        PROVISIONING_PROFILE_SPECIFIER: "YunLian AdHoc"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
 
   KongcheWidget:
@@ -61,6 +61,10 @@ targets:
         CODE_SIGN_ENTITLEMENTS: KongcheWidget/KongcheWidget.entitlements
         MARKETING_VERSION: "1.0.0.1"
         CURRENT_PROJECT_VERSION: "1424"
+        DEVELOPMENT_TEAM: UMACBN562C
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "Apple Distribution: han wei"
+        PROVISIONING_PROFILE_SPECIFIER: "KongcheWidget AdHoc"
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
         TARGETED_DEVICE_FAMILY: "1"
