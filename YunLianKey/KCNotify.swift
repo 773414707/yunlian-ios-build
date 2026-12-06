@@ -3,6 +3,7 @@ import UIKit
 import UserNotifications
 import WebKit
 import PhotosUI
+import UniformTypeIdentifiers
 
 /// iOS 版状态通知：把网页侧的「状态通知」设置接到系统本地通知上。
 /// 说明：iOS 不允许第三方 App 常驻后台轮询，所以熄火巡查只在 App 前台（以及退后台后的几十秒宽限期内）进行，
@@ -41,6 +42,7 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
         case "widgetCfg": KCWidgetStore.saveCfg(a)
         case "widgetSess": KCWidgetStore.saveSession(a)   // 登录票据给小组件用，卡片按钮才不用开 App
         case "saveCarPhoto": saveCarPhotoBase64(a)
+        case "pickCarFile": pickCarFile()
         case "pickCarPhoto": pickCarPhoto()
         case "clearCarPhoto": KCWidgetStore.clearCarPhoto()
         default: break
@@ -63,6 +65,41 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
     // MARK: - 自定义车模（从相册选一张图给桌面卡片用）
 
     private var picker: PHPickerViewController?
+    private var filePicker: UIDocumentPickerViewController?
+
+    /// 文件 App 里的车模图：网页读不到别的 App 容器里的文件（沙箱拦着），只能原生取。
+    func pickCarFile() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            guard let host = self.topVC() else {
+                self.backToJS("try{window.__wgPhotoBack&&window.__wgPhotoBack(0);}catch(e){}")
+                return
+            }
+            let p = UIDocumentPickerViewController(forOpeningContentTypes: [.image], asCopy: true)
+            p.delegate = self
+            p.allowsMultipleSelection = false
+            self.filePicker = p
+            host.present(p, animated: true, completion: nil)
+        }
+    }
+
+    /// 读选中的图 -> 缩图存进卡片共享区 -> 回调网页
+    fileprivate func finishCarFile(_ url: URL?) {
+        guard let url = url else {
+            backToJS("try{window.__wgPhotoBack&&window.__wgPhotoBack(0);}catch(e){}")
+            return
+        }
+        let scoped = url.startAccessingSecurityScopedResource()
+        var img: UIImage? = UIImage(contentsOfFile: url.path)
+        if img == nil, let d = try? Data(contentsOf: url) { img = UIImage(data: d) }
+        if scoped { url.stopAccessingSecurityScopedResource() }
+        guard let pic = img else {
+            backToJS("try{window.__wgPhotoBack&&window.__wgPhotoBack(0);}catch(e){}")
+            return
+        }
+        let ok = KCWidgetStore.saveCarPhoto(pic) && KCWidgetStore.hasCarPhoto()
+        backToJS("try{window.__wgPhotoBack&&window.__wgPhotoBack(\(ok ? 1 : 0));}catch(e){}")
+    }
 
     /// 网页里选好图、缩到 1200 宽后丢 base64 过来，这里解码写进卡片共享区。
     /// 走这条路不用弹原生相册控制器，选完页面也不会变成"点不动"。
@@ -437,6 +474,27 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
 }
 
 // MARK: - 相册选图（自定义车模）
+
+extension KCNotify: UIDocumentPickerDelegate {
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        let first = urls.first
+        controller.dismiss(animated: true) { [weak self] in
+            guard let self = self else { return }
+            self.filePicker = nil
+            self.webView?.endEditing(true)   // 弹层关掉后把焦点还给网页，别让它"点不动"
+            self.finishCarFile(first)
+        }
+    }
+
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        controller.dismiss(animated: true) { [weak self] in
+            guard let self = self else { return }
+            self.filePicker = nil
+            self.webView?.endEditing(true)
+            self.backToJS("try{window.__wgPhotoBack&&window.__wgPhotoBack(0);}catch(e){}")
+        }
+    }
+}
 
 extension KCNotify: PHPickerViewControllerDelegate {
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {

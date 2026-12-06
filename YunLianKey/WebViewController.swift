@@ -134,6 +134,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         widgetCfg: function(j){ post('widgetCfg', j); },
         widgetSess: function(j){ post('widgetSess', j); },
         saveCarPhoto: function(j){ post('saveCarPhoto', j); },
+        pickCarFile: function(){ post('pickCarFile'); },
         pickCarPhoto: function(){ post('pickCarPhoto'); },
         clearCarPhoto: function(){ post('clearCarPhoto'); },
         hasCarPhoto: function(){ return !!st.carPhoto; }

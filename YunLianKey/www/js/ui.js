@@ -6824,9 +6824,52 @@ function esc(s) {
         try { wx.showToast({ title: v === '1' ? '已换成车模' : (v === '2' ? '已换成应用图标' : '已隐藏'), icon: 'none' }); } catch (e0) {}
       });
     });
-    // 我的车模：页面里直接选图 -> 缩到 1200 宽 -> 交给原生存进卡片共享区
-    // 不再弹原生相册控制器（弹层回来后页面会变"点不动"，这条路径已废掉）
+    // 我的车模：分两条路
+    // ① 相册：页面内选图，缩到 1200 宽后交原生（相机拍的照片走这条）
+    // ② 文件 App：网页这边读不到别的 App 容器里的图（系统沙箱拦着，选了也解码不出来），
+    //    只能交原生用文档选择器取，所以「选文件里的车模图」必须走原生
     function chooseCarPhoto() {
+      pickSheet('换卡片上的车模', [
+        { v: 'photo', t: '从相册选照片', d: '相机拍的、相册里的照片' },
+        { v: 'file', t: '从文件选车模图', d: '文件 App 里的车模图（PNG / 透明底都行）' }
+      ], 0, function (o) {
+        try {
+          if (o && o.v === 'file') pickCarFromFiles();
+          else pickCarFromAlbum();
+        } catch (eP) {}
+      });
+    }
+
+    // 选完之后统一收口：成功了才把卡片切到"我的车模"
+    function bindPhotoDone() {
+      window.__wgPhotoBack = function (ok) {
+        window.__wgPhotoBack = null;
+        try { wx.hideLoading(); } catch (eH2) {}
+        if (!ok) {
+          try { wx.showToast({ title: '这张图没存上，换一张试试', icon: 'none' }); } catch (eH3) {}
+          return;
+        }
+        try { cfgSet('kc_wg_car', '3'); } catch (e1a) {}
+        try { wgApply(); } catch (e1b) {}
+        try { viewWidgetCfg(); } catch (e1) {}
+        try { wx.showToast({ title: '已换成你的车模', icon: 'success' }); } catch (e2) {}
+      };
+    }
+
+    function pickCarFromFiles() {
+      if (!window.KCNotify || !KCNotify.pickCarFile) {
+        try { wx.showToast({ title: '这个版本不支持选文件', icon: 'none' }); } catch (e0) {}
+        return;
+      }
+      bindPhotoDone();
+      try { wx.showLoading({ title: '正在读取…' }); } catch (eL) {}
+      try { KCNotify.pickCarFile(); } catch (e5) {
+        try { wx.hideLoading(); } catch (eH4) {}
+        try { wx.showToast({ title: '文件选不了，再试一次', icon: 'none' }); } catch (eH5) {}
+      }
+    }
+
+    function pickCarFromAlbum() {
       try {
         var inp = document.createElement('input');
         inp.type = 'file';
@@ -6858,35 +6901,24 @@ function esc(s) {
               } catch (eC) { b64 = ''; }
               if (!b64) {
                 try { wx.hideLoading(); } catch (eH0) {}
-                try { wx.showToast({ title: '这张图读不出来', icon: 'none' }); } catch (eH1) {}
+                try { wx.showToast({ title: '这张图读不出来，换「从文件选」试试', icon: 'none' }); } catch (eH1) {}
                 return;
               }
-              window.__wgPhotoBack = function (ok) {
-                window.__wgPhotoBack = null;
-                try { wx.hideLoading(); } catch (eH2) {}
-                if (!ok) {
-                  try { wx.showToast({ title: '车模没存上，再试一次', icon: 'none' }); } catch (eH3) {}
-                  return;
-                }
-                cfgSet('kc_wg_car', '3');
-                wgApply();
-                try { viewWidgetCfg(); } catch (e1) {}
-                try { wx.showToast({ title: '已换成你的车模', icon: 'success' }); } catch (e2) {}
-              };
+              bindPhotoDone();
               try { KCNotify.saveCarPhoto(b64); } catch (e5) {
-                try { wx.hideLoading(); } catch (eH4) {}
-                try { wx.showToast({ title: '车模没存上，再试一次', icon: 'none' }); } catch (eH5) {}
+                try { wx.hideLoading(); } catch (eH6) {}
+                try { wx.showToast({ title: '车模没存上，再试一次', icon: 'none' }); } catch (eH7) {}
               }
             };
             img.onerror = function () {
-              try { wx.hideLoading(); } catch (eH6) {}
-              try { wx.showToast({ title: '这张图读不出来', icon: 'none' }); } catch (eH7) {}
+              try { wx.hideLoading(); } catch (eH8) {}
+              try { wx.showToast({ title: '这张图读不出来，换「从文件选」试试', icon: 'none' }); } catch (eH9) {}
             };
             img.src = String(rd.result || '');
           };
           rd.onerror = function () {
-            try { wx.hideLoading(); } catch (eH8) {}
-            try { wx.showToast({ title: '这张图读不出来', icon: 'none' }); } catch (eH9) {}
+            try { wx.hideLoading(); } catch (eH10) {}
+            try { wx.showToast({ title: '这张图读不出来，换「从文件选」试试', icon: 'none' }); } catch (eH11) {}
           };
           try { rd.readAsDataURL(f); } catch (eF) {}
         }, false);
