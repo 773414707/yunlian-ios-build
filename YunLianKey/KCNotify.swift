@@ -35,9 +35,9 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
         case "start":     start(a)
         case "stop":      stop()
         case "setStable": d.set(a == "1", forKey: "kcStable")
-        case "push":      break                  // 卡片数据，iOS 小组件未接入，先忽略
+        case "push":      KCWidgetStore.saveSnapshot(a)   // 车况快照 -> App Group -> 桌面小组件
         case "mtSet":     d.set(a, forKey: "kcMaint")
-        case "widgetCfg": break
+        case "widgetCfg": KCWidgetStore.saveCfg(a)
         case "pickCarPhoto": break
         default: break
         }

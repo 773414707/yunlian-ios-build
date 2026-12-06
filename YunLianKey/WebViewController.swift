@@ -42,9 +42,24 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         }
         view.addSubview(webView)
 
+        NotificationCenter.default.addObserver(self, selector: #selector(onWidgetCmd(_:)),
+                                               name: .kcWidgetCmd, object: nil)
         loadIndex()
         KCNotify.shared.attach(webView)
         KCBluetooth.shared.attach(webView)
+    }
+
+    /// 桌面小组件按钮 -> 让网页执行对应控车指令
+    @objc private func onWidgetCmd(_ note: Notification) {
+        guard let c = note.object as? String, !c.isEmpty else { return }
+        runWidgetCmd(c)
+    }
+
+    private func runWidgetCmd(_ c: String) {
+        let js = "window.__wgCmd && window.__wgCmd('" + c.replacingOccurrences(of: "'", with: "") + "')"
+        DispatchQueue.main.async { [weak self] in
+            self?.webView?.evaluateJavaScript(js, completionHandler: nil)
+        }
     }
 
     private func loadIndex() {
@@ -76,6 +91,15 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
             return
         }
         decisionHandler(.allow)
+    }
+
+    /// 页面加载完：告诉网页"这台机器有桌面小组件"，并补执行冷启动时点的那条指令
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        webView.evaluateJavaScript("window.__kcSet && window.__kcSet('widget', true)", completionHandler: nil)
+        if let c = UserDefaults.standard.string(forKey: "kcPendingCmd"), !c.isEmpty {
+            UserDefaults.standard.removeObject(forKey: "kcPendingCmd")
+            runWidgetCmd(c)
+        }
     }
 
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }

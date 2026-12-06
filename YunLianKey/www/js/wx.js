@@ -67,12 +67,34 @@
   /** 系统蓝牙配对（原厂 303457 之后由手机发起配对） */
   window.__bondDevice = function (deviceId, pin) { return ble('bond', { deviceId: deviceId, pin: pin || '' }); };
   window.__bondState = function (deviceId) { return ble('bondState', { deviceId: deviceId }); };
+  /** 系统蓝牙里已配对的设备列表（判断车机有没有真的落进系统层） */
+  window.__bondedList = function () { return ble('bondedList', {}); };
+  /** 蓝牙总开关落到原生（原生那层以前看不见这个开关，关了还在后台重连） */
+  window.__btSwitch = function (on) { return ble('btSwitch', { on: !!on }); };
   window.__unpairDevice = function (deviceId) { return ble('unpair', { deviceId: deviceId }); };
+  /** 原生 YZ 通道：连上→发现服务→开通知→写 CCCD→立刻发首帧→每 4s 重发（照原厂 BleYZ01 时序） */
+  window.__yzStart = function (o) { return ble('yzStart', o); };
+  window.__yzState = function () { return ble('yzState', {}); };
+  window.__yzWrite = function (hex) { return ble('yzWrite', { hex: hex }); };
+  /** 原生控车通道：密钥/序号都在原生维护，照原厂 getCmdYZ 组 FF12 帧 */
+  window.__yzCmd = function (name) { return ble('yzCmd', { name: name }); };
+  /** 303xxx 指令码走本地蓝牙（原厂 BLESend 路由：能连蓝牙就不绕服务器） */
+  window.__yzExec = function (trcd, keys) { return ble('yzExec', { trcd: trcd, keys: keys || {} }); };
+  /** E0 多帧：303420 读写数据块 / 303402 读固件版本（回包按包号拼好再返回） */
+  window.__yzSwap = function (trcd, keys) { return ble('yzSwap', { trcd: trcd, keys: keys || {} }); };
+  /** 35 通道：原厂 cmdMake（AA55+长度+数据+校验） */
+  window.__yzMake = function (data) { return ble('yzMake', { data: data || '' }); };
+  /** 发任意类型的帧（39 信标 / 3D PKE 参数），返回帧文本，可原样重发 */
+  window.__yzRaw = function (type, payload, plain) { return ble('yzRaw', { type: type, payload: payload || '', plain: !!plain }); };
+  /** 34 保活开关（原生空闲 8 秒自动补 34，读 RSSI 给 PKE 判距离） */
+  window.__yzKeep = function (on) { return ble('yzKeep', { on: on !== false }); };
   window.__onBleEvent = on;
   window.__openBtSettings = function () { return ble('openBtSettings', {}); };
   window.__openLocationSettings = function () { return ble('openLocationSettings', {}); };
   window.__openAppSettings = function () { return ble('openAppSettings', {}); };
   /** 当前连着的车机信号强度（原厂“当前信号强度”那一行） */
+  /** 通用入口：任意原生 action 都走这个（设置页的 pkeset / voiceset / voiceinfo / voicetest 等） */
+  window.__ble = function (action, arg) { return ble(action, arg || {}); };
   window.__bleRssi = function () { return ble('rssi', {}); };
   /** 调系统分享面板（把文字发到微信/QQ，或者复制） */
   window.__shareText = function (text, subject) { return ble('share', { text: text, subject: subject || '' }); };
@@ -232,6 +254,39 @@
 
     // 网络
     request: function (o) {
+      // 原生壳里网页层的 XHR 会被整站跨域挡掉，以前要等它超时（8~60 秒）才退回 Java 直连，
+      // 这就是“点了半天没反应”。有原生通道就直接走原生，不再先撞 XHR。
+      if (window.AndroidHttp) {
+        var m0 = (o.method || 'GET').toUpperCase();
+        var h0 = o.header || {};
+        var b0 = o.data;
+        if (b0 && typeof b0 === 'object' && !(b0 instanceof ArrayBuffer)) {
+          if (!h0['content-type'] && !h0['Content-Type']) h0['content-type'] = 'application/json';
+          b0 = JSON.stringify(b0);
+        }
+        httpPost(o.url, h0, b0).then(function (t) {
+          var d = t; try { d = JSON.parse(t); } catch (e) {}
+          o.success && o.success({ data: d, statusCode: 200, header: {} });
+          o.complete && o.complete({});
+        }, function (e) {
+          o.fail && o.fail({ errMsg: 'request:fail ' + ((e && e.message) || '网络错误') });
+          o.complete && o.complete({});
+        });
+        return;
+      }
+      if (window.iosHttpRequest) {
+        var h1 = o.header || {}, b1 = o.data;
+        if (b1 && typeof b1 === 'object' && !(b1 instanceof ArrayBuffer)) {
+          if (!h1['content-type'] && !h1['Content-Type']) h1['content-type'] = 'application/json';
+          b1 = JSON.stringify(b1);
+        }
+        window.iosHttpRequest((o.method || 'GET').toUpperCase(), o.url, h1, b1, function (status, text) {
+          if (status > 0) { var d1 = text; try { d1 = JSON.parse(text); } catch (e) {} o.success && o.success({ data: d1, statusCode: status, header: {} }); }
+          else o.fail && o.fail({ errMsg: 'request:fail 网络错误' });
+          o.complete && o.complete({});
+        });
+        return;
+      }
       var method = (o.method || 'GET').toUpperCase();
       var h = o.header || {};
       var body = o.data;

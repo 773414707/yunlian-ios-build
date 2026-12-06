@@ -23,19 +23,44 @@ targets:
         excludes:
           - "Info.plist"
           - "www"
+          - "YunLianKey.entitlements"
       - path: YunLianKey/www
         type: folder
+    dependencies:
+      - target: KongcheWidget
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.kongche.app
         PRODUCT_NAME: YunLianKey
         INFOPLIST_FILE: YunLianKey/Info.plist
-        MARKETING_VERSION: "1.0.1067"
-        CURRENT_PROJECT_VERSION: "1067"
+        MARKETING_VERSION: "1.0.0.1"
+        CURRENT_PROJECT_VERSION: "1424"
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_IDENTITY: ""
         CODE_SIGNING_REQUIRED: NO
         CODE_SIGNING_ALLOWED: NO
-        CODE_SIGN_ENTITLEMENTS: ""
+        CODE_SIGN_ENTITLEMENTS: YunLianKey/YunLianKey.entitlements
         DEVELOPMENT_TEAM: ""
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+
+  KongcheWidget:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: KongcheWidget
+        excludes:
+          - "Info.plist"
+          - "KongcheWidget.entitlements"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kongche.app.widget
+        PRODUCT_NAME: KongcheWidget
+        INFOPLIST_FILE: KongcheWidget/Info.plist
+        CODE_SIGN_ENTITLEMENTS: KongcheWidget/KongcheWidget.entitlements
+        MARKETING_VERSION: "1.0.0.1"
+        CURRENT_PROJECT_VERSION: "1424"
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        TARGETED_DEVICE_FAMILY: "1"
