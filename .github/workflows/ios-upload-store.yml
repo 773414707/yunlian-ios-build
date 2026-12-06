@@ -6,6 +6,10 @@ on:
     branches: [ main ]
     paths:
       - ".github/workflows/ios-upload-store.yml"
+      - "project.yml"
+      - "ExportStoreOptions.plist"
+      - "YunLianKey/**"
+      - "KongcheWidget/**"
 
 jobs:
   upload:
