@@ -1,5 +1,6 @@
 import WidgetKit
 import SwiftUI
+import UIKit
 
 private let kGroup = "group.com.kongche.app"
 
@@ -218,6 +219,29 @@ struct CardView: View {
         return "wg_car"
     }
 
+    /// 自定义车模：用户从相册选的那张图（存在 App Group 共享容器里）
+    private var customCar: UIImage? {
+        guard car.carMode == 3 else { return nil }
+        guard let url = FileManager.default
+            .containerURL(forSecurityApplicationGroupIdentifier: kGroup)?
+            .appendingPathComponent("custom_car.png") else { return nil }
+        guard let d = try? Data(contentsOf: url) else { return nil }
+        return UIImage(data: d)
+    }
+
+    @ViewBuilder
+    private var carArt: some View {
+        if let img = customCar {
+            Image(uiImage: img)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+        } else {
+            Image(carImage)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+        }
+    }
+
     private var icons: (String, String, String, String) {
         return skin.dark
             ? ("wg_btn_unlock_d", "wg_btn_lock_d", "wg_btn_trunk_d", "wg_btn_start_d")
@@ -294,9 +318,7 @@ struct CardView: View {
                 }
                 Spacer(minLength: 6)
                 if bit(5) && car.carMode > 0 {
-                    Image(carImage)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
+                    carArt
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                 }
             }
@@ -340,9 +362,7 @@ struct CardView: View {
             .frame(height: 15)
 
             if bit(5) && car.carMode > 0 {
-                Image(carImage)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
+                carArt
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                     .padding(.top, 1)
             } else {

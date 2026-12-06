@@ -38,8 +38,8 @@ enum KCWNet {
         ]
     }
 
-    /// 发一条指令；成功返回 true
-    static func send(code: String, body: [String: Any], timeout: TimeInterval = 12) -> Bool {
+    /// 发一条指令（异步，不阻塞线程，避免扩展被系统掐掉）
+    static func send(code: String, body: [String: Any], timeout: TimeInterval = 8) async -> Bool {
         guard let d = ud() else { return false }
         let ssk = d.string(forKey: "ssk") ?? ""
         let uid = d.string(forKey: "uid") ?? "00000000"
@@ -61,19 +61,12 @@ enum KCWNet {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = data
 
-        let sem = DispatchSemaphore(value: 0)
-        var ok = false
-        URLSession.shared.dataTask(with: req) { dat, _, _ in
-            defer { sem.signal() }
-            guard let dat = dat,
-                  let o = try? JSONSerialization.jsonObject(with: dat) as? [String: Any] else { return }
-            let sh = o["sys_head"] as? [String: Any] ?? [:]
-            let status = (sh["status"] as? String) ?? ""
-            let retCode = (sh["ret_code"] as? String) ?? ""
-            ok = (status == "S" || retCode == "000000")
-        }.resume()
-        _ = sem.wait(timeout: .now() + timeout + 3)
-        return ok
+        guard let (dat, _) = try? await URLSession.shared.data(for: req),
+              let o = try? JSONSerialization.jsonObject(with: dat) as? [String: Any] else { return false }
+        let sh = o["sys_head"] as? [String: Any] ?? [:]
+        let status = (sh["status"] as? String) ?? ""
+        let retCode = (sh["ret_code"] as? String) ?? ""
+        return status == "S" || retCode == "000000"
     }
 
     /// 拉一次车况（设备列表 20101010），把关键状态写回共享容器
@@ -165,9 +158,6 @@ struct KCCarCmd: AppIntent {
 
     func perform() async throws -> some IntentResult {
         let d = KCWNet.ud()
-        // 数据太旧就先跟后台对一次，避免尾箱/启动这两态按旧状态发反方向指令（这就是"要点两下"的根源）
-        let ts = d?.double(forKey: "ts") ?? 0
-        if Date().timeIntervalSince1970 - ts > 300 { KCWNet.refreshStatus(timeout: 8) }
 
         var code = "303115"
         var body: [String: Any] = ["operator": "1"]
@@ -193,16 +183,14 @@ struct KCCarCmd: AppIntent {
             code = "303101"
         }
 
-        // 先把卡片上的状态改掉再发，点下去立刻有反馈（跟安卓一样不等回包）
+        // 先按当前状态定方向并乐观改卡片（点下去立刻有反馈）
         for (k, v) in later { d?.set(v, forKey: k) }
         d?.set(Date().timeIntervalSince1970, forKey: "ts")
-        if #available(iOSApplicationExtension 14.0, *) {
-            WidgetCenter.shared.reloadAllTimelines()
-        }
 
-        _ = KCWNet.send(code: code, body: body)
+        // 网络这一跳通常 1~2 秒就回；等太久系统会把扩展掐掉，表现就是"点两下才生效"
+        var ok = await KCWNet.send(code: code, body: body, timeout: 8)
+        if !ok { ok = await KCWNet.send(code: code, body: body, timeout: 8) }
 
-        // 回包后再对一次真实车况（几十秒车机才回），状态自己纠正
         if #available(iOSApplicationExtension 14.0, *) {
             WidgetCenter.shared.reloadAllTimelines()
         }

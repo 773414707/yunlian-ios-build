@@ -39,7 +39,8 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
         case "mtSet":     d.set(a, forKey: "kcMaint")
         case "widgetCfg": KCWidgetStore.saveCfg(a)
         case "widgetSess": KCWidgetStore.saveSession(a)   // 登录票据给小组件用，卡片按钮才不用开 App
-        case "pickCarPhoto": break
+        case "pickCarPhoto": pickCarPhoto()
+        case "clearCarPhoto": KCWidgetStore.clearCarPhoto()
         default: break
         }
         pushState()
@@ -52,6 +53,41 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
         let js = "window.__kcSet && window.__kcSet('state','\(running ? "on" : "off")');" +
                  "window.__kcSet && window.__kcSet('perm', \(perm ? "true" : "false"));" +
                  "window.__kcSet && window.__kcSet('stable', \(d.bool(forKey: "kcStable") ? "true" : "false"));"
+        DispatchQueue.main.async { [weak self] in
+            self?.webView?.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+
+    // MARK: - 自定义车模（从相册选一张图给桌面卡片用）
+
+    private var picker: UIImagePickerController?
+
+    func pickCarPhoto() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            let top = self.topVC()
+            guard let host = top else { return }
+            let p = UIImagePickerController()
+            p.sourceType = .photoLibrary
+            p.delegate = self
+            p.allowsEditing = false
+            self.picker = p
+            host.present(p, animated: true, completion: nil)
+        }
+    }
+
+    private func topVC() -> UIViewController? {
+        var vc = webView?.window?.rootViewController
+        if vc == nil {
+            vc = UIApplication.shared.connectedScenes
+                .compactMap { ($0 as? UIWindowScene)?.keyWindow }
+                .first?.rootViewController
+        }
+        while let p = vc?.presentedViewController { vc = p }
+        return vc
+    }
+
+    private func backToJS(_ js: String) {
         DispatchQueue.main.async { [weak self] in
             self?.webView?.evaluateJavaScript(js, completionHandler: nil)
         }
@@ -367,8 +403,7 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// sdt 可能是 "2026-11-29 00:00:00" / 20261129000000 / 秒 / 毫秒
-    static func parseTime(_ s: String) -> TimeInterval {
-        let digits = s.filter { $0.isNumber }
+    static func parseTime(_ s: String) -> TimeInterval {        let digits = s.filter { $0.isNumber }
         if digits.count >= 14 {
             let f = DateFormatter()
             f.locale = Locale(identifier: "en_US_POSIX")
@@ -379,5 +414,30 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
         if digits.count >= 13, let v = Double(String(digits.prefix(13))), v > 1_000_000_000_000 { return v / 1000 }
         if digits.count >= 10, let v = Double(String(digits.prefix(10))), v > 1_000_000_000 { return v }
         return 0
+    }
+}
+
+// MARK: - 相册选图（自定义车模）
+
+extension KCNotify: UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+    func imagePickerController(_ picker: UIImagePickerController,
+                               didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+        let img = info[.originalImage] as? UIImage
+        picker.dismiss(animated: true) { [weak self] in
+            self?.picker = nil
+            if let img = img {
+                KCWidgetStore.saveCarPhoto(img)
+                self?.backToJS("try{window.__wgPhotoBack&&window.__wgPhotoBack(1);}catch(e){}")
+            } else {
+                self?.backToJS("try{window.__wgPhotoBack&&window.__wgPhotoBack(0);}catch(e){}")
+            }
+        }
+    }
+
+    func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+        picker.dismiss(animated: true) { [weak self] in
+            self?.picker = nil
+            self?.backToJS("try{window.__wgPhotoBack&&window.__wgPhotoBack(0);}catch(e){}")
+        }
     }
 }

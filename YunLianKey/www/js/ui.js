@@ -6770,14 +6770,14 @@ function esc(s) {
   function viewWidgetCfg() {
     var show = wgShow();
     var car = wgCar();
-    var carTxt = car === 1 ? '银色车模' : (car === 2 ? '应用图标' : '不显示');
+    var carTxt = car === 1 ? '银色车模' : (car === 2 ? '应用图标' : (car === 3 ? '我的车模' : '不显示'));
     var rows2 = WG_ITEMS.map(function (o) {
       var on = show.charAt(o.i) !== '0';
       return '<div class="wgc-row" id="wg_' + o.k + '"><span class="k">' + o.t + '</span>' +
         '<i class="wgc-sw' + (on ? ' on' : '') + '"></i></div>';
     }).join('');
-    // 卡片上的车：三个选项直接铺在页面上，点一下立刻生效（不再走弹层，避免"选了没反应"）
-    var carOpts = [['1', '银色车模'], ['2', '应用图标'], ['0', '不显示']];
+    // 卡片上的车：直接铺在页面上，点一下立刻生效（不再走弹层，避免"选了没反应"）
+    var carOpts = [['1', '银色车模'], ['2', '应用图标'], ['3', '我的车模'], ['0', '不显示']];
     var carChips = carOpts.map(function (o) {
       var on = String(car) === o[0];
       return '<button class="wgc-chip' + (on ? ' sel' : '') + '" data-car="' + o[0] + '">' + o[1] + '</button>';
@@ -6802,7 +6802,7 @@ function esc(s) {
         '<div id="wgDiagTxt" class="wgc-diagtxt">读取中…</div>' +
       '</div>' +
       '<button class="wgc-now" id="wgNow">立即刷新卡片</button>' +
-      '<div class="wgc-note">数据取自平台车况，APP 退出后卡片仍会自己更新。<br>卡片皮肤十套与安卓一致；卡片上的车可选银色车模、应用图标或隐藏。</div>' +
+      '<div class="wgc-note">数据取自平台车况，APP 退出后卡片仍会自己更新。<br>卡片皮肤十套与安卓一致；卡片上的车可选银色车模、应用图标、我的车模（从相册选）或隐藏。</div>' +
       '</div>';
 
     WG_ITEMS.forEach(function (o) {
@@ -6820,12 +6820,33 @@ function esc(s) {
     Array.prototype.forEach.call(root.querySelectorAll('.wgc-chip'), function (b) {
       b.addEventListener('click', function () {
         var v = b.getAttribute('data-car');
+        if (v === '3') { chooseCarPhoto(); return; }
         cfgSet('kc_wg_car', v);
         wgApply();
         viewWidgetCfg();
         try { wx.showToast({ title: v === '1' ? '已换成车模' : (v === '2' ? '已换成应用图标' : '已隐藏'), icon: 'none' }); } catch (e0) {}
       });
     });
+    // 我的车模：选一张相册里的图，存进卡片共享区，卡片立刻换图
+    function chooseCarPhoto() {
+      try {
+        if (!window.KCNotify || !KCNotify.pickCarPhoto) {
+          try { wx.showToast({ title: '这个版本不支持选图', icon: 'none' }); } catch (e0) {}
+          return;
+        }
+        window.__wgPhotoBack = function (ok) {
+          window.__wgPhotoBack = null;
+          if (!ok) return;
+          cfgSet('kc_wg_car', '3');
+          wgApply();
+          try { viewWidgetCfg(); } catch (e1) {}
+          try { wx.showToast({ title: '已换成你的车模', icon: 'success' }); } catch (e2) {}
+        };
+        KCNotify.pickCarPhoto();
+      } catch (e) {
+        try { wx.showToast({ title: '相册打不开', icon: 'none' }); } catch (e3) {}
+      }
+    }
     var sk = document.getElementById('wgSkin');
     if (sk) sk.addEventListener('click', function () {
       pickSheet('卡片皮肤', WG_SKIN_NAMES.map(function (t, i) { return { v: String(i), t: t }; }), wgSkin(), function (o) {
