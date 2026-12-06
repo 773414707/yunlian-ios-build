@@ -38,29 +38,29 @@ enum KCWNet {
         ]
     }
 
-    /// 发一条指令（异步，不阻塞线程，避免扩展被系统掐掉）
-    static func send(code: String, body: [String: Any], timeout: TimeInterval = 8) async -> Bool {
-        guard let d = ud() else { return false }
+    private static func payload(_ code: String, _ body: [String: Any]) -> Data? {
+        guard let d = ud() else { return nil }
         let ssk = d.string(forKey: "ssk") ?? ""
         let uid = d.string(forKey: "uid") ?? "00000000"
         let tid = d.string(forKey: "tid") ?? ""
-        if ssk.isEmpty || tid.isEmpty { return false }
-
+        if ssk.isEmpty || tid.isEmpty { return nil }
         var b = body
         b["tid"] = tid
-        let payload: [String: Any] = [
+        let root: [String: Any] = [
             "sys_head": head(code, uid: uid),
             "app_head": ["ssk": ssk, "uid": uid, "lang": "cn", "tid": tid, "ver": "1.0"],
             "body": b
         ]
-        guard let data = try? JSONSerialization.data(withJSONObject: payload),
-              let url = URL(string: baseUrl) else { return false }
+        return try? JSONSerialization.data(withJSONObject: root)
+    }
 
+    /// 发一条控车指令。不等车机执行完，只等服务器接单（通常 1~3 秒）。
+    static func cmd(_ code: String, _ body: [String: Any], timeout: TimeInterval = 6) async -> Bool {
+        guard let data = payload(code, body), let url = URL(string: baseUrl) else { return false }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = data
-
         guard let (dat, _) = try? await URLSession.shared.data(for: req),
               let o = try? JSONSerialization.jsonObject(with: dat) as? [String: Any] else { return false }
         let sh = o["sys_head"] as? [String: Any] ?? [:]
@@ -70,130 +70,164 @@ enum KCWNet {
     }
 
     /// 拉一次车况（设备列表 20101010），把关键状态写回共享容器
-    static func refreshStatus(timeout: TimeInterval = 10) {
+    static func refreshStatus(timeout: TimeInterval = 8) async {
         guard let d = ud() else { return }
-        let ssk = d.string(forKey: "ssk") ?? ""
-        if ssk.isEmpty { return }
-        let uid = d.string(forKey: "uid") ?? "00000000"
-        let tid = d.string(forKey: "tid") ?? ""
-        let payload: [String: Any] = [
-            "sys_head": head("20101010", uid: uid),
-            "app_head": ["ssk": ssk, "uid": uid, "lang": "cn", "tid": tid, "ver": "1.0"],
-            "body": [:]
-        ]
-        guard let data = try? JSONSerialization.data(withJSONObject: payload),
-              let url = URL(string: baseUrl) else { return }
+        guard let data = payload("20101010", [:]), let url = URL(string: baseUrl) else { return }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = data
+        guard let (dat, _) = try? await URLSession.shared.data(for: req),
+              let o = try? JSONSerialization.jsonObject(with: dat) as? [String: Any] else { return }
 
-        let sem = DispatchSemaphore(value: 0)
-        URLSession.shared.dataTask(with: req) { dat, _, _ in
-            defer { sem.signal() }
-            guard let dat = dat,
-                  let o = try? JSONSerialization.jsonObject(with: dat) as? [String: Any] else { return }
-            var dev: [String: Any]? = nil
-            if let body = o["body"] as? [String: Any] {
-                for (_, v) in body {
-                    if let arr = v as? [[String: Any]], let f = arr.first { dev = f; break }
-                }
-                if dev == nil, body["lloc"] != nil || body["tid"] != nil { dev = body }
+        var dev: [String: Any]? = nil
+        if let body = o["body"] as? [String: Any] {
+            for (_, v) in body {
+                if let arr = v as? [[String: Any]], let f = arr.first { dev = f; break }
             }
-            guard let dv = dev else { return }
-            let lloc = dv["lloc"] as? [String: Any] ?? [:]
+            if dev == nil, body["lloc"] != nil || body["tid"] != nil { dev = body }
+        }
+        guard let dv = dev else { return }
+        let lloc = dv["lloc"] as? [String: Any] ?? [:]
 
-            func g(_ keys: [String]) -> Any? {
-                for k in keys {
-                    if let v = lloc[k], !(v is NSNull) { return v }
-                    if let v = dv[k], !(v is NSNull) { return v }
-                }
-                return nil
+        func g(_ keys: [String]) -> Any? {
+            for k in keys {
+                if let v = lloc[k], !(v is NSNull) { return v }
+                if let v = dv[k], !(v is NSNull) { return v }
             }
-            func num(_ v: Any?) -> Double? {
-                if let n = v as? NSNumber { return n.doubleValue }
-                if let s = v as? String { return Double(s) }
-                return nil
-            }
-            func on(_ v: Any?) -> Bool? {
-                guard let v = v else { return nil }
-                if let b = v as? Bool { return b }
-                if let n = v as? NSNumber { return n.intValue == 1 }
-                let s = String(describing: v)
-                return s == "1" || s.lowercased() == "true"
-            }
+            return nil
+        }
+        func num(_ v: Any?) -> Double? {
+            if let n = v as? NSNumber { return n.doubleValue }
+            if let s = v as? String { return Double(s) }
+            return nil
+        }
+        func on(_ v: Any?) -> Bool? {
+            guard let v = v else { return nil }
+            if let b = v as? Bool { return b }
+            if let n = v as? NSNumber { return n.intValue == 1 }
+            let s = String(describing: v)
+            return s == "1" || s.lowercased() == "true"
+        }
 
-            if let r = num(g(["mil_left", "range", "remain"])) { d.set(Int(r), forKey: "range") }
-            if let m = num(g(["mileage", "mile"])) { d.set(Int(m), forKey: "mile") }
-            var volt = num(g(["volt", "fmvolt"]))
-            if let vv = volt, vv > 40 { volt = vv / 10 }
-            if let vv = volt, vv > 0 { d.set(String(format: "%.1f", vv), forKey: "volt") }
-            var tmp = num(g(["temp"]))
-            if let t = tmp, t > 60 { tmp = t / 10 }
-            if let t = tmp, t > -40, t < 90 { d.set(String(format: "%.1f", t), forKey: "inTemp") }
-            if let lk = on(g(["lockst"])) { d.set(lk, forKey: "locked") }
-            if let tp = on(g(["trunk", "trunkst"])) { d.set(tp, forKey: "trunk") }
-            let doors = ["dor_lf", "dor_rf", "dor_lb", "dor_rb"].contains { on(g([$0])) == true }
-            d.set(doors, forKey: "doors")
-            d.set(on(g(["wndst", "windowst"])) == true, forKey: "win")
-            if let en = on(g(["eng"])) { d.set(en, forKey: "evOn") }
-            if let plate = dv["vel_lpn"] as? String, !plate.isEmpty { d.set(plate, forKey: "plate") }
-            d.set(Date().timeIntervalSince1970, forKey: "ts")
-        }.resume()
-        _ = sem.wait(timeout: .now() + timeout + 2)
+        if let r = num(g(["mil_left", "range", "remain"])) { d.set(Int(r), forKey: "range") }
+        if let m = num(g(["mileage", "mile"])) { d.set(Int(m), forKey: "mile") }
+        var volt = num(g(["volt", "fmvolt"]))
+        if let vv = volt, vv > 40 { volt = vv / 10 }
+        if let vv = volt, vv > 0 { d.set(String(format: "%.1f", vv), forKey: "volt") }
+        var tmp = num(g(["temp"]))
+        if let t = tmp, t > 60 { tmp = t / 10 }
+        if let t = tmp, t > -40, t < 90 { d.set(String(format: "%.1f", t), forKey: "inTemp") }
+        if let lk = on(g(["lockst"])) { d.set(lk, forKey: "locked") }
+        if let tp = on(g(["trunk", "trunkst"])) { d.set(tp, forKey: "trunk") }
+        let doors = ["dor_lf", "dor_rf", "dor_lb", "dor_rb"].contains { on(g([$0])) == true }
+        d.set(doors, forKey: "doors")
+        d.set(on(g(["wndst", "windowst"])) == true, forKey: "win")
+        if let en = on(g(["eng"])) { d.set(en, forKey: "evOn") }
+        if let plate = dv["vel_lpn"] as? String, !plate.isEmpty { d.set(plate, forKey: "plate") }
+        d.set(Date().timeIntervalSince1970, forKey: "ts")
     }
 }
 
-/// 卡片按钮：在扩展里直接执行，点一下就算，不用开 App
+// MARK: - 按钮执行体
+
+/// 注意：这里每个按钮都是一个"无参数"的独立 Intent。
+/// 带 @Parameter 的 Intent 放进小组件按钮时，系统解析参数经常悄悄失败，表现就是点了完全没反应。
 @available(iOS 17.0, *)
-struct KCCarCmd: AppIntent {
-    static var title: LocalizedStringResource = "控车"
-    static var openAppWhenRun: Bool = false
-
-    @Parameter(title: "cmd")
-    var cmd: String
-
-    init() {}
-    init(cmd: String) { self.cmd = cmd }
-
-    func perform() async throws -> some IntentResult {
+enum KCWRun {
+    static func unlock() async {
+        write(["locked": false])
+        await send("303115", ["operator": "1", "mode": "0"])
+    }
+    static func lock() async {
+        write(["locked": true])
+        await send("303110", ["operator": "1", "mode": "1"])
+    }
+    static func trunk() async {
         let d = KCWNet.ud()
+        let open = d?.bool(forKey: "trunk") ?? false
+        write(["trunk": !open])
+        await send(open ? "303131" : "303130", ["operator": "1"])
+    }
+    static func engine() async {
+        let d = KCWNet.ud()
+        let on = d?.bool(forKey: "evOn") ?? false
+        write(["evOn": !on])
+        await send(on ? "303125" : "303120", ["operator": "1"])
+    }
 
-        var code = "303115"
-        var body: [String: Any] = ["operator": "1"]
-        var later: [String: Any] = [:]
-
-        switch cmd {
-        case "unlock":
-            code = "303115"; body["mode"] = "0"; later["locked"] = false
-        case "lock":
-            code = "303110"; body["mode"] = "1"; later["locked"] = true
-        case "trunk":
-            // 尾箱是开关两态：按当前状态决定发开还是发关，点一下就有反应
-            let open = d?.bool(forKey: "trunk") ?? false
-            code = open ? "303131" : "303130"
-            later["trunk"] = !open
-        case "engine":
-            let on = d?.bool(forKey: "evOn") ?? false
-            code = on ? "303125" : "303120"
-            later["evOn"] = !on
-        case "horn":
-            code = "303101"
-        default:
-            code = "303101"
-        }
-
-        // 先按当前状态定方向并乐观改卡片（点下去立刻有反馈）
-        for (k, v) in later { d?.set(v, forKey: k) }
-        d?.set(Date().timeIntervalSince1970, forKey: "ts")
-
-        // 网络这一跳通常 1~2 秒就回；等太久系统会把扩展掐掉，表现就是"点两下才生效"
-        var ok = await KCWNet.send(code: code, body: body, timeout: 8)
-        if !ok { ok = await KCWNet.send(code: code, body: body, timeout: 8) }
-
+    /// 先把卡片上的状态改掉再重画，点下去立刻能看到变化
+    private static func write(_ kv: [String: Any]) {
+        guard let d = KCWNet.ud() else { return }
+        for (k, v) in kv { d.set(v, forKey: k) }
+        d.set(Date().timeIntervalSince1970, forKey: "ts")
         if #available(iOSApplicationExtension 14.0, *) {
             WidgetCenter.shared.reloadAllTimelines()
         }
+    }
+
+    private static func send(_ code: String, _ body: [String: Any]) async {
+        var ok = await KCWNet.cmd(code, body)
+        if !ok { ok = await KCWNet.cmd(code, body) }
+        if ok {
+            if #available(iOSApplicationExtension 14.0, *) {
+                WidgetCenter.shared.reloadAllTimelines()
+            }
+        }
+    }
+}
+
+@available(iOS 17.0, *)
+struct KCUnlockIntent: AppIntent {
+    static var title: LocalizedStringResource = "解锁"
+    static var openAppWhenRun: Bool = false
+    init() {}
+    func perform() async throws -> some IntentResult {
+        await KCWRun.unlock()
+        return .result()
+    }
+}
+
+@available(iOS 17.0, *)
+struct KCLockIntent: AppIntent {
+    static var title: LocalizedStringResource = "锁车"
+    static var openAppWhenRun: Bool = false
+    init() {}
+    func perform() async throws -> some IntentResult {
+        await KCWRun.lock()
+        return .result()
+    }
+}
+
+@available(iOS 17.0, *)
+struct KCTrunkIntent: AppIntent {
+    static var title: LocalizedStringResource = "尾门"
+    static var openAppWhenRun: Bool = false
+    init() {}
+    func perform() async throws -> some IntentResult {
+        await KCWRun.trunk()
+        return .result()
+    }
+}
+
+@available(iOS 17.0, *)
+struct KCEngineIntent: AppIntent {
+    static var title: LocalizedStringResource = "启动/熄火"
+    static var openAppWhenRun: Bool = false
+    init() {}
+    func perform() async throws -> some IntentResult {
+        await KCWRun.engine()
+        return .result()
+    }
+}
+
+/// 空白区域专用：什么都不做，只用来挡住"点卡片就打开 App"的系统默认行为
+@available(iOS 17.0, *)
+struct KCNoopIntent: AppIntent {
+    static var title: LocalizedStringResource = "无操作"
+    static var openAppWhenRun: Bool = false
+    init() {}
+    func perform() async throws -> some IntentResult {
         return .result()
     }
 }

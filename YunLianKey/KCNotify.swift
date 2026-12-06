@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 import UserNotifications
 import WebKit
+import PhotosUI
 
 /// iOS 版状态通知：把网页侧的「状态通知」设置接到系统本地通知上。
 /// 说明：iOS 不允许第三方 App 常驻后台轮询，所以熄火巡查只在 App 前台（以及退后台后的几十秒宽限期内）进行，
@@ -60,17 +61,20 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
 
     // MARK: - 自定义车模（从相册选一张图给桌面卡片用）
 
-    private var picker: UIImagePickerController?
+    private var picker: PHPickerViewController?
 
     func pickCarPhoto() {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
-            let top = self.topVC()
-            guard let host = top else { return }
-            let p = UIImagePickerController()
-            p.sourceType = .photoLibrary
+            guard let host = self.topVC() else {
+                self.backToJS("try{window.__wgPhotoBack&&window.__wgPhotoBack(0);}catch(e){}")
+                return
+            }
+            var cfg = PHPickerConfiguration(photoLibrary: .shared())
+            cfg.filter = .images
+            cfg.selectionLimit = 1
+            let p = PHPickerViewController(configuration: cfg)
             p.delegate = self
-            p.allowsEditing = false
             self.picker = p
             host.present(p, animated: true, completion: nil)
         }
@@ -419,25 +423,28 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
 
 // MARK: - 相册选图（自定义车模）
 
-extension KCNotify: UIImagePickerControllerDelegate, UINavigationControllerDelegate {
-    func imagePickerController(_ picker: UIImagePickerController,
-                               didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
-        let img = info[.originalImage] as? UIImage
+extension KCNotify: PHPickerViewControllerDelegate {
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
         picker.dismiss(animated: true) { [weak self] in
-            self?.picker = nil
-            if let img = img {
-                KCWidgetStore.saveCarPhoto(img)
-                self?.backToJS("try{window.__wgPhotoBack&&window.__wgPhotoBack(1);}catch(e){}")
-            } else {
-                self?.backToJS("try{window.__wgPhotoBack&&window.__wgPhotoBack(0);}catch(e){}")
+            guard let self = self else { return }
+            self.picker = nil
+            guard let first = results.first else {
+                self.backToJS("try{window.__wgPhotoBack&&window.__wgPhotoBack(0);}catch(e){}")
+                return
             }
-        }
-    }
-
-    func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
-        picker.dismiss(animated: true) { [weak self] in
-            self?.picker = nil
-            self?.backToJS("try{window.__wgPhotoBack&&window.__wgPhotoBack(0);}catch(e){}")
+            let provider = first.itemProvider
+            guard provider.canLoadObject(ofClass: UIImage.self) else {
+                self.backToJS("try{window.__wgPhotoBack&&window.__wgPhotoBack(0);}catch(e){}")
+                return
+            }
+            provider.loadObject(ofClass: UIImage.self) { obj, _ in
+                guard let img = obj as? UIImage else {
+                    self.backToJS("try{window.__wgPhotoBack&&window.__wgPhotoBack(0);}catch(e){}")
+                    return
+                }
+                KCWidgetStore.saveCarPhoto(img)
+                self.backToJS("try{window.__wgPhotoBack&&window.__wgPhotoBack(1);}catch(e){}")
+            }
         }
     }
 }

@@ -177,10 +177,13 @@ struct Provider: TimelineProvider {
     }
     func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) {
         // 卡片自己跟后台对一次车况，App 没开着状态也不会停在旧数据上
-        KCWNet.refreshStatus()
-        let entry = Entry(date: Date(), car: loadCarData())
-        let next = Calendar.current.date(byAdding: .minute, value: 3, to: Date()) ?? Date().addingTimeInterval(180)
-        completion(Timeline(entries: [entry], policy: .after(next)))
+        Task {
+            await KCWNet.refreshStatus(timeout: 6)
+            let entry = Entry(date: Date(), car: loadCarData())
+            let next = Calendar.current.date(byAdding: .minute, value: 5, to: Date())
+                ?? Date().addingTimeInterval(300)
+            completion(Timeline(entries: [entry], policy: .after(next)))
+        }
     }
 }
 
@@ -253,12 +256,23 @@ struct CardView: View {
     private var stateColor: Color { car.stateBad ? skin.warn : skin.ok }
 
     var body: some View {
-        Group {
-            if isSmall { smallCard } else { mediumCard }
+        ZStack {
+            // 空白区域垫一个"什么都不做"的按钮：点空白没有任何反应，也不会把 App 拉起来
+            if #available(iOSApplicationExtension 17.0, *) {
+                Button(intent: KCNoopIntent()) {
+                    Color.clear
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            Group {
+                if isSmall { smallCard } else { mediumCard }
+            }
+            .padding(isSmall ? 6 : 10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .modifier(CardBackground(skin: skin))
         }
-        .padding(isSmall ? 6 : 10)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .modifier(CardBackground(skin: skin))
     }
 
     // MARK: 中号 = 安卓大卡片（xe3n / aag9）
@@ -405,41 +419,53 @@ struct CardView: View {
     @ViewBuilder
     private func iconButton(_ img: String, _ cmd: String) -> some View {
         if #available(iOS 17.0, *) {
-            Button(intent: KCCarCmd(cmd: cmd)) {
-                Image(img)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            switch cmd {
+            case "unlock":
+                Button(intent: KCUnlockIntent()) { iconArt(img) }.buttonStyle(.plain)
+            case "lock":
+                Button(intent: KCLockIntent()) { iconArt(img) }.buttonStyle(.plain)
+            case "trunk":
+                Button(intent: KCTrunkIntent()) { iconArt(img) }.buttonStyle(.plain)
+            default:
+                Button(intent: KCEngineIntent()) { iconArt(img) }.buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
         } else {
-            Link(destination: link(cmd)) {
-                Image(img)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
+            Link(destination: link(cmd)) { iconArt(img) }
         }
+    }
+
+    private func iconArt(_ img: String) -> some View {
+        Image(img)
+            .resizable()
+            .aspectRatio(contentMode: .fit)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
     }
 
     @ViewBuilder
     private func textButton(_ title: String, _ cmd: String) -> some View {
         if #available(iOS 17.0, *) {
-            Button(intent: KCCarCmd(cmd: cmd)) {
-                Text(title)
-                    .font(.system(size: 12))
-                    .foregroundColor(skin.btnText)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            switch cmd {
+            case "unlock":
+                Button(intent: KCUnlockIntent()) { textArt(title) }.buttonStyle(.plain)
+            case "lock":
+                Button(intent: KCLockIntent()) { textArt(title) }.buttonStyle(.plain)
+            case "trunk":
+                Button(intent: KCTrunkIntent()) { textArt(title) }.buttonStyle(.plain)
+            default:
+                Button(intent: KCEngineIntent()) { textArt(title) }.buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
         } else {
-            Link(destination: link(cmd)) {
-                Text(title)
-                    .font(.system(size: 12))
-                    .foregroundColor(skin.btnText)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
+            Link(destination: link(cmd)) { textArt(title) }
         }
+    }
+
+    private func textArt(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 12))
+            .foregroundColor(skin.btnText)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
     }
 }
 
