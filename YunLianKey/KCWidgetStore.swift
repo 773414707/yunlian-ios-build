@@ -14,12 +14,20 @@ enum KCWidgetStore {
         if let v = obj["plate"] as? String, !v.isEmpty { d.set(v, forKey: "plate") }
         if let v = obj["range"] as? Int { d.set(v, forKey: "range") }
         else if let v = obj["range"] as? Double { d.set(Int(v), forKey: "range") }
+        if let v = obj["rangeMax"] as? Int { d.set(v, forKey: "rangeMax") }
+        else if let v = obj["rangeMax"] as? Double { d.set(Int(v), forKey: "rangeMax") }
         if let v = obj["mile"] as? Int { d.set(v, forKey: "mile") }
         else if let v = obj["mile"] as? Double { d.set(Int(v), forKey: "mile") }
         if let v = obj["volt"] { d.set(String(describing: v), forKey: "volt") }
         if let v = obj["inTemp"] { d.set(String(describing: v), forKey: "inTemp") }
         if let v = obj["model"] as? String { d.set(v, forKey: "model") }
+        // 安卓卡片那几项：锁车 / 车门 / 车窗 / 尾箱 / 发动机（网页传 0/1 或 true/false 都认）
         if let v = obj["locked"] as? Bool { d.set(v, forKey: "locked") }
+        else if let v = obj["locked"] as? Int { d.set(v == 1, forKey: "locked") }
+        for (k, key) in [("doors", "doors"), ("win", "win"), ("trunk", "trunk"), ("evOn", "evOn")] {
+            if let v = obj[k] as? Bool { d.set(v, forKey: key) }
+            else if let v = obj[k] as? Int { d.set(v == 1, forKey: key) }
+        }
         d.set(Date().timeIntervalSince1970, forKey: "ts")
         reload()
     }

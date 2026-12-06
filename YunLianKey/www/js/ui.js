@@ -3726,6 +3726,20 @@ function esc(s) {
         if (it > -40 && it < 90) o.inTemp = Number(it).toFixed(1);
       } catch (eT) {}
       try { o.model = String(ls('kc_car_model') || '').trim().split(/\s+/).pop() || ''; } catch (eM2) {}
+      // 跟安卓卡片同一套车况：锁车 / 车门 / 车窗 / 尾箱 / 发动机
+      try {
+        var bits = stateBits() || {};
+        var lk = null;
+        if (bits.locked !== undefined && bits.locked !== '') lk = bits.locked === '1';
+        else if (live.locked !== undefined && live.locked !== null) lk = on1(live.locked);
+        if (lk !== null) o.locked = lk ? 1 : 0;
+        o.doors = (bits.dorLF === '1' || bits.dorRF === '1' || bits.dorLB === '1' || bits.dorRB === '1') ? 1 : 0;
+        try { o.win = wndInfo(live, bits, winCfg()).any ? 1 : 0; } catch (eW) {}
+        o.trunk = (bits.trunk === '1' || on1(live.trunk)) ? 1 : 0;
+        o.evOn = (bits.eng === '1') ? 1 : 0;
+        var mx = Number(ls('kc_range_max') || 0);
+        if (mx >= 100) o.rangeMax = mx;
+      } catch (eB) {}
       _wgPushAt = Date.now();
       KCNotify.push(JSON.stringify(o));
     } catch (e) {}

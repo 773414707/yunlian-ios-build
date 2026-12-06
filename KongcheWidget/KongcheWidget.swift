@@ -3,19 +3,52 @@ import SwiftUI
 
 private let kGroup = "group.com.kongche.app"
 
-// MARK: - 数据模型（主 App 写入，组件只读）
+// MARK: - 数据（主 App 写入，组件只读，键名与安卓 WidgetSave 一致）
 
 struct CarData {
     var plate: String = ""
     var range: Int = 0
+    var rangeMax: Int = 0
     var mile: Int = 0
     var volt: String = ""
     var inTemp: String = ""
     var model: String = ""
     var locked: Bool? = nil
+    var doors: Bool = false
+    var win: Bool = false
+    var trunk: Bool = false
+    var evOn: Bool = false
     var updated: Date? = nil
     var show: String = "111111"
-    var skin: Int = 2
+    var skin: Int = 0
+    var carMode: Int = 1
+    var everSynced: Bool = false
+
+    /// 安卓 Widgets.build 的状态优先级，照搬：
+    /// 车门 → 车窗 → 尾箱 → 运行中 → 已上锁 → 未同步 → 已解锁
+    var stateText: String {
+        if doors { return "车门未关" }
+        if win { return "车窗未关" }
+        if trunk { return "尾箱未关" }
+        if evOn { return "车辆运行中" }
+        if let lk = locked { return lk ? "已上锁" : "已解锁" }
+        if !everSynced { return "未同步" }
+        return "已解锁"
+    }
+
+    var stateBad: Bool {
+        if doors || win || trunk { return true }
+        if evOn { return false }
+        if let lk = locked { return !lk }
+        return false
+    }
+
+    var pct: Int {
+        let mx = rangeMax >= 100 ? rangeMax : 800
+        guard range > 0 else { return 0 }
+        let p = Int((Double(range) * 100.0 / Double(mx)).rounded())
+        return min(100, max(0, p))
+    }
 }
 
 func loadCarData() -> CarData {
@@ -23,49 +56,103 @@ func loadCarData() -> CarData {
     guard let ud = UserDefaults(suiteName: kGroup) else { return d }
     d.plate = ud.string(forKey: "plate") ?? ""
     d.range = ud.integer(forKey: "range")
+    d.rangeMax = ud.integer(forKey: "rangeMax")
     d.mile = ud.integer(forKey: "mile")
     d.volt = ud.string(forKey: "volt") ?? ""
     d.inTemp = ud.string(forKey: "inTemp") ?? ""
     d.model = ud.string(forKey: "model") ?? ""
     if ud.object(forKey: "locked") != nil { d.locked = ud.bool(forKey: "locked") }
+    d.doors = ud.bool(forKey: "doors")
+    d.win = ud.bool(forKey: "win")
+    d.trunk = ud.bool(forKey: "trunk")
+    d.evOn = ud.bool(forKey: "evOn")
     let t = ud.double(forKey: "ts")
     if t > 0 { d.updated = Date(timeIntervalSince1970: t) }
     let s = ud.string(forKey: "show") ?? "111111"
     d.show = String((s + "111111").prefix(6))
     d.skin = ud.integer(forKey: "skin")
+    let cm = ud.integer(forKey: "carMode")
+    d.carMode = cm > 0 ? cm : 1
+    d.everSynced = ud.object(forKey: "locked") != nil || ud.object(forKey: "range") != nil
+        || ud.object(forKey: "volt") != nil
     return d
 }
 
-// MARK: - 皮肤（与 App 里 10 种皮肤一一对应）
+// MARK: - 皮肤：逐项照搬安卓 PAL 与底色 drawable
 
 struct Skin {
-    var bg: [Color]
+    var bg1: Color
+    var bg2: Color
+    var radius: CGFloat
+    var stroke: Color
+    var strokeW: CGFloat
+    var title: Color
     var sub: Color
-    var accent: Color
+    var volt: Color
+    var btnText: Color
+    var warn: Color
+    var ok: Color
+    var dark: Bool
 }
 
-func skinOf(_ i: Int) -> Skin {
-    switch i {
-    case 1:  return Skin(bg: [Color(hex: 0x0B2A4A), Color(hex: 0x123E66)], sub: .white.opacity(0.72), accent: Color(hex: 0x7CC4FF))
-    case 2:  return Skin(bg: [Color(hex: 0x0D3A22), Color(hex: 0x14502F)], sub: .white.opacity(0.72), accent: Color(hex: 0x8FE3A8))
-    case 3:  return Skin(bg: [Color(hex: 0x241535), Color(hex: 0x3A2050)], sub: .white.opacity(0.72), accent: Color(hex: 0xC9A6FF))
-    case 4:  return Skin(bg: [Color(hex: 0xEFE6D2), Color(hex: 0xE2D5BB)], sub: Color(hex: 0x6B6152), accent: Color(hex: 0x8A6E3C))
-    case 5:  return Skin(bg: [Color(hex: 0x0E3B57), Color(hex: 0x1D6891)], sub: .white.opacity(0.72), accent: Color(hex: 0x9CE6FF))
-    case 6:  return Skin(bg: [Color(hex: 0xE8F6F0), Color(hex: 0xD2EDE2)], sub: Color(hex: 0x4C6B5F), accent: Color(hex: 0x1F9B74))
-    case 7:  return Skin(bg: [Color(hex: 0xFDEDF1), Color(hex: 0xF7D9E3)], sub: Color(hex: 0x7A5560), accent: Color(hex: 0xD45C82))
-    case 8:  return Skin(bg: [Color(hex: 0x2A2D31), Color(hex: 0x3A3E44)], sub: .white.opacity(0.7), accent: Color(hex: 0xC9CDD4))
-    case 9:  return Skin(bg: [Color(hex: 0x14110C), Color(hex: 0x2A2418)], sub: Color(hex: 0xC9B98A), accent: Color(hex: 0xE8C97A))
-    default: return Skin(bg: [Color(hex: 0xF7F8FA), Color(hex: 0xE9EDF3)], sub: Color(hex: 0x6E7B8C), accent: Color(hex: 0x1D2430))
+func skinOf(_ i: Int, square: Bool) -> Skin {
+    let idx: Int
+    if i < 0 { idx = square ? 1 : 0 }
+    else if i >= 10 { idx = 0 }
+    else { idx = i }
+    let darkFlag = (idx == 1 || idx == 2 || idx == 3 || idx == 8 || idx == 9)
+    let w13 = Color(hex: 0xFFFFFF, alpha: 0.13)
+    switch idx {
+    case 1:  // 深蓝 zxyz
+        return Skin(bg1: Color(hex: 0x17334F), bg2: Color(hex: 0x0A1522), radius: 18, stroke: w13, strokeW: 1,
+                    title: Color(hex: 0xDCE6F5), sub: Color(hex: 0x8FA0BB), volt: Color(hex: 0x7FB2FF),
+                    btnText: Color(hex: 0x9CC0FF), warn: Color(hex: 0xFF7B6B), ok: Color(hex: 0x47D98A), dark: true)
+    case 2:  // 墨绿 cg4k
+        return Skin(bg1: Color(hex: 0x17453A), bg2: Color(hex: 0x071D17), radius: 18, stroke: w13, strokeW: 1,
+                    title: Color(hex: 0xDCF3E4), sub: Color(hex: 0x8FBBA4), volt: Color(hex: 0x7CD9A6),
+                    btnText: Color(hex: 0xA7E3C2), warn: Color(hex: 0xFF8A7A), ok: Color(hex: 0x63E6A6), dark: true)
+    case 3:  // 深紫 tg73
+        return Skin(bg1: Color(hex: 0x37284F), bg2: Color(hex: 0x17102A), radius: 18, stroke: w13, strokeW: 1,
+                    title: Color(hex: 0xEAE2FF), sub: Color(hex: 0xA99BC9), volt: Color(hex: 0xB79CFF),
+                    btnText: Color(hex: 0xC8BAFF), warn: Color(hex: 0xFF8A9B), ok: Color(hex: 0x9AD8FF), dark: true)
+    case 4:  // 米黄 td7d
+        return Skin(bg1: Color(hex: 0xFFFDF7), bg2: Color(hex: 0xF8E4C0), radius: 18, stroke: w13, strokeW: 1,
+                    title: Color(hex: 0x3A3226), sub: Color(hex: 0xA2937C), volt: Color(hex: 0xB07B2E),
+                    btnText: Color(hex: 0x8A6A2F), warn: Color(hex: 0xC7341F), ok: Color(hex: 0x1F7A45), dark: darkFlag)
+    case 5:  // 天蓝 jnjh
+        return Skin(bg1: Color(hex: 0xF3F8FF), bg2: Color(hex: 0xCBDEFF), radius: 20, stroke: Color(hex: 0x1D4E8F), strokeW: 1,
+                    title: Color(hex: 0x15304F), sub: Color(hex: 0x7D93AE), volt: Color(hex: 0x1F7CF6),
+                    btnText: Color(hex: 0x1B62C4), warn: Color(hex: 0xD93B2B), ok: Color(hex: 0x128A50), dark: darkFlag)
+    case 6:  // 薄荷 gyui
+        return Skin(bg1: Color(hex: 0xF0FBFA), bg2: Color(hex: 0xC6F0EE), radius: 20, stroke: Color(hex: 0x0F5F5C), strokeW: 1,
+                    title: Color(hex: 0x123C3A), sub: Color(hex: 0x7EA9A6), volt: Color(hex: 0x0E8C88),
+                    btnText: Color(hex: 0x0B7370), warn: Color(hex: 0xC7341F), ok: Color(hex: 0x0F8C57), dark: darkFlag)
+    case 7:  // 樱花 bshq
+        return Skin(bg1: Color(hex: 0xFFF4F7), bg2: Color(hex: 0xFCC9D8), radius: 20, stroke: Color(hex: 0xA63A55), strokeW: 1,
+                    title: Color(hex: 0x4A1F2C), sub: Color(hex: 0xB38794), volt: Color(hex: 0xC2405E),
+                    btnText: Color(hex: 0xA32645), warn: Color(hex: 0xC7341F), ok: Color(hex: 0x1F7A45), dark: darkFlag)
+    case 8:  // 石墨 yk55
+        return Skin(bg1: Color(hex: 0x34363C), bg2: Color(hex: 0x1E2023), radius: 20, stroke: .clear, strokeW: 0,
+                    title: Color(hex: 0xE6E8EE), sub: Color(hex: 0x9AA0AC), volt: Color(hex: 0x7FB2FF),
+                    btnText: Color(hex: 0xC2C7D4), warn: Color(hex: 0xFF7B6B), ok: Color(hex: 0x52D98C), dark: true)
+    case 9:  // 黑金 ltbe
+        return Skin(bg1: Color(hex: 0x2E2618), bg2: Color(hex: 0x14100A), radius: 20, stroke: Color(hex: 0x3A2C12), strokeW: 1,
+                    title: Color(hex: 0xF0DFC0), sub: Color(hex: 0xA08F72), volt: Color(hex: 0xE0B25A),
+                    btnText: Color(hex: 0xE8C87A), warn: Color(hex: 0xFF7B6B), ok: Color(hex: 0xC9A855), dark: true)
+    default: // 0 素白 nrt2
+        return Skin(bg1: Color(hex: 0xFFFFFF), bg2: Color(hex: 0xF0F3F8), radius: 20, stroke: Color(hex: 0xE3E8F1), strokeW: 1,
+                    title: Color(hex: 0x1D2430), sub: Color(hex: 0x8B98AC), volt: Color(hex: 0x2F7CF6),
+                    btnText: Color(hex: 0x2F6BD8), warn: Color(hex: 0xD93B2B), ok: Color(hex: 0x1F8B4C), dark: false)
     }
 }
 
 extension Color {
-    init(hex: UInt32) {
+    init(hex: UInt32, alpha: Double = 1) {
         self.init(.sRGB,
                   red: Double((hex >> 16) & 0xFF) / 255,
                   green: Double((hex >> 8) & 0xFF) / 255,
                   blue: Double(hex & 0xFF) / 255,
-                  opacity: 1)
+                  opacity: alpha)
     }
 }
 
@@ -77,13 +164,15 @@ struct Entry: TimelineEntry {
 }
 
 struct Provider: TimelineProvider {
+    private func demo() -> CarData {
+        CarData(plate: "贵A12345", range: 410, mile: 156736, volt: "12.3", inTemp: "19.0",
+                model: "英仕派", locked: true, updated: Date(), skin: 0)
+    }
     func placeholder(in context: Context) -> Entry {
-        Entry(date: Date(), car: CarData(plate: "贵A12345", range: 410, mile: 156736, volt: "12.3", inTemp: "19", model: "英仕派"))
+        Entry(date: Date(), car: demo())
     }
     func getSnapshot(in context: Context, completion: @escaping (Entry) -> Void) {
-        completion(Entry(date: Date(), car: context.isPreview
-                         ? CarData(plate: "贵A12345", range: 410, mile: 156736, volt: "12.3", inTemp: "19", model: "英仕派")
-                         : loadCarData()))
+        completion(Entry(date: Date(), car: context.isPreview ? demo() : loadCarData()))
     }
     func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) {
         let entry = Entry(date: Date(), car: loadCarData())
@@ -92,150 +181,282 @@ struct Provider: TimelineProvider {
     }
 }
 
-// MARK: - 视图
+// MARK: - 卡片
 
 struct CardView: View {
     var entry: Entry
     @Environment(\.widgetFamily) var family
 
-    private var skin: Skin { skinOf(entry.car.skin) }
+    private var car: CarData { entry.car }
+    private var isSmall: Bool { family == .systemSmall }
+    private var skin: Skin { skinOf(car.skin, square: isSmall) }
+
+    private func bit(_ i: Int) -> Bool {
+        let s = car.show
+        if s.count <= i { return true }
+        return Array(s)[i] != "0"
+    }
+
+    private var timeText: String {
+        guard let t = car.updated else { return "" }
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        let s = f.string(from: t)
+        return isSmall ? s : s + " 上报"
+    }
+
+    private var plateText: String {
+        if !car.plate.isEmpty && car.plate.count >= 5 { return car.plate }
+        return car.model.isEmpty ? "控车" : car.model
+    }
+
+    private var carImage: String {
+        if car.carMode == 2 { return "wg_car_icon" }
+        if car.carMode == 3 { return "wg_car_alt" }
+        return "wg_car"
+    }
+
+    private var icons: (String, String, String, String) {
+        return skin.dark
+            ? ("wg_btn_unlock_d", "wg_btn_lock_d", "wg_btn_trunk_d", "wg_btn_start_d")
+            : ("wg_btn_unlock", "wg_btn_lock", "wg_btn_trunk", "wg_btn_start")
+    }
 
     private func link(_ c: String) -> URL { URL(string: "kongche://cmd?c=\(c)")! }
 
+    private var stateColor: Color { car.stateBad ? skin.warn : skin.ok }
+
     var body: some View {
-        content
-            .padding(family == .systemSmall ? 12 : 14)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .modifier(CardBackground(skin: skin))
-    }
-
-    @ViewBuilder private var content: some View {
-        if family == .systemSmall { small } else { medium }
-    }
-
-    private var plateText: some View {
-        Text(entry.car.plate.isEmpty ? "云联数字钥匙" : entry.car.plate)
-            .font(.system(size: 16, weight: .semibold))
-            .foregroundColor(skin.accent)
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
-    }
-
-    private var rangeText: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 2) {
-            Text(entry.car.range > 0 ? "\(entry.car.range)" : "--")
-                .font(.system(size: 30, weight: .bold))
-                .foregroundColor(skin.accent)
-            Text("km").font(.system(size: 12)).foregroundColor(skin.sub)
+        Group {
+            if isSmall { smallCard } else { mediumCard }
         }
+        .padding(isSmall ? 6 : 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .modifier(CardBackground(skin: skin))
     }
 
-    private var voltText: some View {
-        HStack(spacing: 8) {
-            Text(entry.car.volt.isEmpty ? "--V" : "\(entry.car.volt)V")
-            if let lk = entry.car.locked {
-                Text(lk ? "已上锁" : "已解锁")
-            } else if entry.car.inTemp.isEmpty == false {
-                Text("\(entry.car.inTemp)℃")
-            }
-        }
-        .font(.system(size: 12))
-        .foregroundColor(skin.sub)
-    }
+    // MARK: 中号 = 安卓大卡片（xe3n / aag9）
 
-    private var small: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            plateText
-            rangeText
-            voltText
-            Spacer(minLength: 0)
-            HStack(spacing: 10) {
-                Image(systemName: "car.side.fill").font(.system(size: 18)).foregroundColor(skin.sub)
-                Spacer(minLength: 0)
-                Text(timeText).font(.system(size: 10)).foregroundColor(skin.sub.opacity(0.8))
-            }
-        }
-    }
-
-    private var medium: some View {
+    private var mediumCard: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top) {
-                plateText
+            HStack(spacing: 6) {
+                Text(plateText)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundColor(skin.title)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                 Spacer(minLength: 0)
-                Text(timeText).font(.system(size: 11)).foregroundColor(skin.sub)
+                if bit(3) {
+                    Text(timeText)
+                        .font(.system(size: 10.5))
+                        .foregroundColor(skin.sub)
+                        .lineLimit(1)
+                }
             }
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 8) {
-                    rangeText
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(skin.accent.opacity(0.18))
-                            Capsule().fill(skin.accent.opacity(0.55))
-                                .frame(width: geo.size.width * CGFloat(min(100, max(0, pct)))/100)
+            .frame(height: 20)
+
+            HStack(alignment: .center, spacing: 0) {
+                VStack(alignment: .leading, spacing: 0) {
+                    if bit(1) {
+                        HStack(alignment: .bottom, spacing: 3) {
+                            Text(car.range > 0 ? "\(car.range)" : "--")
+                                .font(.system(size: 24, weight: .bold))
+                                .foregroundColor(skin.title)
+                            Text("km")
+                                .font(.system(size: 10))
+                                .foregroundColor(skin.sub)
+                                .padding(.bottom, 3)
                         }
+                        HStack(spacing: 7) {
+                            ProgressTrack(pct: car.pct, skin: skin)
+                                .frame(width: 56, height: 7)
+                            Text(car.range > 0 ? "\(car.pct)%" : "--%")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(skin.sub)
+                        }
+                        .padding(.top, 5)
                     }
-                    .frame(height: 6)
-                    .padding(.trailing, 8)
-                    voltText
+                    HStack(spacing: 9) {
+                        if bit(0) {
+                            Text(car.volt.isEmpty ? "--V" : "\(car.volt)V")
+                                .font(.system(size: 11))
+                                .foregroundColor(skin.volt)
+                        }
+                        Text(car.stateText)
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundColor(stateColor)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
+                    .padding(.top, 4)
                 }
                 Spacer(minLength: 6)
-                Image(systemName: "car.side.fill")
-                    .font(.system(size: 54))
-                    .foregroundColor(skin.accent.opacity(0.85))
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+                if bit(5) && car.carMode > 0 {
+                    Image(carImage)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                }
             }
-            .padding(.top, 6)
-            Spacer(minLength: 4)
+            .frame(maxHeight: .infinity)
+            .padding(.top, 2)
+
             HStack(spacing: 0) {
-                button("lock", "lock.fill")
-                divider
-                button("unlock", "lock.open.fill")
-                divider
-                button("trunk", "shippingbox.fill")
-                divider
-                button("start", "power")
+                iconButton(icons.0, "unlock")
+                DashedDivider(skin: skin)
+                iconButton(icons.1, "lock")
+                DashedDivider(skin: skin)
+                iconButton(icons.2, "trunk")
+                DashedDivider(skin: skin)
+                iconButton(icons.3, car.evOn ? "stop" : "start")
+            }
+            .frame(height: 34)
+            .padding(.top, 2)
+        }
+    }
+
+    // MARK: 小号 = 安卓方块卡（soj6）
+
+    private var smallCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 1) {
+                Text(plateText)
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundColor(skin.title)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                Spacer(minLength: 2)
+                if bit(1) {
+                    Text(car.range > 0 ? "\(car.range)" : "--")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(skin.title)
+                    Text("km")
+                        .font(.system(size: 8))
+                        .foregroundColor(skin.sub)
+                }
+            }
+            .frame(height: 15)
+
+            if bit(5) && car.carMode > 0 {
+                Image(carImage)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                    .padding(.top, 1)
+            } else {
+                Spacer(minLength: 0)
+            }
+
+            HStack(alignment: .center, spacing: 4) {
+                Text(car.stateText)
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundColor(stateColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.55)
+                Spacer(minLength: 2)
+                VStack(alignment: .trailing, spacing: 0) {
+                    if bit(0) {
+                        Text(car.volt.isEmpty ? "--V" : "\(car.volt)V")
+                            .font(.system(size: 10.5))
+                            .foregroundColor(skin.volt)
+                    }
+                    if bit(3) {
+                        Text(timeText)
+                            .font(.system(size: 9))
+                            .foregroundColor(skin.sub)
+                    }
+                }
+            }
+            .frame(minHeight: 21)
+
+            HStack(spacing: 0) {
+                textButton("解锁", "unlock")
+                DashedDivider(skin: skin)
+                textButton("锁车", "lock")
             }
             .frame(height: 28)
         }
     }
 
-    private var pct: Int {
-        guard entry.car.range > 0 else { return 0 }
-        let maxRange = 800
-        return min(100, Int((Double(entry.car.range) * 100.0 / Double(maxRange)).rounded()))
-    }
+    // MARK: 零件
 
-    private var timeText: String {
-        guard let t = entry.car.updated else { return "--:--" }
-        let f = DateFormatter()
-        f.dateFormat = "HH:mm"
-        return f.string(from: t) + " 上报"
-    }
-
-    private var divider: some View {
-        Rectangle().fill(skin.sub.opacity(0.25)).frame(width: 1, height: 18).padding(.horizontal, 4)
-    }
-
-    private func button(_ cmd: String, _ symbol: String) -> some View {
+    private func iconButton(_ img: String, _ cmd: String) -> some View {
         Link(destination: link(cmd)) {
-            Image(systemName: symbol)
-                .font(.system(size: 16, weight: .medium))
-                .foregroundColor(skin.accent)
-                .frame(maxWidth: .infinity)
+            Image(img)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    private func textButton(_ title: String, _ cmd: String) -> some View {
+        Link(destination: link(cmd)) {
+            Text(title)
+                .font(.system(size: 12))
+                .foregroundColor(skin.btnText)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+// MARK: - 进度条（qpyb：底 #D5E0F3，填充 #63A4FF→#2F7CF6→#1B55C8，圆角 4）
+
+struct ProgressTrack: View {
+    var pct: Int
+    var skin: Skin
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(Color(hex: 0xD5E0F3))
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(LinearGradient(gradient: Gradient(colors: [Color(hex: 0x63A4FF), Color(hex: 0x2F7CF6), Color(hex: 0x1B55C8)]),
+                                         startPoint: .leading, endPoint: .trailing))
+                    .frame(width: geo.size.width * CGFloat(pct) / 100.0)
+            }
+        }
+    }
+}
+
+/// zx15：1dp 虚线竖线 #9DB2D2
+struct DashedDivider: View {
+    var skin: Skin
+    var body: some View {
+        Rectangle()
+            .fill(Color.clear)
+            .frame(width: 2, height: 22)
+            .overlay(
+                Rectangle()
+                    .stroke(Color(hex: 0x9DB2D2).opacity(skin.dark ? 0.5 : 1),
+                            style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
+            )
     }
 }
 
 struct CardBackground: ViewModifier {
     var skin: Skin
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: skin.radius, style: .continuous) }
+
     func body(content: Content) -> some View {
+        let gradient = LinearGradient(gradient: Gradient(colors: [skin.bg1, skin.bg2]),
+                                      startPoint: .topLeading, endPoint: .bottomTrailing)
         if #available(iOSApplicationExtension 17.0, *) {
             content.containerBackground(for: .widget) {
-                LinearGradient(gradient: Gradient(colors: skin.bg), startPoint: .topLeading, endPoint: .bottomTrailing)
+                ZStack {
+                    gradient
+                    if skin.strokeW > 0 {
+                        shape.strokeBorder(skin.stroke, lineWidth: skin.strokeW)
+                    }
+                }
             }
         } else {
             content.background(
-                LinearGradient(gradient: Gradient(colors: skin.bg), startPoint: .topLeading, endPoint: .bottomTrailing)
+                ZStack {
+                    gradient
+                    if skin.strokeW > 0 {
+                        shape.strokeBorder(skin.stroke, lineWidth: skin.strokeW)
+                    }
+                }
             )
         }
     }
@@ -251,7 +472,7 @@ struct KongcheWidget: Widget {
             CardView(entry: entry)
         }
         .configurationDisplayName("云联数字钥匙")
-        .description("车牌、续航、电压与一键控车")
+        .description("与安卓完全一致：车牌、续航、电压、车况与一键控车")
         .supportedFamilies([.systemSmall, .systemMedium])
     }
 }
