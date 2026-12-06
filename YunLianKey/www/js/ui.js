@@ -6828,45 +6828,36 @@ function esc(s) {
     // 之前走网页 canvas + base64 那条路，相册里的手机照片多半是 HEIC，
     // 网页解出来是空的 / 传过去太大，所以"哪张都不成功"，这条路彻底不用了。
     function chooseCarPhoto() {
-      pickSheet('换卡片上的车模', [
-        { v: 'photo', t: '从相册选照片', d: '相机拍的、相册里的照片都行（HEIC 也支持）' },
-        { v: 'file', t: '从文件选车模图', d: '文件 App 里的车模图 / 透明底 PNG' }
-      ], 0, function (o) {
-        try {
-          var isFile = !!(o && o.v === 'file');
-          var fn = isFile ? (window.KCNotify && KCNotify.pickCarFile)
-                          : (window.KCNotify && KCNotify.pickCarPhoto);
-          if (!fn) {
-            try { wx.showToast({ title: '这个版本不支持选图', icon: 'none' }); } catch (e0) {}
-            return;
-          }
-          window.__wgPhotoBack = function (ok) {
-            window.__wgPhotoBack = null;
-            try { clearTimeout(window.__wgPhotoTimer); } catch (eT0) {}
-            try { wx.hideLoading(); } catch (eH2) {}
-            if (!ok) {
-              try { wx.showToast({ title: '这张图没存上，换一张试试', icon: 'none' }); } catch (eH3) {}
-              return;
-            }
-            try { cfgSet('kc_wg_car', '3'); } catch (e1a) {}
-            try { wgApply(); } catch (e1b) {}
-            try { viewWidgetCfg(); } catch (e1) {}
-            try { wx.showToast({ title: '已换成你的车模', icon: 'success' }); } catch (e2) {}
-          };
-          try { wx.showLoading({ title: '正在读取…' }); } catch (eL) {}
-          try { clearTimeout(window.__wgPhotoTimer); } catch (eT1) {}
-          // 兜底：万一原生没回调，别让"正在读取…"一直挂着
-          window.__wgPhotoTimer = setTimeout(function () {
-            try { wx.hideLoading(); } catch (eT2) {}
-            try { wx.showToast({ title: '读取超时，再试一次', icon: 'none' }); } catch (eT3) {}
-          }, 60000);
-          try { isFile ? KCNotify.pickCarFile() : KCNotify.pickCarPhoto(); } catch (e5) {
-            try { clearTimeout(window.__wgPhotoTimer); } catch (eT4) {}
-            try { wx.hideLoading(); } catch (eH4) {}
-            try { wx.showToast({ title: '打不开，再试一次', icon: 'none' }); } catch (eH5) {}
-          }
-        } catch (eP) {}
-      });
+      // 只留"从相册选"一条：直接开系统相册，选完原生读图、原生落盘
+      if (!window.KCNotify || !KCNotify.pickCarPhoto) {
+        try { wx.showToast({ title: '这个版本不支持选图', icon: 'none' }); } catch (e0) {}
+        return;
+      }
+      window.__wgPhotoBack = function (ok) {
+        window.__wgPhotoBack = null;
+        try { clearTimeout(window.__wgPhotoTimer); } catch (eT0) {}
+        try { wx.hideLoading(); } catch (eH2) {}
+        if (!ok) {
+          try { wx.showToast({ title: '这张图没存上，换一张试试', icon: 'none' }); } catch (eH3) {}
+          return;
+        }
+        try { cfgSet('kc_wg_car', '3'); } catch (e1a) {}
+        try { wgApply(); } catch (e1b) {}
+        try { viewWidgetCfg(); } catch (e1) {}
+        try { wx.showToast({ title: '已换成你的车模', icon: 'success' }); } catch (e2) {}
+      };
+      try { wx.showLoading({ title: '正在读取…' }); } catch (eL) {}
+      try { clearTimeout(window.__wgPhotoTimer); } catch (eT1) {}
+      // 兜底：万一原生没回调，别让"正在读取…"一直挂着
+      window.__wgPhotoTimer = setTimeout(function () {
+        try { wx.hideLoading(); } catch (eT2) {}
+        try { wx.showToast({ title: '读取超时，再试一次', icon: 'none' }); } catch (eT3) {}
+      }, 60000);
+      try { KCNotify.pickCarPhoto(); } catch (e5) {
+        try { clearTimeout(window.__wgPhotoTimer); } catch (eT4) {}
+        try { wx.hideLoading(); } catch (eH4) {}
+        try { wx.showToast({ title: '相册打不开，再试一次', icon: 'none' }); } catch (eH5) {}
+      }
     }
     var sk = document.getElementById('wgSkin');
     if (sk) sk.addEventListener('click', function () {
