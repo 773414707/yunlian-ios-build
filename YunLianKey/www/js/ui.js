@@ -3748,9 +3748,14 @@ function esc(s) {
   /** iOS 桌面小组件的按钮：走深链 kongche://cmd?c=lock 进来，这里转成同一套快捷控车。
    *  冷启动时网页还没加载完，命令先排队，等首页就绪再执行，避免"第一下点没反应要再点一下"。 */
   var _wgQ = [];
+  var _wgLast = { k: '', t: 0 };
+  function wgNorm(k) {
+    if (k === 'start' || k === 'stop') return 'engine';
+    if (k === 'winclose' || k === 'windowClose') return 'winclose';
+    return k;
+  }
   function wgRun(k) {
-    if (k === 'start' || k === 'stop') k = 'engine';
-    if (k === 'winclose' || k === 'windowClose') k = 'winclose';
+    _wgLast.k = k; _wgLast.t = Date.now();
     doQuick(k);
   }
   function wgFlush() {
@@ -3762,9 +3767,10 @@ function esc(s) {
   }
   window.__wgCmd = function (c) {
     try {
-      var k = String(c || '');
+      var k = wgNorm(String(c || ''));
       if (!k) return 'no';
-      // 同一条命令重复进来（连点两下 / 系统重投递）只算一次，引擎和尾门是切换类，重复会自己关掉
+      // 同一条命令 2 秒内只执行一次：连点两下 / 系统重投递都不该把启动、尾门这种切换类又切回去
+      if (k === _wgLast.k && Date.now() - _wgLast.t < 2000) return 'dup';
       if (_wgQ.indexOf(k) >= 0) return 'ok';
       if (!window.__kcUiReady || busy) { _wgQ.push(k); wgFlush(); return 'ok'; }
       wgRun(k);

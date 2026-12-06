@@ -52,6 +52,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     /// 桌面小组件按钮 -> 让网页执行对应控车指令
     @objc private func onWidgetCmd(_ note: Notification) {
         guard let c = note.object as? String, !c.isEmpty else { return }
+        UserDefaults.standard.removeObject(forKey: "kcPendingCmd")   // 已经在跑了，别再被下次加载重放一遍
         runWidgetCmd(c)
     }
 
