@@ -56,7 +56,6 @@ jobs:
           xcodebuild -project YunLianKey.xcodeproj -scheme YunLianKey \
             -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
             -archivePath build/YunLianKey.xcarchive \
-            -allowProvisioningUpdates NO \
             archive | tail -40
 
       - name: Export IPA
