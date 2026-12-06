@@ -68,42 +68,42 @@
 	<string>语音指令控制车辆需要麦克风权限</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>选择卡片车模图片需要读取相册</string>
-	<key>UIBackgroundModes</key>
-	<array>
-		<string>bluetooth-central</string>
-	</array>
 	<key>UIApplicationShortcutItems</key>
 	<array>
 		<dict>
-			<key>UIApplicationShortcutItemType</key>
-			<string>kc.quick.ble</string>
-			<key>UIApplicationShortcutItemTitle</key>
-			<string>蓝牙控车</string>
-			<key>UIApplicationShortcutItemSubtitle</key>
-			<string>不用登录，直接扫车机</string>
 			<key>UIApplicationShortcutItemIconType</key>
-			<string>UIApplicationShortcutIconTypeTask</string>
+			<string>UIApplicationShortcutIconTypePlay</string>
+			<key>UIApplicationShortcutItemSubtitle</key>
+			<string>远程启动车辆</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>启动</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>kc.quick.engine</string>
 		</dict>
 		<dict>
-			<key>UIApplicationShortcutItemType</key>
-			<string>kc.quick.blecfg</string>
-			<key>UIApplicationShortcutItemTitle</key>
-			<string>蓝牙设置</string>
-			<key>UIApplicationShortcutItemSubtitle</key>
-			<string>扫描 / PKE / 配对</string>
 			<key>UIApplicationShortcutItemIconType</key>
-			<string>UIApplicationShortcutIconTypeCompose</string>
+			<string>UIApplicationShortcutIconTypeSearch</string>
+			<key>UIApplicationShortcutItemSubtitle</key>
+			<string>鸣笛闪灯找车</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>寻车</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>kc.quick.find</string>
 		</dict>
 		<dict>
-			<key>UIApplicationShortcutItemType</key>
-			<string>kc.quick.widget</string>
-			<key>UIApplicationShortcutItemTitle</key>
-			<string>桌面卡片</string>
-			<key>UIApplicationShortcutItemSubtitle</key>
-			<string>卡片显示项与车模</string>
 			<key>UIApplicationShortcutItemIconType</key>
-			<string>UIApplicationShortcutIconTypeHome</string>
+			<string>UIApplicationShortcutIconTypeBookmark</string>
+			<key>UIApplicationShortcutItemSubtitle</key>
+			<string>打开后备箱</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>尾门</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>kc.quick.trunk</string>
 		</dict>
+	</array>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>bluetooth-central</string>
 	</array>
 	<key>UILaunchScreen</key>
 	<dict>

@@ -11034,18 +11034,44 @@ function esc(s) {
   }
 
   /* 长按桌面图标的快捷项（iOS 原生 UIApplicationShortcutItem 递进来的路由）：
-     蓝牙控车 = 免登录进蓝牙配对扫描；蓝牙设置 = 蓝牙设置页；桌面卡片 = 卡片设置页 */
+     开锁 / 上锁 / 启动 / 寻车 / 尾门，点了就直接发指令，不跳页面。
+     系统长按菜单最多 4 项，所以开锁和上锁在原生那边合成一项，按车当前是锁还是开自动切。 */
+  var QUICK_NM = { unlock: '开锁', lock: '上锁', engineOn: '启动', engineOff: '熄火', find: '寻车', trunk: '开尾门' };
+  var QUICK_OK = { unlock: '车门已开', lock: '车门已锁', engineOn: '已发启动', engineOff: '已发熄火', find: '已鸣笛闪灯', trunk: '尾门已开' };
   window.__kcQuick = function (r) {
+    var r0 = String(r || '');
+    if (r0.indexOf('cmd:') === 0) {
+      var k = r0.slice(4);
+      if (!QUICK_NM[k]) return false;
+      if (!api.hasSession() || api.isKicked()) {
+        wx.showToast({ title: '先打开 App 登录一次', icon: 'none', duration: 3000 });
+        return true;
+      }
+      try { vibr(25); } catch (e0) {}
+      wx.showToast({ title: '正在' + QUICK_NM[k] + '…', icon: 'none', duration: 2500 });
+      var st0 = {};
+      try { st0 = api.getStatus() || {}; } catch (e1) {}
+      var tid0 = (st0 && st0.data && st0.data.tid) ? String(st0.data.tid) : '';
+      var pre = tid0 ? Promise.resolve() : Promise.resolve(api.fetchStatus()).catch(function () {});
+      pre.then(function () { return api.control(k); }).then(function (res) {
+        var ok = !!(res && (res.ok || (res.sysHead && res.sysHead.status === 'S')));
+        wx.showToast({ title: ok ? (QUICK_OK[k] || '已发送') : '车机没回，稍后再点一次', icon: 'none', duration: 2800 });
+      }).catch(function (e) {
+        var m = String((e && (e.message || e.errMsg || e.msg)) || '');
+        wx.showToast({ title: '没发出去' + (m ? '：' + m : '，网络忙'), icon: 'none', duration: 3500 });
+      });
+      return true;
+    }
     try {
-      if (r === 'pair') {
+      if (r0 === 'pair') {
         blePending = true;
         setBleOnly(true);
         go('pair');
         return true;
       }
-      if (r === 'ble') { go('ble'); return true; }
-      if (r === 'widgetcfg') { go('widgetcfg'); return true; }
-    } catch (e) {}
+      if (r0 === 'ble') { go('ble'); return true; }
+      if (r0 === 'widgetcfg') { go('widgetcfg'); return true; }
+    } catch (e2) {}
     return false;
   };
 

@@ -22,6 +22,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         if let item = launchOptions?[.shortcutItem] as? UIApplicationShortcutItem {
             _ = applyShortcut(item)
         }
+        refreshQuickActions()
         return true
     }
 
@@ -47,7 +48,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         handleDeepLink(url, post: true)
     }
 
-    /// 长按桌面图标弹出的快捷项（蓝牙控车 / 蓝牙设置 / 桌面卡片）
+    /// 长按桌面图标弹出的快捷项（开锁/上锁、启动、寻车、尾门）
     func application(_ application: UIApplication,
                      performActionFor shortcutItem: UIApplicationShortcutItem,
                      completionHandler: @escaping (Bool) -> Void) {
@@ -57,9 +58,11 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     /// 快捷项 -> 网页路由。冷启动时网页还没好，先存待办，WebViewController 加载完再补跑。
     @discardableResult
     private func applyShortcut(_ item: UIApplicationShortcutItem) -> Bool {
-        let map = ["kc.quick.ble": "pair",
-                   "kc.quick.blecfg": "ble",
-                   "kc.quick.widget": "widgetcfg"]
+        let map = ["kc.quick.unlock": "cmd:unlock",
+                   "kc.quick.lock": "cmd:lock",
+                   "kc.quick.engine": "cmd:engineOn",
+                   "kc.quick.find": "cmd:find",
+                   "kc.quick.trunk": "cmd:trunk"]
         guard let route = map[item.type] else { return false }
         UserDefaults.standard.set(route, forKey: "kcPendingRoute")
         NotificationCenter.default.post(name: .kcQuickRoute, object: route)
@@ -67,7 +70,27 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     func applicationDidEnterBackground(_ application: UIApplication) {
+        // 进后台时按车的真实锁状态刷新“开锁/上锁”那一项
+        refreshQuickActions()
         KCNotify.shared.didEnterBackground()
+    }
+
+    /// iOS 长按菜单最多 4 项，所以开锁/上锁合成一项，按车当前状态自动变成该用的那个：
+    /// 车锁着 → 显示「开锁」；车开着 → 显示「上锁」。另外三项固定为启动/寻车/尾门。
+    func refreshQuickActions() {
+        let g = UserDefaults(suiteName: KCWidgetStore.group)
+        let locked = (g?.string(forKey: "locked") ?? "1") != "0"
+        let item: UIApplicationShortcutItem
+        if locked {
+            item = UIApplicationShortcutItem(type: "kc.quick.unlock", localizedTitle: "开锁",
+                                             localizedSubtitle: "车现在锁着",
+                                             icon: UIApplicationShortcutIcon(type: .confirmation))
+        } else {
+            item = UIApplicationShortcutItem(type: "kc.quick.lock", localizedTitle: "上锁",
+                                             localizedSubtitle: "车现在没锁",
+                                             icon: UIApplicationShortcutIcon(type: .prohibit))
+        }
+        UIApplication.shared.shortcutItems = [item]
     }
 
     func applicationWillEnterForeground(_ application: UIApplication) {
