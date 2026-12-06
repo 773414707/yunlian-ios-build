@@ -24,6 +24,19 @@ struct CarData {
     var skin: Int = 0
     var carMode: Int = 1
     var everSynced: Bool = false
+    var armCmd: String = ""
+    var armAt: Double = 0
+
+    /// 待确认态：安卓点第一下会把这句橙色提示顶到状态行上，第二下才真发
+    var armedTip: String? {
+        guard !armCmd.isEmpty, armAt > 0 else { return nil }
+        guard Date().timeIntervalSince1970 - armAt <= 10 else { return nil }
+        switch armCmd {
+        case "trunk": return "再点一下开尾门"
+        case "stop": return "再点一下熄火"
+        default: return "再点一下启动车辆"
+        }
+    }
 
     /// 安卓 Widgets.build 的状态优先级，照搬：
     /// 车门 → 车窗 → 尾箱 → 运行中 → 已上锁 → 未同步 → 已解锁
@@ -76,6 +89,8 @@ func loadCarData() -> CarData {
     d.carMode = cm > 0 ? cm : 1
     d.everSynced = ud.object(forKey: "locked") != nil || ud.object(forKey: "range") != nil
         || ud.object(forKey: "volt") != nil
+    d.armCmd = ud.string(forKey: "armCmd") ?? ""
+    d.armAt = ud.double(forKey: "armAt")
     return d
 }
 
@@ -176,12 +191,28 @@ struct Provider: TimelineProvider {
         completion(Entry(date: Date(), car: context.isPreview ? demo() : loadCarData()))
     }
     func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) {
-        // 卡片自己跟后台对一次车况，App 没开着状态也不会停在旧数据上
         Task {
-            await KCWNet.refreshStatus(timeout: 6)
+            // 刚点过按钮 / 正在等第二次确认：立刻按本地状态画卡片，
+            // 不能在这里等网络，否则"点了没反应"。其余情况才跟后台对一次车况。
+            let ud = UserDefaults(suiteName: kGroup)
+            let now = Date().timeIntervalSince1970
+            let armAt = ud?.double(forKey: "armAt") ?? 0
+            let tapAt = ud?.double(forKey: "tapAt") ?? 0
+            let armCmd = ud?.string(forKey: "armCmd") ?? ""
+            let armed = !armCmd.isEmpty && armAt > 0 && now - armAt <= 10
+            let justTapped = tapAt > 0 && now - tapAt <= 20
+            if !armed && !justTapped {
+                await KCWNet.refreshStatus(timeout: 6)
+            }
             let entry = Entry(date: Date(), car: loadCarData())
-            let next = Calendar.current.date(byAdding: .minute, value: 5, to: Date())
-                ?? Date().addingTimeInterval(300)
+            let next: Date
+            if armed {
+                // 待确认窗口结束后再刷一次，让橙色提示自己消失
+                next = Date(timeIntervalSince1970: armAt + 11)
+            } else {
+                next = Calendar.current.date(byAdding: .minute, value: 5, to: Date())
+                    ?? Date().addingTimeInterval(300)
+            }
             completion(Timeline(entries: [entry], policy: .after(next)))
         }
     }
@@ -254,6 +285,19 @@ struct CardView: View {
     private func link(_ c: String) -> URL { URL(string: "kongche://cmd?c=\(c)")! }
 
     private var stateColor: Color { car.stateBad ? skin.warn : skin.ok }
+    private var armColor: Color { Color(hex: 0xE2502B) }   // 安卓待确认橙红
+    private var statusText: String { car.armedTip ?? car.stateText }
+    private var statusColor: Color { car.armedTip != nil ? armColor : stateColor }
+
+    /// 哪个按钮处于"等你点第二下"的状态
+    private func isArmed(_ cmd: String) -> Bool {
+        guard car.armedTip != nil else { return false }
+        switch cmd {
+        case "trunk": return car.armCmd == "trunk"
+        case "start", "stop": return car.armCmd == "start" || car.armCmd == "stop"
+        default: return false
+        }
+    }
 
     var body: some View {
         ZStack {
@@ -322,9 +366,9 @@ struct CardView: View {
                                 .font(.system(size: 11))
                                 .foregroundColor(skin.volt)
                         }
-                        Text(car.stateText)
+                        Text(statusText)
                             .font(.system(size: 12, weight: .bold))
-                            .foregroundColor(stateColor)
+                            .foregroundColor(statusColor)
                             .lineLimit(1)
                             .minimumScaleFactor(0.7)
                     }
@@ -384,9 +428,9 @@ struct CardView: View {
             }
 
             HStack(alignment: .center, spacing: 4) {
-                Text(car.stateText)
+                Text(statusText)
                     .font(.system(size: 17, weight: .bold))
-                    .foregroundColor(stateColor)
+                    .foregroundColor(statusColor)
                     .lineLimit(1)
                     .minimumScaleFactor(0.55)
                 Spacer(minLength: 2)
@@ -419,15 +463,16 @@ struct CardView: View {
     @ViewBuilder
     private func iconButton(_ img: String, _ cmd: String) -> some View {
         if #available(iOS 17.0, *) {
+            let art = iconArt(img).modifier(ArmMark(on: isArmed(cmd), color: armColor))
             switch cmd {
             case "unlock":
-                Button(intent: KCUnlockIntent()) { iconArt(img) }.buttonStyle(.plain)
+                Button(intent: KCUnlockIntent()) { art }.buttonStyle(.plain)
             case "lock":
-                Button(intent: KCLockIntent()) { iconArt(img) }.buttonStyle(.plain)
+                Button(intent: KCLockIntent()) { art }.buttonStyle(.plain)
             case "trunk":
-                Button(intent: KCTrunkIntent()) { iconArt(img) }.buttonStyle(.plain)
+                Button(intent: KCTrunkIntent()) { art }.buttonStyle(.plain)
             default:
-                Button(intent: KCEngineIntent()) { iconArt(img) }.buttonStyle(.plain)
+                Button(intent: KCEngineIntent()) { art }.buttonStyle(.plain)
             }
         } else {
             Link(destination: link(cmd)) { iconArt(img) }
@@ -445,15 +490,16 @@ struct CardView: View {
     @ViewBuilder
     private func textButton(_ title: String, _ cmd: String) -> some View {
         if #available(iOS 17.0, *) {
+            let art = textArt(title).modifier(ArmMark(on: isArmed(cmd), color: armColor))
             switch cmd {
             case "unlock":
-                Button(intent: KCUnlockIntent()) { textArt(title) }.buttonStyle(.plain)
+                Button(intent: KCUnlockIntent()) { art }.buttonStyle(.plain)
             case "lock":
-                Button(intent: KCLockIntent()) { textArt(title) }.buttonStyle(.plain)
+                Button(intent: KCLockIntent()) { art }.buttonStyle(.plain)
             case "trunk":
-                Button(intent: KCTrunkIntent()) { textArt(title) }.buttonStyle(.plain)
+                Button(intent: KCTrunkIntent()) { art }.buttonStyle(.plain)
             default:
-                Button(intent: KCEngineIntent()) { textArt(title) }.buttonStyle(.plain)
+                Button(intent: KCEngineIntent()) { art }.buttonStyle(.plain)
             }
         } else {
             Link(destination: link(cmd)) { textArt(title) }
@@ -528,6 +574,28 @@ struct CardBackground: ViewModifier {
                     }
                 }
             )
+        }
+    }
+}
+
+/// 待确认态：按钮描红边 + 淡红底（安卓 sj97 的效果），提示"再点一下才执行"
+struct ArmMark: ViewModifier {
+    var on: Bool
+    var color: Color
+
+    func body(content: Content) -> some View {
+        if on {
+            content
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(color.opacity(0.16))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(color, lineWidth: 1.3)
+                )
+        } else {
+            content
         }
     }
 }

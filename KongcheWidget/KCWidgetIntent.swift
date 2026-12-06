@@ -129,6 +129,42 @@ enum KCWNet {
     }
 }
 
+// MARK: - 二次确认（照搬安卓：启动/熄火、尾门必须点两下）
+
+/// 安卓里点第一下不发指令，只在卡片上把提示点亮，第二下才真发。
+/// 安卓窗口是启动 3 秒 / 尾门 5 秒；iOS 每次点按钮都要冷启一次扩展、比安卓慢，
+/// 窗口收紧就会出现"第二下又被当成第一下"，所以统一放宽到 10 秒。
+enum KCWArm {
+    static let window: Double = 10
+
+    static func armed(_ cmd: String) -> Bool {
+        guard let d = KCWNet.ud() else { return false }
+        let c = d.string(forKey: "armCmd") ?? ""
+        let at = d.double(forKey: "armAt")
+        guard c == cmd, at > 0 else { return false }
+        return Date().timeIntervalSince1970 - at <= window
+    }
+
+    /// 点亮待确认：只写状态 + 重画卡片，不发任何控车指令
+    static func arm(_ cmd: String) {
+        guard let d = KCWNet.ud() else { return }
+        let now = Date().timeIntervalSince1970
+        d.set(cmd, forKey: "armCmd")
+        d.set(now, forKey: "armAt")
+        d.set(now, forKey: "tapAt")   // 刚点过：这次重画不要卡在网络请求上
+        if #available(iOSApplicationExtension 14.0, *) {
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+    }
+
+    static func clear() {
+        guard let d = KCWNet.ud() else { return }
+        d.set("", forKey: "armCmd")
+        d.set(0.0, forKey: "armAt")
+        d.set(Date().timeIntervalSince1970, forKey: "tapAt")
+    }
+}
+
 // MARK: - 按钮执行体
 
 /// 注意：这里每个按钮都是一个"无参数"的独立 Intent。
@@ -183,6 +219,7 @@ struct KCUnlockIntent: AppIntent {
     static var openAppWhenRun: Bool = false
     init() {}
     func perform() async throws -> some IntentResult {
+        KCWArm.clear()
         await KCWRun.unlock()
         return .result()
     }
@@ -194,6 +231,7 @@ struct KCLockIntent: AppIntent {
     static var openAppWhenRun: Bool = false
     init() {}
     func perform() async throws -> some IntentResult {
+        KCWArm.clear()
         await KCWRun.lock()
         return .result()
     }
@@ -205,7 +243,13 @@ struct KCTrunkIntent: AppIntent {
     static var openAppWhenRun: Bool = false
     init() {}
     func perform() async throws -> some IntentResult {
-        await KCWRun.trunk()
+        // 第一下只点亮"再点一下开尾门"，第二下才真发（跟安卓一致，防误触）
+        if KCWArm.armed("trunk") {
+            KCWArm.clear()
+            await KCWRun.trunk()
+        } else {
+            KCWArm.arm("trunk")
+        }
         return .result()
     }
 }
@@ -216,7 +260,14 @@ struct KCEngineIntent: AppIntent {
     static var openAppWhenRun: Bool = false
     init() {}
     func perform() async throws -> some IntentResult {
-        await KCWRun.engine()
+        let need = (KCWNet.ud()?.bool(forKey: "evOn") ?? false) ? "stop" : "start"
+        // 第一下只点亮"再点一下启动车辆"，第二下才真发（跟安卓一致，防误触）
+        if KCWArm.armed(need) {
+            KCWArm.clear()
+            await KCWRun.engine()
+        } else {
+            KCWArm.arm(need)
+        }
         return .result()
     }
 }
