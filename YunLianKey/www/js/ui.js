@@ -6754,43 +6754,28 @@ function esc(s) {
   function viewWidgetCfg() {
     var show = wgShow();
     var car = wgCar();
-    var carTxt = car === 1 ? '银色车模' : (car === 2 ? '应用图标' : (car === 3 ? '我的照片' : '不显示'));
-    var rows = WG_ITEMS.map(function (o) {
-      var on = show.charAt(o.i) !== '0';
-      return '<div class="frow" id="wg_' + o.k + '" style="cursor:pointer"><span class="k">' + o.t + '</span>' +
-        '<span class="v" style="color:' + (on ? '#1c9b52' : '#93a1b7') + '">' + (on ? '显示' : '隐藏') + '</span></div>';
-    }).join('');
-    var TK = [['wgPinBig','big','大卡','车况 + 控车'],['wgPinLine','line','窄条','一行状态'],
-              ['wgPinSquare','square','方块','紧凑状态'],['wgPinAc','ac','空调','温度控制'],
-              ['wgPinWnd','wnd','门窗','四门四窗'],['wgPinBatt','batt','电量','续航电瓶'],
-              ['wgPinFive','five','五键','直接控车'],['wgPinCar','car','车模','状态大字']];
-    var tiles = TK.map(function (t, ti) {
-      return '<button class="wgc-tile' + (ti === 0 ? ' sel' : '') + '" id="' + t[0] + '" data-t="' + t[1] + '" data-n="' + t[2] + '" data-d="' + t[3] + '">' +
-        '<span class="wgc-tc"><b>' + t[2] + '</b><i>' + t[3] + '</i></span></button>';
-    }).join('');
+    var carTxt = car === 1 ? '银色车模' : (car === 2 ? '应用图标' : '不显示');
     var rows2 = WG_ITEMS.map(function (o) {
       var on = show.charAt(o.i) !== '0';
       return '<div class="wgc-row" id="wg_' + o.k + '"><span class="k">' + o.t + '</span>' +
         '<i class="wgc-sw' + (on ? ' on' : '') + '"></i></div>';
     }).join('');
+    // 卡片上的车：三个选项直接铺在页面上，点一下立刻生效（不再走弹层，避免"选了没反应"）
+    var carOpts = [['1', '银色车模'], ['2', '应用图标'], ['0', '不显示']];
+    var carChips = carOpts.map(function (o) {
+      var on = String(car) === o[0];
+      return '<button class="wgc-chip' + (on ? ' sel' : '') + '" data-car="' + o[0] + '">' + o[1] + '</button>';
+    }).join('');
 
     root.innerHTML = '<div class="page"><div class="safe-top"></div>' + topbar('桌面卡片设置', '') +
-      '<div class="wgc-hero">' +
-        '<div class="wgc-hero-imgwrap"><img id="wgcHeroImg" src="images/wgc/big.png" alt=""></div>' +
-        '<div class="wgc-hero-body">' +
-          '<div class="wgc-hero-t" id="wgcHT">大卡 · 车况 + 控车</div>' +
-          '<div class="wgc-hero-d">点下面任一样式，这里立刻换成它的真实样子</div>' +
-          '<button class="wgc-pin" id="wgPinNow">把这张加到桌面</button>' +
-        '</div>' +
-      '</div>' +
-      '<div class="wgc-sec"><span>添加到桌面</span><i>选好样式，系统会弹一次确认</i></div>' +
-      '<div class="wgc-grid">' + tiles + '</div>' +
+      '<div class="wgc-sec"><span>怎么加到桌面</span></div>' +
+      '<div class="wgc-note" style="margin:0 4px">回手机桌面，长按空白处 → 左上角「+」→ 搜「云联数字钥匙」→ 选<b>小号</b>或<b>中号</b>，点「添加」。小号是方块卡，中号是大卡。</div>' +
       '<div class="wgc-sec"><span>卡片显示项</span><i>只影响桌面卡片，不动 APP</i></div>' +
       '<div class="wgc-list">' + rows2 + '</div>' +
       '<div class="wgc-sec"><span>外观</span></div>' +
       '<div class="wgc-list">' +
-        '<div class="wgc-row" id="wgCar"><span class="k">卡片上的车</span>' +
-          '<span class="wgc-val">' + carTxt + ' ›</span></div>' +
+        '<div class="wgc-row" style="flex-wrap:wrap;gap:8px"><span class="k" style="width:100%;margin-bottom:4px">卡片上的车</span>' +
+          '<div style="display:flex;gap:8px;width:100%">' + carChips + '</div></div>' +
         '<div class="wgc-row last" id="wgSkin"><span class="k">卡片皮肤</span>' +
           '<span class="wgc-val">' + WG_SKIN_NAMES[wgSkin()] + ' ›</span></div>' +
       '</div>' +
@@ -6801,41 +6786,8 @@ function esc(s) {
         '<div id="wgDiagTxt" class="wgc-diagtxt">读取中…</div>' +
       '</div>' +
       '<button class="wgc-now" id="wgNow">立即刷新卡片</button>' +
-      '<div class="wgc-note">门窗、电量、五键、车模是另外四款独立卡片，各占一格，选好后单独钉到桌面。大卡、方块、空调卡按上面的开关显示；窄条固定显示车牌、状态、续航、电压。数据取自平台车况，APP 退出后卡片仍每分钟自己更新。<br>预览图里的「我的爱车」只是样式示意，桌面上的真实卡片显示你当前登录账号的车牌。卡片上的车图建议用 1200×500 以上的横图、透明底 PNG，这样在卡片上最清楚。</div>' +
+      '<div class="wgc-note">数据取自平台车况，APP 退出后卡片仍会自己更新。<br>卡片皮肤十套与安卓一致；卡片上的车可选银色车模、应用图标或隐藏。</div>' +
       '</div>';
-
-    var wgcSel = 'big';
-    function wgcPreview(k, n, d) {
-      wgcSel = k;
-      var im = document.getElementById('wgcHeroImg');
-      if (im) im.src = 'images/wgc/' + k + '.png';
-      var ht = document.getElementById('wgcHT');
-      if (ht) ht.textContent = n + ' · ' + d;
-      [['wgPinBig', 'big'], ['wgPinLine', 'line'], ['wgPinSquare', 'square'], ['wgPinAc', 'ac'],
-       ['wgPinWnd', 'wnd'], ['wgPinBatt', 'batt'], ['wgPinFive', 'five'], ['wgPinCar', 'car']].forEach(function (pp) {
-        var el = document.getElementById(pp[0]);
-        if (!el) return;
-        el.className = 'wgc-tile' + (pp[1] === k ? ' sel' : '');
-      });
-    }
-    [['wgPinBig', 'big'], ['wgPinLine', 'line'], ['wgPinSquare', 'square'], ['wgPinAc', 'ac'],
-     ['wgPinWnd', 'wnd'], ['wgPinBatt', 'batt'], ['wgPinFive', 'five'], ['wgPinCar', 'car']].forEach(function (pp) {
-      var pe = document.getElementById(pp[0]);
-      if (!pe) return;
-      pe.addEventListener('click', function () {
-        wgcPreview(pp[1], pe.getAttribute('data-n'), pe.getAttribute('data-d'));
-      });
-    });
-    (function () {
-      var pn = document.getElementById('wgPinNow');
-      if (!pn) return;
-      pn.addEventListener('click', function () {
-        try {
-          if (window.AndroidUi && AndroidUi.pinWidget) { AndroidUi.pinWidget(wgcSel); return; }
-        } catch (e4) {}
-        try { wx.showModal({ title: '提示', content: '请在手机 App 里操作：长按桌面空白 → 小组件 → 云联数字钥匙', showCancel: false }); } catch (e5) {}
-      });
-    })();
 
     WG_ITEMS.forEach(function (o) {
       var el = document.getElementById('wg_' + o.k);
@@ -6849,27 +6801,13 @@ function esc(s) {
         viewWidgetCfg();
       });
     });
-    var cr = document.getElementById('wgCar');
-    if (cr) cr.addEventListener('click', function () {
-      pickSheet('卡片上的车', [
-        { v: '1', t: '银色车模' }, { v: '2', t: '应用图标' },
-        { v: '3', t: '我的照片（从相册选）', d: '建议横图 1200×500 以上、透明底 PNG；卡片上实际显示约 130×72 dp' },
-        { v: '0', t: '不显示' }
-      ], wgCar() === 1 ? 0 : (wgCar() === 2 ? 1 : (wgCar() === 3 ? 2 : 3)), function (o) {
-        cfgSet('kc_wg_car', o.v);
+    Array.prototype.forEach.call(root.querySelectorAll('.wgc-chip'), function (b) {
+      b.addEventListener('click', function () {
+        var v = b.getAttribute('data-car');
+        cfgSet('kc_wg_car', v);
         wgApply();
-        if (o.v === '3') {
-          var opened = false;
-          try {
-            if (window.KCNotify && KCNotify.pickCarPhoto) { KCNotify.pickCarPhoto(); opened = true; }
-          } catch (e) { opened = false; }
-          if (!opened) {
-            try { location.href = 'kongche://pick-photo'; } catch (e2) {
-              wx.showToast({ title: '这个版本不能选图', icon: 'none' });
-            }
-          }
-        }
         viewWidgetCfg();
+        try { wx.showToast({ title: v === '1' ? '已换成车模' : (v === '2' ? '已换成应用图标' : '已隐藏'), icon: 'none' }); } catch (e0) {}
       });
     });
     var sk = document.getElementById('wgSkin');
