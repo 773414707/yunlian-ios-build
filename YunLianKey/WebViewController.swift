@@ -147,6 +147,10 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     (function(){
       if (window.AndroidBle) return;
       window.AndroidBle = {
+        // iOS 壳没有原生的 YZ / 配对表 / 蓝牙总开关通道，
+        // 这里如实告诉网页，别让 bundle.js 误判成“原生接管”后整条链路报错
+        yzSupported: false,
+        platform: 'ios',
         call: function(action, arg, cb){
           try {
             window.webkit.messageHandlers.kcBle.postMessage({

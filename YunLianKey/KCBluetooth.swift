@@ -72,7 +72,9 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             if c.state != .poweredOn { fail(cb, "手机蓝牙没开"); return }
             stopScan()
             found.removeAll()
-            c.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+            // 车机广播很稀、且连着时会停广播，必须允许重复上报，网页才不用等下一轮
+            let dup = (arg["allowDuplicatesKey"] as? Bool) ?? true
+            c.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: dup])
             ok(cb, [:])
 
         case "stopScan":

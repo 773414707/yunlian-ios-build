@@ -1,15 +1,8 @@
 name: Upload to App Store Connect (build only, no release)
 
 on:
+  # 只在手动点的时候才上传，避免平时改代码顺手推个构建上去
   workflow_dispatch:
-  push:
-    branches: [ main ]
-    paths:
-      - ".github/workflows/ios-upload-store.yml"
-      - "project.yml"
-      - "ExportStoreOptions.plist"
-      - "YunLianKey/**"
-      - "KongcheWidget/**"
 
 jobs:
   upload:

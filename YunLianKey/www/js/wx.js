@@ -6,6 +6,23 @@
   var WAIT = {};
   var SEQ = 0;
 
+  /* 跑在哪个壳里：iOS 的 WKWebView 与安卓 APK 共用这套网页，
+     平台必须如实上报，否则 bundle.js 会按安卓去走“MAC 直连 / 系统配对 / 配对表”，
+     iOS 上这三样都不存在，蓝牙一连就废。 */
+  var IS_IOS = (function () {
+    try {
+      var ua = String(navigator.userAgent || '');
+      if (/iPad|iPhone|iPod/.test(ua)) return true;
+      if (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) return true;
+    } catch (e) {}
+    return false;
+  })();
+
+  /* 原生 YZ 通道（yzStart/yzCmd/yzExec…）只有安卓壳实现。
+     iOS 壳没有这些 action，挂出来会被 connect() 当成“原生接管”，
+     直接报“未知操作 yzStart”，整条蓝牙链路连不上。 */
+  var NATIVE_YZ = !(IS_IOS || (window.AndroidBle && window.AndroidBle.yzSupported === false));
+
   /* iOS 原生 HTTP 桥：WKWebView 里 file:// 页面直接请求 https 会被跨域拦，
      这里交给 Swift 用 URLSession 去请求，结果再回填给 JS。 */
   var IOS_SEQ = 0;
@@ -67,12 +84,18 @@
   /** 系统蓝牙配对（原厂 303457 之后由手机发起配对） */
   window.__bondDevice = function (deviceId, pin) { return ble('bond', { deviceId: deviceId, pin: pin || '' }); };
   window.__bondState = function (deviceId) { return ble('bondState', { deviceId: deviceId }); };
-  /** 系统蓝牙里已配对的设备列表（判断车机有没有真的落进系统层） */
-  window.__bondedList = function () { return ble('bondedList', {}); };
+  /** 系统蓝牙里已配对的设备列表（判断车机有没有真的落进系统层）
+      iOS 没有这个概念（BLE 不落系统配对表），给个空表兜底，别让调用方拿到 reject */
+  window.__bondedList = NATIVE_YZ
+    ? function () { return ble('bondedList', {}); }
+    : function () { return Promise.resolve({ list: [] }); };
   /** 蓝牙总开关落到原生（原生那层以前看不见这个开关，关了还在后台重连） */
-  window.__btSwitch = function (on) { return ble('btSwitch', { on: !!on }); };
+  window.__btSwitch = NATIVE_YZ
+    ? function (on) { return ble('btSwitch', { on: !!on }); }
+    : function () { return Promise.resolve({ ok: true }); };
   window.__unpairDevice = function (deviceId) { return ble('unpair', { deviceId: deviceId }); };
   /** 原生 YZ 通道：连上→发现服务→开通知→写 CCCD→立刻发首帧→每 4s 重发（照原厂 BleYZ01 时序） */
+  if (NATIVE_YZ) {
   window.__yzStart = function (o) { return ble('yzStart', o); };
   window.__yzState = function () { return ble('yzState', {}); };
   window.__yzWrite = function (hex) { return ble('yzWrite', { hex: hex }); };
@@ -89,6 +112,7 @@
   /** 34 保活开关（原生空闲 8 秒自动补 34，读 RSSI 给 PKE 判距离） */
   window.__yzKeep = function (on) { return ble('yzKeep', { on: on !== false }); };
   window.__onBleEvent = on;
+  }
   window.__openBtSettings = function () { return ble('openBtSettings', {}); };
   window.__openLocationSettings = function () { return ble('openLocationSettings', {}); };
   window.__openAppSettings = function () { return ble('openAppSettings', {}); };
@@ -233,10 +257,10 @@
     // 系统信息
     getSystemInfoSync: function () {
       return {
-        platform: 'android',
-        system: 'Android',
-        brand: 'Android',
-        model: 'APK',
+        platform: IS_IOS ? 'ios' : 'android',
+        system: IS_IOS ? 'iOS' : 'Android',
+        brand: IS_IOS ? 'Apple' : 'Android',
+        model: IS_IOS ? 'iPhone' : 'APK',
         windowWidth: window.innerWidth,
         windowHeight: window.innerHeight,
         screenWidth: window.innerWidth,
@@ -246,7 +270,7 @@
         safeArea: { top: 0, bottom: 0 }
       };
     },
-    getDeviceInfo: function () { return { platform: 'android', system: 'Android', model: 'APK' }; },
+    getDeviceInfo: function () { return { platform: IS_IOS ? 'ios' : 'android', system: IS_IOS ? 'iOS' : 'Android', model: IS_IOS ? 'iPhone' : 'APK' }; },
     getWindowInfo: function () {
       return { windowWidth: window.innerWidth, windowHeight: window.innerHeight, statusBarHeight: 0 };
     },
@@ -345,7 +369,7 @@
         .catch(function () { o.fail && o.fail({ errMsg: '蓝牙不可用' }); });
     },
     startBluetoothDevicesDiscovery: function (o) {
-      ble('startScan', { allowDuplicatesKey: false }).then(function () { o.success && o.success({}); })
+      ble('startScan', { allowDuplicatesKey: true }).then(function () { o.success && o.success({}); })
         .catch(function (e) { o.fail && o.fail({ errMsg: e.message || '扫描失败' }); });
     },
     stopBluetoothDevicesDiscovery: function (o) {
