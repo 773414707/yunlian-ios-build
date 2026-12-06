@@ -2,14 +2,14 @@ name: YunLianKey
 options:
   bundleIdPrefix: com.kongche
   deploymentTarget:
-    iOS: "15.0"
+    iOS: "16.0"
   createIntermediateGroups: true
   generateEmptyDirectories: true
 
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
     ENABLE_BITCODE: NO
     ONLY_ACTIVE_ARCH: NO
 
@@ -17,7 +17,7 @@ targets:
   YunLianKey:
     type: application
     platform: iOS
-    deploymentTarget: "15.0"
+    deploymentTarget: "16.0"
     sources:
       - path: YunLianKey
         excludes:

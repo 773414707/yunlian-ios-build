@@ -39,7 +39,7 @@ enum KCWNet {
     }
 
     /// 发一条指令；成功返回 true
-    static func send(code: String, body: [String: Any], timeout: TimeInterval = 18) -> Bool {
+    static func send(code: String, body: [String: Any], timeout: TimeInterval = 12) -> Bool {
         guard let d = ud() else { return false }
         let ssk = d.string(forKey: "ssk") ?? ""
         let uid = d.string(forKey: "uid") ?? "00000000"
