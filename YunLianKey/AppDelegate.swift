@@ -128,7 +128,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     private func leaveApp() {
         // 记一笔“这一趟静默控车结束了”，下次用户真正打开 App 时才把界面还回来
         UserDefaults.standard.set(true, forKey: "kcQuickDone")
-        let sel = NSSelectorFromString("suspend")
+        // 用 ObjC selector 字面量：字符串会真进二进制，避免被 Swift 小字符串优化掉
+        let sel = Selector(("suspend"))
         if UIApplication.shared.responds(to: sel) {
             UIApplication.shared.perform(sel)
         }
