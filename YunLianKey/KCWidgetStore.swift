@@ -62,29 +62,28 @@ enum KCWidgetStore {
             .appendingPathComponent("custom_car.png")
     }
 
-    private static func scaled(_ img: UIImage, maxSide: CGFloat) -> UIImage? {
-        let longSide = max(img.size.width, img.size.height, 1)
-        let scale = min(1, maxSide / longSide)
-        let size = CGSize(width: max(1, img.size.width * scale), height: max(1, img.size.height * scale))
+    /// 把任意比例的照片摆到固定 1200×500 的透明画布上（安卓卡片就是按这个尺寸做的）。
+    /// 不这么做的话，竖拍/方图进卡片会被压成一条细缝，看着就像"没换成功"。
+    private static func fitCanvas(_ img: UIImage, canvas: CGSize) -> UIImage? {
         var out: UIImage? = nil
         autoreleasepool {
-            let r = UIGraphicsImageRenderer(size: size)
-            out = r.image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
+            let fmt = UIGraphicsImageRendererFormat.default()
+            fmt.opaque = false
+            fmt.scale = 1
+            let r = UIGraphicsImageRenderer(size: canvas, format: fmt)
+            out = r.image { _ in
+                let iw = max(img.size.width, 1)
+                let ih = max(img.size.height, 1)
+                let sc = min(canvas.width / iw, canvas.height / ih)
+                let w = iw * sc
+                let h = ih * sc
+                img.draw(in: CGRect(x: (canvas.width - w) / 2, y: (canvas.height - h) / 2, width: w, height: h))
+            }
         }
         return out
     }
 
-    /// 是否真有透明通道：抠图车模走 PNG，普通照片走 JPEG（体积小一个量级，
-    /// 小组件里解码也不会因为图太大被系统掐掉）
-    private static func hasAlpha(_ img: UIImage) -> Bool {
-        guard let cg = img.cgImage else { return false }
-        switch cg.alphaInfo {
-        case .first, .last, .premultipliedFirst, .premultipliedLast, .alphaOnly: return true
-        default: return false
-        }
-    }
-
-    /// 把相册选的图缩放后存进共享容器 + 再存一份小图到共享偏好，
+    /// 把选中的图规范化后存两处：容器文件 + 共享偏好小图；
     /// 卡片哪条路能读到就用哪条；并把车模切到"我的车模"（carMode = 3）
     @discardableResult
     static func saveCarPhoto(_ img: UIImage) -> Bool {
@@ -92,21 +91,17 @@ enum KCWidgetStore {
         var full: UIImage? = nil
         var thumb: UIImage? = nil
         autoreleasepool {
-            full = scaled(img, maxSide: 900)
-            thumb = scaled(img, maxSide: 600)
+            full = fitCanvas(img, canvas: CGSize(width: 1200, height: 500))
+            thumb = fitCanvas(img, canvas: CGSize(width: 600, height: 250))
         }
-        guard let f = full, let t = thumb else { return false }
-        let alpha = hasAlpha(f)
-        let fullData = alpha ? f.pngData() : f.jpegData(compressionQuality: 0.92)
-        guard let d1 = fullData else { return false }
+        guard let f = full, let t = thumb,
+              let d1 = f.pngData(), let d2 = t.pngData() else { return false }
         do {
             try d1.write(to: url, options: .atomic)
         } catch {
             return false
         }
-        // 第二份：小图直接进共享偏好，绕开"扩展读不到容器文件"的情况
-        let tData = alpha ? t.pngData() : t.jpegData(compressionQuality: 0.9)
-        if let d2 = tData { shared()?.set(d2, forKey: "carPhotoThumb") }
+        shared()?.set(d2, forKey: "carPhotoThumb")
         let ok = FileManager.default.fileExists(atPath: url.path)
         if ok {
             shared()?.set(3, forKey: "carMode")
@@ -126,10 +121,16 @@ enum KCWidgetStore {
         return FileManager.default.fileExists(atPath: url.path)
     }
 
+    private static var lastReloadAt: TimeInterval = 0
+
+    /// 统一个刷新入口，2 秒内重复请求只发一次：iOS 的卡片刷新有配额，喊多了会被限流，
+    /// 表现就是"换了几张图，后面几张卡片不动"。
     private static func reload() {
         if #available(iOS 14.0, *) {
+            let now = Date().timeIntervalSince1970
+            if now - lastReloadAt < 2 { return }
+            lastReloadAt = now
             WidgetCenter.shared.reloadTimelines(ofKind: "KongcheWidget")
-            WidgetCenter.shared.reloadAllTimelines()
         }
     }
 }
