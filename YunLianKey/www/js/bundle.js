@@ -4572,6 +4572,7 @@ try { bindNotify(); } catch (e0) {
 
 module.exports = {
   setKey,
+  pkePlainWrite,
   autoPin,
   setCarKey,
   targetDevice,
