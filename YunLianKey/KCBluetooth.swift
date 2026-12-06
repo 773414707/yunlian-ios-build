@@ -425,7 +425,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
 
     // MARK: - 给原生页面用（PKE 设置页，不经过网页）
 
-    var isConnected: Bool { conn?.state == .connected ?? false }
+    var isConnected: Bool { (conn?.state ?? .disconnected) == .connected }
     var connectedName: String { conn?.name ?? conn?.identifier.uuidString.uppercased() ?? "" }
 
     private var pendingRssiNative: [(Int?) -> Void] = []
