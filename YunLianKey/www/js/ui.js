@@ -5321,8 +5321,10 @@ function esc(s) {
       try { p = window.KCBle.exec303('303461', keys); } catch (e2) { p = Promise.reject(e2); }
       return Promise.resolve(p).catch(function (e3) {
         // 网页层“通道就绪”的门禁会误判；直接让原生发一次，由原生看 gatt 真实状态
-        if (!window.__yzExec) throw e3;
-        return window.__yzExec('303461', keys);
+        if (window.__yzExec) return window.__yzExec('303461', keys);
+        // 苹果壳没有原生 yzExec：用通用 BLE 自己组 FF00 明文帧发（原厂日志口径）
+        if (window.KCBle && window.KCBle.pkePlainWrite) return window.KCBle.pkePlainWrite(keys);
+        throw e3;
       });
     };
     // 原厂对 10/11 这类帧也是“没回就换个序号再发”（日志里连续发了 4 次），这里最多补 2 次
@@ -5488,8 +5490,10 @@ function esc(s) {
       try { if (window.__ble) window.__ble('pkeset', { on: want, unlock: pkeDb(cfg('kc_pke_un', '70')),
         sens: pkeSens(cfg('kc_pke_lk', '8')), dis: pkeDevBase() }); } catch (e) {}
       say(want === '1' ? '正在下发“打开无钥匙进入”到车机…' : '正在下发“关闭无钥匙进入”到车机…');
-      pkePush().then(function () {
-        say(want === '1' ? '已下发：车机侧无钥匙进入已打开' : '已下发：车机侧无钥匙进入已关闭');
+      pkePush().then(function (r) {
+        var noAck = !!(r && r.ack === false);
+        say((want === '1' ? '已发到车机：无钥匙进入已打开' : '已发到车机：无钥匙进入已关闭') +
+            (noAck ? '（车机没回确认，有的固件是静默执行）' : ''), false);
       }).catch(function (e) {
         say('没发到车机（' + msgOf(e) + '），已只存手机本地', true);
       });
@@ -5532,7 +5536,11 @@ function esc(s) {
           try { if (window.__ble) window.__ble('pkeset', { on: cfg('kc_pke', '0') === '1' ? '1' : '0',
             unlock: pkeDb(cfg('kc_pke_un', '70')), sens: v, dis: pkeDevBase() }); } catch (e) {}
           say('正在下发：关锁灵敏度 ' + sensText(v) + '…');
-          pkePush().then(function () { say('已生效：关锁灵敏度 ' + sensText(v) + '，走开几步试试会不会自己锁'); })
+          pkePush().then(function (r3) {
+            var na3 = !!(r3 && r3.ack === false);
+            say('已发到车机：关锁灵敏度 ' + sensText(v) + '，走开几步试试会不会自己锁' +
+                (na3 ? '（车机没回确认）' : ''));
+          })
             .catch(function (e2) { say('没发到车机（' + msgOf(e2) + '），已只存手机本地', true); });
         }
       });
@@ -5579,9 +5587,11 @@ function esc(s) {
         unlock: -unV, sens: sensV, dis: pkeDevBase() }); } catch (e) {}
       var uv2 = document.getElementById('pkUnV'); if (uv2) uv2.textContent = String(unV); pk2UnDots(unV); pk2SensDots(sensV);
       say('正在下发：开锁信号强度 ' + unV + '、关锁灵敏度 ' + sensV + '…');
-      pkePush().then(function () {
+      pkePush().then(function (r2) {
         cfgSet('kc_pke_dev', '1');
-        say('已生效：开锁信号强度 ' + unV + '，关锁灵敏度 ' + sensV);
+        var na = !!(r2 && r2.ack === false);
+        say('已发到车机：开锁信号强度 ' + unV + '，关锁灵敏度 ' + sensV +
+            (na ? '（车机没回确认，有的固件静默执行）' : ''));
       }).catch(function (e4) {
         say('没发到车机（' + msgOf(e4) + '），已只存手机本地', true);
       });

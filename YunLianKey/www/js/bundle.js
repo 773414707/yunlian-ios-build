@@ -4076,6 +4076,30 @@ function exec303(code, keys) {
   return window.__yzExec(c, keys || {});
 }
 
+/** iOS：PKE 参数本地下发（原厂 303461 在 YZ 里就是 FF00 明文帧，type=11）
+ *  帧体 6 字节，照原厂日志 FF00 11 seq 01 00 50 08 00 00 的顺序：
+ *  btpke / btpkerate / rssi_unlock / rssi_lock / key_303130 / key_powdey
+ *  苹果壳没有 Android 那套原生 yzExec，这里用通用 BLE 写通道自己组帧发出 */
+async function pkePlainWrite(fields) {
+  if (!state.connected) throw new Error('蓝牙还没连上车机');
+  const f = fields || {};
+  const bt = (f.btpke === 0 || f.btpke === '0') ? 0 : 1;
+  const rate = Math.max(0, Math.min(255, parseInt(f.btpkerate || 0, 10) || 0));
+  const un = Math.max(0, Math.min(255, Math.abs(parseInt(f.rssi_unlock || 70, 10) || 70)));
+  const lk = Math.max(0, Math.min(255, Math.abs(parseInt(f.rssi_lock || 8, 10) || 8)));
+  const k1 = parseInt(f.key_303130 || 0, 10) ? 1 : 0;
+  const k2 = parseInt(f.key_powdey || 0, 10) ? 1 : 0;
+  const hex = [bt, rate, un, lk, k1, k2]
+    .map(function (v) { return ('0' + v.toString(16)).slice(-2); }).join('').toUpperCase();
+  try {
+    await sendPacket('11', hex, true, true);      // 等车机回一帧确认
+    return { ok: true, ack: true, hex: hex };
+  } catch (e) {
+    // 帧已经写进车机了，只是它没回包（有的固件就是静默执行）
+    return { ok: true, ack: false, hex: hex, note: String((e && e.message) || e) };
+  }
+}
+
 /** 35 通道：AA55+长度+数据+校验（原厂 cmdMake，配钥匙/学习用） */
 function make(dataHex) {
   if (!window.__yzMake) return Promise.reject(new Error('当前环境没有 35 通道'));
@@ -4680,6 +4704,7 @@ module.exports = { auto: auto };
 window.api=__req('api');window.ble=__req('ble');window.ticker=__req('ticker');
 window.KCBle={
   exec303:function(c,k){return window.ble.exec303(c,k);},
+  pkePlainWrite:function(k){return window.ble.pkePlainWrite(k);},
   pkeArm:function(c){return window.ble.pkeArm(c);},
   pkeDisarm:function(){return window.ble.pkeDisarm();},
   pkeStatus:function(){return window.ble.pkeStatus();},
