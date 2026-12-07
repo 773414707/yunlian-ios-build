@@ -354,6 +354,10 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         peripheral.delegate = self
         event("state", ["deviceId": connId, "connected": true])
         UserDefaults.standard.set(connId, forKey: "kc_ble_last")
+        // 连着一次就记下来（名字/地址/时间），断了以后还能从这里重连，安卓就是这个行为
+        UserDefaults.standard.set(connId, forKey: "kc_ble_last_id")
+        UserDefaults.standard.set(peripheral.name ?? "", forKey: "kc_ble_last_name")
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "kc_ble_last_at")
         for c in waitConnect { ok(c, [:]) }
         waitConnect.removeAll()
         if let d = nativeWait { nativeWait = nil; d(nil) }
@@ -497,6 +501,30 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     }
 
     func disconnectNative() { closeConn() }
+
+    /// 上次连过的车机（断开后仍留在本机，重进页面能直接重连）
+    var lastLinkedId: String {
+        let ud = UserDefaults.standard
+        let v = ud.string(forKey: "kc_ble_last_id") ?? ""
+        return v.isEmpty ? (ud.string(forKey: "kc_ble_last") ?? "") : v
+    }
+
+    var lastLinkedName: String {
+        return UserDefaults.standard.string(forKey: "kc_ble_last_name") ?? ""
+    }
+
+    var lastLinkedAt: Date? {
+        let t = UserDefaults.standard.double(forKey: "kc_ble_last_at")
+        return t > 0 ? Date(timeIntervalSince1970: t) : nil
+    }
+
+    func forgetLastLink() {
+        let ud = UserDefaults.standard
+        ud.removeObject(forKey: "kc_ble_last_id")
+        ud.removeObject(forKey: "kc_ble_last")
+        ud.removeObject(forKey: "kc_ble_last_name")
+        ud.removeObject(forKey: "kc_ble_last_at")
+    }
 
     func runJS(_ js: String) { eval(js) }
 

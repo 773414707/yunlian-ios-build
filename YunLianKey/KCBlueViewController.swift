@@ -22,6 +22,10 @@ final class KCBlueViewController: UIViewController {
     private var lastKey = ""
     private var connecting = false
     private var tickCount = 0
+    private var shownCount = 0
+    private var lastCard: UIControl?
+    private var lastTitle: UILabel?
+    private var lastSub: UILabel?
 
     private let blue = UIColor(red: 0.10, green: 0.43, blue: 0.85, alpha: 1)
     private let gray = UIColor(red: 0.58, green: 0.66, blue: 0.75, alpha: 1)
@@ -37,6 +41,12 @@ final class KCBlueViewController: UIViewController {
         if let e = e { stSub.text = e; stSub.textColor = UIColor(red: 0.75, green: 0.18, blue: 0.16, alpha: 1) }
         timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             self?.tick()
+        }
+        // 像安卓那样：进页面先扫，3 秒还没看到车机、本机又记着上次那台，就直接重连
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+            guard let s = self, !s.connecting, !KCBluetooth.shared.isConnected, s.shownCount == 0 else { return }
+            let id = KCBluetooth.shared.lastLinkedId
+            if !id.isEmpty { s.connect(id: id, name: KCBluetooth.shared.lastLinkedName) }
         }
     }
 
@@ -147,6 +157,44 @@ final class KCBlueViewController: UIViewController {
         disBtn.layer.cornerRadius = 12
         disBtn.addTarget(self, action: #selector(disTap), for: .touchUpInside)
         disBtn.heightAnchor.constraint(equalToConstant: 48).isActive = true
+        // 上次连过的车机：断开后本机还留着，点一下就能重连（安卓就是这个行为）
+        let lc = UIControl()
+        lc.backgroundColor = .white
+        lc.layer.cornerRadius = 14
+        lc.heightAnchor.constraint(equalToConstant: 64).isActive = true
+        lc.isHidden = true
+        let lt = UILabel()
+        lt.font = .systemFont(ofSize: 15, weight: .medium)
+        lt.textColor = UIColor(white: 0.12, alpha: 1)
+        lt.translatesAutoresizingMaskIntoConstraints = false
+        lc.addSubview(lt)
+        let ls = UILabel()
+        ls.text = "点一下重新连上"
+        ls.font = .systemFont(ofSize: 12)
+        ls.textColor = gray
+        ls.translatesAutoresizingMaskIntoConstraints = false
+        lc.addSubview(ls)
+        let lch = UILabel()
+        lch.text = "›"
+        lch.font = .systemFont(ofSize: 16)
+        lch.textColor = UIColor(red: 0.72, green: 0.77, blue: 0.84, alpha: 1)
+        lch.translatesAutoresizingMaskIntoConstraints = false
+        lc.addSubview(lch)
+        NSLayoutConstraint.activate([
+            lt.leadingAnchor.constraint(equalTo: lc.leadingAnchor, constant: 16),
+            lt.topAnchor.constraint(equalTo: lc.topAnchor, constant: 12),
+            lt.trailingAnchor.constraint(lessThanOrEqualTo: lch.leadingAnchor, constant: -10),
+            ls.leadingAnchor.constraint(equalTo: lt.leadingAnchor),
+            ls.topAnchor.constraint(equalTo: lt.bottomAnchor, constant: 3),
+            lch.trailingAnchor.constraint(equalTo: lc.trailingAnchor, constant: -14),
+            lch.centerYAnchor.constraint(equalTo: lc.centerYAnchor)
+        ])
+        lc.addTarget(self, action: #selector(lastTap), for: .touchUpInside)
+        lastCard = lc
+        lastTitle = lt
+        lastSub = ls
+        content.addArrangedSubview(lc)
+
         disBtn.isHidden = true
         content.addArrangedSubview(disBtn)
 
@@ -247,8 +295,16 @@ final class KCBlueViewController: UIViewController {
             listBox.addArrangedSubview(deviceRow(id: id, name: name, rssi: rssi, last: shown > 0 ? false : true))
             shown += 1
         }
+        shownCount = shown
         emptyLabel.isHidden = shown != 0
         listBox.isHidden = shown == 0
+        // 一台都没扫到、又没连着：把上次连过的那台摆出来给人点
+        let lid = KCBluetooth.shared.lastLinkedId
+        let lnm = KCBluetooth.shared.lastLinkedName
+        let connectable = !lid.isEmpty && !KCBluetooth.shared.isConnected
+        lastCard?.isHidden = !(shown == 0 && connectable)
+        lastTitle?.text = lnm.isEmpty ? "上次连过的车机" : "上次连过：" + lnm
+        lastSub?.text = "地址 …" + String(lid.suffix(8)) + "（断开后仍留在本机）"
     }
 
     private func deviceRow(id: String, name: String, rssi: Int, last: Bool) -> UIView {
@@ -356,9 +412,20 @@ final class KCBlueViewController: UIViewController {
 
     // MARK: - 动作
 
+    @objc private func lastTap() {
+        guard !connecting else { return }
+        let id = KCBluetooth.shared.lastLinkedId
+        guard !id.isEmpty else { return }
+        connect(id: id, name: KCBluetooth.shared.lastLinkedName)
+    }
+
     @objc private func rowTap(_ sender: UIControl) {
         guard !connecting, let id = sender.accessibilityIdentifier else { return }
         let name = ((sender.subviews.first as? UILabel)?.text) ?? ""
+        connect(id: id, name: name)
+    }
+
+    private func connect(id: String, name: String) {
         connecting = true
         KCBluetooth.shared.stopScanNative()
         stMain.text = "正在连接…"
