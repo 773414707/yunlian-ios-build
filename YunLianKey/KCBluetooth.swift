@@ -383,14 +383,13 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         }
         if pkeWatchOn {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
-                guard let s = self, s.isConnected, s.pkeWatchOn, s.pkeLocked else { return }
-                if let last = s.pkeLastAct, Date().timeIntervalSince(last) < 8 { return }
+                guard let s = self, s.isConnected, s.pkeWatchOn else { return }
+                if Date().timeIntervalSince(s.pkeUnlockCool) < 12 { return }
                 s.readRSSINative { r in
                     guard let v = r, let s2 = self else { return }
                     let dbm = Double(v)
                     guard dbm >= s2.pkeUnlockDbm else { return }
-                    s2.pkeLocked = false
-                    s2.pkeLastAct = Date()
+                    s2.pkeUnlockCool = Date()
                     s2.pkeLog?("连上了 \(v) dBm → 直接开锁（安卓同款行为）")
                     s2.pkeFire(true)
                 }
@@ -677,6 +676,8 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     private var pkeNearSince: Date?
     private var pkeFarSince: Date?
     private var pkeLastAct: Date?
+    private var pkeUnlockCool = Date(timeIntervalSince1970: 0)
+    private var pkeLockCool = Date(timeIntervalSince1970: 0)
     /// 自动感应的动作日志（PKE 页直接显示，用户能看到到底有没有触发）
     var pkeLog: ((String) -> Void)?
     var pkeWatchOn: Bool { pkeWatchTimer != nil }
@@ -731,33 +732,33 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
 
     private func pkeDecide(_ rssi: Double) {
         let now = Date()
-        if let last = pkeLastAct, now.timeIntervalSince(last) < 8 { return }
-        if pkeLocked {
-            if rssi >= pkeUnlockDbm {
-                if pkeNearSince == nil { pkeNearSince = now }
-                if let t0 = pkeNearSince, now.timeIntervalSince(t0) >= 1.2 {
-                    pkeLocked = false
-                    pkeLastAct = now
-                    pkeLog?("走近 \(Int(rssi)) dBm → 下发开锁（走加密控车通道，和按钮同一条）")
-                    pkeFire(true)
-                    pkeNearSince = nil
-                }
-            } else {
+        // 不再拿内存里的“已锁/已开”当依据：那个状态一旦和车上不一样，后面就再也不发了
+        // （用户实测：站在车边 -57 dBm，App 认为已经开过，于是一直不动）。
+        // 开锁、上锁本身是幂等的，只按距离 + 冷却时间决定要不要再发一次。
+        if rssi >= pkeUnlockDbm {
+            if pkeNearSince == nil { pkeNearSince = now }
+            if let t0 = pkeNearSince, now.timeIntervalSince(t0) >= 1.2,
+               now.timeIntervalSince(pkeUnlockCool) >= 12 {
                 pkeNearSince = nil
+                pkeUnlockCool = now
+                pkeLog?("走近 \(Int(rssi)) dBm → 下发开锁")
+                pkeFire(true)
             }
         } else {
-            if rssi <= pkeLockDbm {
-                if pkeFarSince == nil { pkeFarSince = now }
-                if let t0 = pkeFarSince, now.timeIntervalSince(t0) >= 4.0 {
-                    pkeLocked = true
-                    pkeLastAct = now
-                    pkeLog?("走远 \(Int(rssi)) dBm → 下发上锁（走加密控车通道）")
-                    pkeFire(false)
-                    pkeFarSince = nil
-                }
-            } else {
+            pkeNearSince = nil
+        }
+
+        if rssi <= pkeLockDbm {
+            if pkeFarSince == nil { pkeFarSince = now }
+            if let t0 = pkeFarSince, now.timeIntervalSince(t0) >= 4.0,
+               now.timeIntervalSince(pkeLockCool) >= 12 {
                 pkeFarSince = nil
+                pkeLockCool = now
+                pkeLog?("走远 \(Int(rssi)) dBm → 下发上锁")
+                pkeFire(false)
             }
+        } else {
+            pkeFarSince = nil
         }
     }
 

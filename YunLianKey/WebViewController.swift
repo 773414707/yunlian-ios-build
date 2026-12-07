@@ -329,16 +329,26 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
       }, 3000);
       function rp(t){ try { if (window.AndroidUi && window.AndroidUi.pkeReport) window.AndroidUi.pkeReport(t); } catch (e) {} }
       window.__kcPkeAct = function(unlock){
-        try {
-          var fn = unlock ? 'unlock' : 'lock';
+        var fn = unlock ? 'unlock' : 'lock';
+        function fire(){
           if (!window.ble || !window.ble[fn]) { rp('控车通道没就绪'); return false; }
-          var p = window.ble[fn]();
-          Promise.resolve(p).then(
-            function(){ rp((unlock ? '开锁' : '上锁') + '已送达（车机回包）'); },
-            function(e){ rp((unlock ? '开锁' : '上锁') + '没送达：' + ((e && e.message) || e)); }
-          );
+          try {
+            var p = window.ble[fn]();
+            Promise.resolve(p).then(
+              function(){ rp((unlock ? '开锁' : '上锁') + '已送达（车机回包）'); },
+              function(e){ rp((unlock ? '开锁' : '上锁') + '没送达：' + ((e && e.message) || e)); }
+            );
+            return true;
+          } catch (e2) { rp('调用失败：' + ((e2 && e2.message) || e2)); return false; }
+        }
+        var st = (window.ble && window.ble.state) ? window.ble.state : {};
+        if (!st || st.connected !== true) {
+          rp('网页这边还没连上车机，先补一次连接');
+          try { if (window.__kcNativeLinked) window.__kcNativeLinked(); } catch (e0) {}
+          setTimeout(fire, 2600);
           return true;
-        } catch (e2) { rp('调用失败：' + ((e2 && e2.message) || e2)); return false; }
+        }
+        return fire();
       };
     })();
     """
