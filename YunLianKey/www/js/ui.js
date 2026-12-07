@@ -2045,6 +2045,13 @@ function esc(s) {
     if (realLocked === null && /已锁|上锁/.test(sTxt)) realLocked = true;
     var wndAny = cl.wndLF || cl.wndRF || cl.wndLB || cl.wndRB || cl.wndTop || cl.wndGeneric;
     var engOn = (bleFresh && bits.eng !== undefined) ? (bits.eng === '1') : (on1(live.eng) || !!(bits && bits.eng === '1'));
+    // 给原生自动感应用：车着着/在走的时候，手机在车里信号本身就忽强忽弱，
+    // 这一段必须冻结 PKE，否则会在行驶中来回锁车开锁
+    try {
+      var spdNow = (d && d.speed !== undefined && d.speed !== null) ? Number(d.speed) : -1;
+      window.__kcMoving = (engOn === true) || (spvValid(spdNow) && spdNow >= 3);
+    } catch (eMv) {}
+    function spvValid(v) { return typeof v === 'number' && !isNaN(v); }
   // 洗车模式：车机那位（urole 0x052）经常回不来，操作事实以本机记录为准，
   // 车机明确回了“开”就顺便把本机记录补成开，避免重装后显示错。
     var engNow = engOn;

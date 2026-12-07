@@ -721,6 +721,10 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     private var pkeLocked = true
     /// 人走远时连接已断、帧发不出去：记一笔，等它重新回到范围立刻补发上锁
     private var pendingLock = false
+    /// 车在行驶/发动机启动时冻结自动感应（手机在车内信号忽强忽弱，会来回乱锁）
+    private var carMoving = false
+    private var carMoveTimer: Timer?
+    private var pkePausedLogged = false
     private var pkeNearSince: Date?
     private var pkeFarSince: Date?
     private var pkeLastAct: Date?
@@ -746,12 +750,28 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         }
         RunLoop.main.add(t, forMode: .common)
         pkeWatchTimer = t
+        // 每 2 秒问一次网页：车是不是在启动/行驶
+        carMoveTimer?.invalidate()
+        let cm = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+            guard let s0 = self else { return }
+            DispatchQueue.main.async {
+                s0.web?.evaluateJavaScript("Boolean(window.__kcMoving)") { r, _ in
+                    if let b0 = r as? Bool { s0.carMoving = b0 }
+                }
+            }
+        }
+        RunLoop.main.add(cm, forMode: .common)
+        carMoveTimer = cm
+        pkeWatchTimer = t
         pkeLog?("自动感应已开启：走近到 \(Int(pkeUnlockDbm)) dBm 内自动开锁，走远低于 \(Int(pkeLockDbm)) dBm 自动上锁")
     }
 
     func stopPkeWatch() {
         pkeWatchTimer?.invalidate()
         pkeWatchTimer = nil
+        carMoveTimer?.invalidate()
+        carMoveTimer = nil
+        pkePausedLogged = false
         pkeNearSince = nil
         pkeFarSince = nil
     }
@@ -782,13 +802,24 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
 
     private func pkeDecide(_ rssi: Double) {
         let now = Date()
+        // 车在着车/行驶：人在车里，信号本来就在 -80 上下抖，这一律不许动作（行驶中乱锁就是这里）
+        if carMoving {
+            if !pkePausedLogged {
+                pkePausedLogged = true
+                pkeLog?("车辆在启动/行驶，自动感应先暂停（熄火后再管）")
+            }
+            pkeNearSince = nil
+            pkeFarSince = nil
+            return
+        }
+        pkePausedLogged = false
         // 不再拿内存里的“已锁/已开”当依据：那个状态一旦和车上不一样，后面就再也不发了
         // （用户实测：站在车边 -57 dBm，App 认为已经开过，于是一直不动）。
         // 开锁、上锁本身是幂等的，只按距离 + 冷却时间决定要不要再发一次。
         if rssi >= pkeUnlockDbm {
             if pkeNearSince == nil { pkeNearSince = now }
             if let t0 = pkeNearSince, now.timeIntervalSince(t0) >= 1.2,
-               now.timeIntervalSince(pkeUnlockCool) >= 12 {
+               now.timeIntervalSince(pkeUnlockCool) >= 30 {
                 pkeNearSince = nil
                 pkeUnlockCool = now
                 pkeLog?("走近 \(Int(rssi)) dBm → 下发开锁")
@@ -800,8 +831,8 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
 
         if rssi <= pkeLockDbm {
             if pkeFarSince == nil { pkeFarSince = now }
-            if let t0 = pkeFarSince, now.timeIntervalSince(t0) >= 2.0,
-               now.timeIntervalSince(pkeLockCool) >= 12 {
+            if let t0 = pkeFarSince, now.timeIntervalSince(t0) >= 3.5,
+               now.timeIntervalSince(pkeLockCool) >= 30 {
                 pkeFarSince = nil
                 pkeLockCool = now
                 pkeLog?("走远 \(Int(rssi)) dBm → 下发上锁")
