@@ -43,7 +43,7 @@ final class KCPKEViewController: UIViewController {
         // 自动感应的动作日志直接显示在页面底部，用户能看到到底有没有触发
         KCBluetooth.shared.pkeLog = { [weak self] t in
             guard let s = self else { return }
-            s.push(hhmmNow() + " " + t)
+            s.push(s.hhmmNow() + " " + t)
         }
     }
 
