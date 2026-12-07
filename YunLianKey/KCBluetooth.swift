@@ -574,14 +574,18 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         ])
         let h = d.hexUpper
         // 旁听车机对 PKE 参数的应答：车机回了 11/10，就说明参数真进了主控
-        if h.hasPrefix("FF00") || h.hasPrefix("FF12"), h.count >= 20 {
+        if (h.hasPrefix("FF00") || h.hasPrefix("FF12")), h.count >= 22 {
             let ty = String(h.dropFirst(4).prefix(2))
-            if ty == "11" || ty == "10" {
-                let body = Array(h.dropFirst(8).prefix(14))   // 7 字节参数
-                if let pk = U8(body, 0), let rate = U8(body, 2),
-                   let un = U8(body, 4), let lk = U8(body, 6), pk > 0 || un > 0 {
+            if ty == "11" || ty == "10" || ty == "3D" {
+                // 照安卓 parseMsg：整帧去头(4)去校验(2) 去序号(2) 后 7 字节
+                // [00][btpke][btpkerate][rssi_unlock][rssi_lock][key_303130][key_powdey]
+                let pay = Array(h.dropFirst(8).prefix(14))
+                if pay.count >= 14, pay[0] == "0", pay[1] == "0" {
+                    let pk = U8(pay, 2) ?? 0, rate = U8(pay, 4) ?? 0
+                    let un = U8(pay, 6) ?? 0, lk = U8(pay, 8) ?? 0
+                    carPkeReadback = true
                     carPkeArmed = true
-                    pkeLog?("主控回读 PKE：已启用\(pk) 周期\(rate) 近车-\(un) 离车档\(lk) —— 之后由主控自己判远近")
+                    pkeLog?("主控回读 PKE：已启用\(pk) 周期\(rate) 近车-\(un) 离车档\(lk) —— 参数在主控里，距离由车机自己判")
                 }
             }
         }
@@ -739,6 +743,8 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     private var pkePausedLogged = false
     /// 主控已经回读确认“无钥匙进入已启用”：接下来距离判定交还主控，手机不再插手
     private var carPkeArmed = false
+    /// 主控把参数回读回来了（真正确认写进去了）
+    private var carPkeReadback = false
     private var pkeNearSince: Date?
     private var pkeFarSince: Date?
     private var pkeLastAct: Date?
@@ -897,29 +903,42 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         let ud = UserDefaults.standard
         let un = ud.integer(forKey: "kc_pke_un")
         let lk = ud.integer(forKey: "kc_pke_lk")
-                // 与安卓 pkeArm 逐字节一致：btpke=1、btpkerate=2（安卓默认也是 2，填 0 车机不认）、
-        // rssi_unlock=近车门限、rssi_lock=离车档位、key_303130/key_powdey 两位填 0
-        let payload: [UInt8] = [1, 2, UInt8(un == 0 ? 70 : un), UInt8(lk == 0 ? 8 : lk), 0, 0]
+        let unV = UInt8(un == 0 ? 70 : un)
+        let lkV = UInt8(lk == 0 ? 8 : lk)
+        // 照原厂原包日志（ble.log 23:01:21）抓到的真实帧：FF00 11 seq 01 00 50 08 00 00
+        // = btpke=1 / btpkerate=0（0 表示“不动，车机自己保持 2”）/ rssi_unlock / rssi_lock / 两个钥匙位
+        // 安卓 pkePush 发的就是 01 00 xx xx 00 00，这里逐字节照抄。
+        let payload: [UInt8] = [1, 0, unV, lkV, 0, 0]
         if let e = sendPkeFrame(payload) {
             pkeLog?("无钥匙进入参数没写进车机：" + e)
-        } else {
-            pkeLog?("已把无钥匙进入参数写进车机（开 \(un == 0 ? 70 : un) / 关 \(lk == 0 ? 8 : lk)），车机应保持启用")
-            // 照安卓 pkeArm：参数写完后补 39 信标（锁/解锁/摇一摇），车机才认这把钥匙在场
-            // 1.5 秒后问主控“你存下的参数是多少”，以此确认真的写到里面去了
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-                guard let s0 = self, let p0 = s0.conn, p0.state == .connected else { return }
-                if let ch0 = s0.writableChar(p0) {
-                    s0.pkeSeq = s0.pkeSeq &+ 1
-                    var q: [UInt8] = [0xFF, 0x00, 0x10, s0.pkeSeq]
-                    for _ in 0..<15 { q.append(0) }
-                    q.append(UInt8(q.reduce(0) { ($0 + Int($1)) & 0xFF }))
-                    s0.enqueuePke(q, ch0)
-                }
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-                self?.runJS("window.__kcPkeBeacon && window.__kcPkeBeacon()")
+            return
+        }
+        pkeLog?("已把无钥匙进入参数写进车机（开 \(unV) / 关 \(lkV)），车机应保持启用")
+        // 主控接管：安卓这边根本没有“手机判距离”的逻辑，全靠车机模块。
+        // iOS 从写下参数这一刻起也不再自己判远近，避免和车机抢着开锁/落锁（行驶中来回乱锁就是这么来的）。
+        carPkeArmed = true
+        // 照安卓：30 秒内没回应就换个序号再补发，最多补 2 次
+        let retryAt: [Double] = [1.0, 2.2, 3.6]
+        for (idx, d) in retryAt.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + d) { [weak self] in
+                guard let s0 = self, !s0.carPkeReadback, let p0 = s0.conn, p0.state == .connected else { return }
+                if idx < 2 { _ = s0.sendPkeFrame(payload) }
+                s0.askPkeReadback()
             }
         }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            self?.runJS("window.__kcPkeBeacon && window.__kcPkeBeacon()")
+        }
+    }
+
+    /// 问主控“你存的参数是多少”（type 10）。车机回了 11/10 就说明参数确实在主控里。
+    private func askPkeReadback() {
+        guard let p0 = conn, p0.state == .connected, let ch0 = writableChar(p0) else { return }
+        pkeSeq = pkeSeq &+ 1
+        var q: [UInt8] = [0xFF, 0x00, 0x10, pkeSeq]
+        for _ in 0..<15 { q.append(0) }
+        q.append(UInt8(q.reduce(0) { ($0 + Int($1)) & 0xFF }))
+        enqueuePke(q, ch0)
     }
 
     func sendPkeFrame(_ payload: [UInt8]) -> String? {
