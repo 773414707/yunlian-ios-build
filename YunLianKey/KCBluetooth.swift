@@ -573,6 +573,18 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             "value": d.hexUpper
         ])
         let h = d.hexUpper
+        // 旁听车机对 PKE 参数的应答：车机回了 11/10，就说明参数真进了主控
+        if h.hasPrefix("FF00") || h.hasPrefix("FF12"), h.count >= 20 {
+            let ty = String(h.dropFirst(4).prefix(2))
+            if ty == "11" || ty == "10" {
+                let body = Array(h.dropFirst(8).prefix(14))   // 7 字节参数
+                if let pk = U8(body, 0), let rate = U8(body, 2),
+                   let un = U8(body, 4), let lk = U8(body, 6), pk > 0 || un > 0 {
+                    carPkeArmed = true
+                    pkeLog?("主控回读 PKE：已启用\(pk) 周期\(rate) 近车-\(un) 离车档\(lk) —— 之后由主控自己判远近")
+                }
+            }
+        }
         if let cb = onNotifyFrame { DispatchQueue.main.async { cb(h) } }
         // 锁屏时系统靠车机上报唤醒 App，这里顺手判一次远近（每秒最多一次）
         if pkeWatchOn, Date().timeIntervalSince(lastPkePoll) > 1.0 {
@@ -725,6 +737,8 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     private var carMoving = false
     private var carMoveTimer: Timer?
     private var pkePausedLogged = false
+    /// 主控已经回读确认“无钥匙进入已启用”：接下来距离判定交还主控，手机不再插手
+    private var carPkeArmed = false
     private var pkeNearSince: Date?
     private var pkeFarSince: Date?
     private var pkeLastAct: Date?
@@ -803,6 +817,13 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     private func pkeDecide(_ rssi: Double) {
         let now = Date()
         // 车在着车/行驶：人在车里，信号本来就在 -80 上下抖，这一律不许动作（行驶中乱锁就是这里）
+        if carPkeArmed {
+            if !pkePausedLogged {
+                pkePausedLogged = true
+                pkeLog?("主控已接管无钥匙进入，手机不再判距离")
+            }
+            return
+        }
         if carMoving {
             if !pkePausedLogged {
                 pkePausedLogged = true
@@ -882,6 +903,17 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         } else {
             pkeLog?("已把无钥匙进入参数写进车机（开 \(un == 0 ? 70 : un) / 关 \(lk == 0 ? 8 : lk)），车机应保持启用")
             // 照安卓 pkeArm：参数写完后补 39 信标（锁/解锁/摇一摇），车机才认这把钥匙在场
+            // 1.5 秒后问主控“你存下的参数是多少”，以此确认真的写到里面去了
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                guard let s0 = self, let p0 = s0.conn, p0.state == .connected else { return }
+                if let ch0 = s0.writableChar(p0) {
+                    s0.pkeSeq = s0.pkeSeq &+ 1
+                    var q: [UInt8] = [0xFF, 0x00, 0x10, s0.pkeSeq]
+                    for _ in 0..<15 { q.append(0) }
+                    q.append(UInt8(q.reduce(0) { ($0 + Int($1)) & 0xFF }))
+                    p0.writeValue(Data(q), for: ch0, type: ch0.properties.contains(.write) ? .withResponse : .withoutResponse)
+                }
+            }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
                 self?.runJS("window.__kcPkeBeacon && window.__kcPkeBeacon()")
             }
@@ -901,6 +933,11 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         let type: CBCharacteristicWriteType = ch.properties.contains(.write) ? .withResponse : .withoutResponse
         p.writeValue(Data(bytes), for: ch, type: type)
         return nil
+    }
+
+    private func U8(_ hex: [Character], _ at: Int) -> Int? {
+        guard at + 1 < hex.count else { return nil }
+        return Int(String(hex[at...at+1]), radix: 16)
     }
 
     private func writableChar(_ p: CBPeripheral) -> CBCharacteristic? {
