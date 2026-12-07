@@ -320,6 +320,18 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         event("adapter", ["available": central.state == .poweredOn, "enabled": central.state == .poweredOn])
         // 手机蓝牙被关掉/被系统收回：连接已经没了，必须立刻把“已连接”清掉，
         // 否则首页还挂着绿标，用户以为还连着呢
+        if central.state == .poweredOn {
+            // 蓝牙从“关”重新打开：不用等用户打开 App，自己把上次那台车机连回来
+            if !wasPoweredOn {
+                wasPoweredOn = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                    guard let s0 = self, !s0.isConnected else { return }
+                    s0.autoLinkLast(nil)
+                }
+            }
+        } else {
+            wasPoweredOn = false
+        }
         if central.state != .poweredOn {
             if let p = conn {
                 central.cancelPeripheralConnection(p)
@@ -563,6 +575,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     private var nativeWait: ((String?) -> Void)?
     /// 用户主动点了“断开”：这种情况不要自动重连
     private var manualClose = false
+    private var wasPoweredOn = false
     private var reconnectTries = 0
     private var awayTimer: Timer?
     private var lastRssiLog = Date(timeIntervalSince1970: 0)
