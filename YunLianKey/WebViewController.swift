@@ -313,8 +313,20 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         openPke: function(){ post('openPke'); },
         openBlue: function(){ post('openBlue'); },
         pinWidget: function(k){ post('pinWidget', k); },
-        pkeReport: function(s){ post('pkeReport', s); }
+        pkeReport: function(s){ post('pkeReport', s); },
+        diagUpdate: function(s){ post('diag', s); }
       };
+      // 每 3 秒把链路握手状态报给原生，PKE 页日志里能看到到底有没有握手
+      setInterval(function(){
+        try{
+          if(!window.ble || !window.ble.pairDiag) return;
+          var d = window.ble.pairDiag();
+          if(!d) return;
+          var t = '密钥' + (d.key ? '有' : '无') + ' 已发' + d.sent + '帧 已收' + d.got + '帧 握手' +
+            (d.ready ? '完成' : '未完成') + ' 连接' + (d.connected ? '是' : '否');
+          if (window.AndroidUi && window.AndroidUi.diagUpdate) window.AndroidUi.diagUpdate(t);
+        }catch(e){}
+      }, 3000);
       function rp(t){ try { if (window.AndroidUi && window.AndroidUi.pkeReport) window.AndroidUi.pkeReport(t); } catch (e) {} }
       window.__kcPkeAct = function(unlock){
         try {
@@ -434,6 +446,8 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
                                       preferredStyle: .alert)
             a.addAction(UIAlertAction(title: "知道了", style: .default, handler: nil))
             present(a, animated: true, completion: nil)
+        case "diag":
+            KCBluetooth.shared.lastDiag = body["a"] as? String ?? ""
         case "pkeReport":
             KCBluetooth.shared.pkeLog?("车机：" + (body["a"] as? String ?? ""))
         case "quickDone":

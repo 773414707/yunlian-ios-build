@@ -548,6 +548,9 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     private var reconnectTries = 0
     private var awayTimer: Timer?
     private var lastRssiLog = Date(timeIntervalSince1970: 0)
+    /// 网页每 3 秒报上来的链路握手状态（密钥/收发帧数/握手是否完成）
+    var lastDiag = ""
+    private var lastDiagLog = Date(timeIntervalSince1970: 0)
     private var lastPkePoll = Date(timeIntervalSince1970: 0)
 
     var connectedIdNative: String { connId }
@@ -697,6 +700,10 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             guard let s = self, let v = r else { return }
             let dbm = Double(v)
             // 每 3 秒把当前信号写进日志：用户能自己看到“我站在车边到底读多少”
+            if Date().timeIntervalSince(s.lastDiagLog) > 15, !s.lastDiag.isEmpty {
+                s.lastDiagLog = Date()
+                s.pkeLog?("链路：" + s.lastDiag)
+            }
             if Date().timeIntervalSince(s.lastRssiLog) > 3 {
                 s.lastRssiLog = Date()
                 s.pkeLog?("当前信号 \(Int(dbm)) dBm")
