@@ -452,7 +452,7 @@ final class KCPKEViewController: UIViewController {
             "，开锁 " + String(un()) + "，关锁 " + String(lockSens()) + "（车机没回确认）"
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
             guard let s = self else { return }
-            if s.status.text.contains("正在下发") {
+            if (s.status.text ?? "").contains("正在下发") {
                 s.status.text = sent
                 s.status.textColor = UIColor(red: 0.62, green: 0.45, blue: 0.11, alpha: 1)
             }
