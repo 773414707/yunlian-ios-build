@@ -386,6 +386,9 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         if let d = nativeWait { nativeWait = nil; d(nil) }
         peripheral.discoverServices(nil)
         runJS("window.__kcKeepOn && window.__kcKeepOn()")
+        // 连上就把车机交给网页：网页要发现服务/特征、拿写通道、自己握手
+        let n0 = (peripheral.name ?? "").replacingOccurrences(of: "'", with: "")
+        runJS("window.__kcNativeLinked && window.__kcNativeLinked('" + connId + "','" + n0 + "')")
 
         // 连上就当作“回到车边”：安卓就是连上马上解锁，这里补上
         let ud = UserDefaults.standard
@@ -666,7 +669,11 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             guard let s = self else { done?(err); return }
             if err == nil {
                 s.pkeLog?("自动连回上次的车机")
-                s.runJS("window.__kcNativeLinked && window.__kcNativeLinked()")
+                // 必须把车机 id/名字一起传过去：网页那边要靠它去发现服务、拿写通道，
+                // 不传就是空 id，网页永远找不到写通道（“参数没写进车机”就是这么来的）
+                let idNow = s.connId.isEmpty ? id : s.connId
+                let nameNow = s.conn?.name ?? ""
+                s.runJS("window.__kcNativeLinked && window.__kcNativeLinked('" + idNow + "','" + nameNow.replacingOccurrences(of: "'", with: "") + "')")
             }
             done?(err)
         }
