@@ -324,6 +324,11 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             writeQ.removeAll()
             if let d = nativeWait { nativeWait = nil; d("手机蓝牙已关闭") }
             event("state", ["deviceId": "", "connected": false])
+            // iOS 关蓝牙＝手机这一侧彻底没有发射通道，一帧都发不出去；
+            // 这时车会不会自己锁，取决于车机里的“近场钥匙”是否已经被启用（安卓就是靠这个）
+            if pkeWatchOn {
+                pkeLog?("手机蓝牙已经关了：手机发不出任何指令，接下来只能看车机自己锁不锁")
+            }
         }
     }
 
@@ -369,6 +374,12 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             let un = ud.integer(forKey: "kc_pke_un")
             let lk = ud.integer(forKey: "kc_pke_lk")
             startPkeWatch(unlock: un == 0 ? 70 : un, lockLevel: lk == 0 ? 8 : lk)
+        }
+        if UserDefaults.standard.string(forKey: "kc_pke") == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+                guard let s = self, s.isConnected else { return }
+                s.pushPkeCfg()
+            }
         }
         if pkeWatchOn {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
@@ -776,6 +787,21 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
 
     /// 直接给车机写一帧 FF00 明文（PKE 参数帧），完全不经过网页。
     /// payload 6 字节：无钥匙进入开关 / 速率 / 开锁信号 / 关锁灵敏度 / 两个钥匙位。返回 nil 表示已写出去。
+    /// 车机里的“近场钥匙”要一直处于启用状态：靠近车机才认手机、手机消失车机才自己落锁。
+    /// 安卓每次 pkeArm 都会写 303461；iOS 没有 303 驱动，只能把同一组参数用 FF00 11 写进去。
+    func pushPkeCfg() {
+        guard UserDefaults.standard.string(forKey: "kc_pke") == "1" else { return }
+        let ud = UserDefaults.standard
+        let un = ud.integer(forKey: "kc_pke_un")
+        let lk = ud.integer(forKey: "kc_pke_lk")
+        let payload: [UInt8] = [1, 0, UInt8(un == 0 ? 70 : un), UInt8(lk == 0 ? 8 : lk), 0, 0]
+        if let e = sendPkeFrame(payload) {
+            pkeLog?("无钥匙进入参数没写进车机：" + e)
+        } else {
+            pkeLog?("已把无钥匙进入参数写进车机（开 \(un == 0 ? 70 : un) / 关 \(lk == 0 ? 8 : lk)），车机应保持启用")
+        }
+    }
+
     func sendPkeFrame(_ payload: [UInt8]) -> String? {
         guard let p = conn, p.state == .connected else { return "蓝牙还没连上车机" }
         guard let ch = writableChar(p) else { return "没找到车机的写入通道，断开后重连一次" }
