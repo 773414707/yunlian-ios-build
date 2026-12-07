@@ -328,6 +328,22 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         }catch(e){}
       }, 3000);
       function rp(t){ try { if (window.AndroidUi && window.AndroidUi.pkeReport) window.AndroidUi.pkeReport(t); } catch (e) {} }
+      window.__kcPkeBeacon = function(){
+        if (!window.ble || !window.ble.pkeBeacon) { rp('信标通道没就绪'); return false; }
+        var seq = ['lock', 'unlock', 'shake'];
+        var i = 0;
+        function step(){
+          if (i >= seq.length) { rp('39 信标全部发完'); return; }
+          var k = seq[i++];
+          try {
+            Promise.resolve(window.ble.pkeBeacon(k)).then(
+              function(){ rp('信标 ' + k + ' 已发'); setTimeout(step, 900); },
+              function(e){ rp('信标 ' + k + ' 没发：' + ((e && e.message) || e)); setTimeout(step, 900); });
+          } catch (e) { rp('信标出错：' + ((e && e.message) || e)); }
+        }
+        step();
+        return true;
+      };
       window.__kcPkeAct = function(unlock){
         var fn = unlock ? 'unlock' : 'lock';
         function fire(){

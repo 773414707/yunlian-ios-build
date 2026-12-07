@@ -4126,6 +4126,12 @@ const pke = { on: false, cfg: null, at: 0, rssi: 0 };
 
 function pkeCfg() { return Object.assign({}, PKE_DEF, pke.cfg || {}); }
 
+/** 39 信标：原厂 pkeArm 里锁/解锁/摇一摇各发两次，车机靠它登记“这把钥匙在场” */
+function pkeBeacon(kind) {
+  var d = kind === 'lock' ? '00010000' : (kind === 'unlock' ? '01000000' : '80000000');
+  return sendPacket('39', d, false, false);
+}
+
 /** 开 PKE：先写 303461 参数，再按原厂 1s/2s 补发 39 信标（锁车/解锁/摇一摇三档都下发） */
 async function pkeArm(cfg) {
   if (!bleValid()) throw new Error('蓝牙没握手完成，先连上再开 PKE');
@@ -4601,6 +4607,7 @@ module.exports = {
   frameLog,
   readyUp,
   pairDiag,
+  pkeBeacon,
   diagText,
   probeWrites,
   ensureBond,

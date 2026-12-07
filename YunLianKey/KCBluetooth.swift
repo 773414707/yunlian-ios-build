@@ -800,6 +800,10 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             pkeLog?("无钥匙进入参数没写进车机：" + e)
         } else {
             pkeLog?("已把无钥匙进入参数写进车机（开 \(un == 0 ? 70 : un) / 关 \(lk == 0 ? 8 : lk)），车机应保持启用")
+            // 照安卓 pkeArm：参数写完后补 39 信标（锁/解锁/摇一摇），车机才认这把钥匙在场
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                self?.runJS("window.__kcPkeBeacon && window.__kcPkeBeacon()")
+            }
         }
     }
 
