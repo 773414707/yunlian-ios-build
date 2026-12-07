@@ -344,6 +344,19 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         step();
         return true;
       };
+      var kcKeepT = null;
+      function kcKeepStart(){
+        if (kcKeepT) return;
+        kcKeepT = setInterval(function(){
+          try {
+            var st = (window.ble && window.ble.state) ? window.ble.state : {};
+            if (st && st.connected === true && st.ready === true && window.ble.keepTouch) window.ble.keepTouch();
+          } catch (e) {}
+        }, 6000);
+      }
+      function kcKeepStop(){ if (kcKeepT) { clearInterval(kcKeepT); kcKeepT = null; } }
+      window.__kcKeepOn = kcKeepStart;
+      window.__kcKeepOff = kcKeepStop;
       window.__kcPkeAct = function(unlock){
         var fn = unlock ? 'unlock' : 'lock';
         function fire(){

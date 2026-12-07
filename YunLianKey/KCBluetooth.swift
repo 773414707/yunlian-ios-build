@@ -367,6 +367,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         waitConnect.removeAll()
         if let d = nativeWait { nativeWait = nil; d(nil) }
         peripheral.discoverServices(nil)
+        runJS("window.__kcKeepOn && window.__kcKeepOn()")
 
         // 连上就当作“回到车边”：安卓就是连上马上解锁，这里补上
         let ud = UserDefaults.standard
@@ -406,6 +407,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        runJS("window.__kcKeepOff && window.__kcKeepOff()")
         event("state", ["deviceId": peripheral.identifier.uuidString.uppercased(), "connected": false])
         if let d = nativeWait { nativeWait = nil; d("连接断开了") }
         if !waitConnect.isEmpty {
