@@ -3,7 +3,7 @@
   'use strict';
   var api = window.api, ble = window.ble;
   var root = document.getElementById('root');
-  var APP_VER = '1.0.0';   // 三端统一版本号：发版时同步改这里
+  var APP_VER = '1.0.1426';   // 三端统一版本号：发版时同步改这里
   var cur = '';
   // 页面导航栈：返回键/侧滑一律回上一级，不再一律跳首页
   var navStack = [];
