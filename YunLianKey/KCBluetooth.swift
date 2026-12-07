@@ -466,7 +466,9 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
                 settled = true
                 s.central?.cancelPeripheralConnection(p)
                 if let d = s.nativeWait { s.nativeWait = nil; d("连不回来") }
-                s.pkeLog?("连不回来了，人已经在远处（这版到此为止）")
+                s.pkeLog?("连不回来了，人已经在远处：回到范围就补发上锁")
+                s.pendingLock = true
+                s.retryLockWhenBack(pid, 0)
             }
             RunLoop.main.add(t, forMode: .common)
             s.awayTimer = t
@@ -479,6 +481,22 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
                 } else {
                     s.pkeLog?("断了一下又连上了，盯着信号 6 秒")
                     s.pkeProbe(6)
+                }
+            }
+        }
+    }
+
+    private func retryLockWhenBack(_ pid: String, _ n: Int) {
+        guard pendingLock, n < 6 else { pendingLock = false; return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20.0) { [weak self] in
+            guard let s = self, s.pendingLock else { return }
+            s.doConnect(pid) { err in
+                if err == nil {
+                    s.pendingLock = false
+                    s.pkeLog?("回到范围了，立刻补发上锁")
+                    s.pkeFire(false)
+                } else {
+                    s.retryLockWhenBack(pid, n + 1)
                 }
             }
         }
@@ -694,6 +712,8 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     private var pkeUnlockDbm: Double = -70
     private var pkeLockDbm: Double = -86
     private var pkeLocked = true
+    /// 人走远时连接已断、帧发不出去：记一笔，等它重新回到范围立刻补发上锁
+    private var pendingLock = false
     private var pkeNearSince: Date?
     private var pkeFarSince: Date?
     private var pkeLastAct: Date?
@@ -707,7 +727,9 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     func startPkeWatch(unlock: Int, lockLevel: Int) {
         pkeUnlockDbm = -Double(abs(unlock))
         let lv = min(10, max(6, lockLevel))
-        pkeLockDbm = -(80.0 + Double(lv - 6) * 3.0)
+        // 提前 4 dBm：等信号掉到 -86 才判“走远”，人往往已经先出范围断连了，
+        // 断了就再也发不出上锁帧——这是上一版“人走了车没锁”的直接原因
+        pkeLockDbm = -(76.0 + Double(lv - 6) * 3.0)
         stopPkeWatch()
         pkeNearSince = nil
         pkeFarSince = nil
@@ -771,7 +793,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
 
         if rssi <= pkeLockDbm {
             if pkeFarSince == nil { pkeFarSince = now }
-            if let t0 = pkeFarSince, now.timeIntervalSince(t0) >= 4.0,
+            if let t0 = pkeFarSince, now.timeIntervalSince(t0) >= 2.0,
                now.timeIntervalSince(pkeLockCool) >= 12 {
                 pkeFarSince = nil
                 pkeLockCool = now
