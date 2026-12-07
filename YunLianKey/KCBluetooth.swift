@@ -382,15 +382,62 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         if conn?.identifier == peripheral.identifier { conn = nil; connId = "" }
         writingNow = false
         writeQ.removeAll()
-        // 走远了/车机休眠导致的意外断开：自己连回来（用户主动断开的不重连）
-        if !manualClose, reconnectTries < 3 {
-            reconnectTries += 1
-            let pid = peripheral.identifier.uuidString.uppercased()
-            event("state", ["deviceId": pid, "connected": false])
-            DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) { [weak self] in
-                guard let s = self, !s.manualClose, !s.isConnected else { return }
-                s.doConnect(pid) { _ in }
+        // 意外断开分两种走法：
+        // 1）PKE 开着 → 断开本身就是“人走远”的信号（这条在锁屏/后台也会被系统唤醒），
+        //    立刻尝试连回来确认；连得回来且信号弱就落锁，连不回来就是真走了。
+        // 2）PKE 没开 → 单纯把连接补回来。
+        if !manualClose {
+            if pkeWatchOn {
+                awayCheck(peripheral)
+            } else if reconnectTries < 3 {
+                reconnectTries += 1
+                let pid = peripheral.identifier.uuidString.uppercased()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) { [weak self] in
+                    guard let s = self, !s.manualClose, !s.isConnected else { return }
+                    s.doConnect(pid) { _ in }
+                }
             }
+        }
+    }
+
+    /// 断开后确认“人是不是真走了”：连回来连续看 6 秒信号，弱就锁；连不回来就收工
+    private func awayCheck(_ p: CBPeripheral) {
+        pkeLog?("连接断了，确认一下人是不是走远了…")
+        let pid = p.identifier.uuidString.uppercased()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            guard let s = self, !s.manualClose, !s.isConnected else { return }
+            s.awayTimer?.invalidate()
+            var settled = false
+            let t = Timer.scheduledTimer(withTimeInterval: 8.0, repeats: false) { [weak s] _ in
+                guard let s = s, !settled else { return }
+                settled = true
+                s.central?.cancelPeripheralConnection(p)
+                if let d = s.nativeWait { s.nativeWait = nil; d("连不回来") }
+                s.pkeLog?("连不回来了，人已经在远处（这版到此为止）")
+            }
+            RunLoop.main.add(t, forMode: .common)
+            s.awayTimer = t
+            s.doConnect(pid) { [weak s] err in
+                guard let s = s else { return }
+                settled = true
+                s.awayTimer?.invalidate()
+                if let err = err {
+                    s.pkeLog?("没连回来（" + err + "）")
+                } else {
+                    s.pkeLog?("断了一下又连上了，盯着信号 6 秒")
+                    s.pkeProbe(6)
+                }
+            }
+        }
+    }
+
+    /// 连回来之后的短时探测：每秒看一次信号，交给 pkeDecide 判落锁
+    private func pkeProbe(_ n: Int) {
+        guard n > 0, isConnected else { return }
+        readRSSINative { [weak self] r in
+            guard let s = self else { return }
+            if let v = r { s.pkeDecide(Double(v)) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { s.pkeProbe(n - 1) }
         }
     }
 
@@ -453,6 +500,11 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         ])
         let h = d.hexUpper
         if let cb = onNotifyFrame { DispatchQueue.main.async { cb(h) } }
+        // 锁屏时系统靠车机上报唤醒 App，这里顺手判一次远近（每秒最多一次）
+        if pkeWatchOn, Date().timeIntervalSince(lastPkePoll) > 1.0 {
+            lastPkePoll = Date()
+            pkeTick()
+        }
     }
 
     // MARK: - 给原生页面用（PKE 设置页，不经过网页）
@@ -471,6 +523,8 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     /// 用户主动点了“断开”：这种情况不要自动重连
     private var manualClose = false
     private var reconnectTries = 0
+    private var awayTimer: Timer?
+    private var lastPkePoll = Date(timeIntervalSince1970: 0)
 
     var connectedIdNative: String { connId }
 
