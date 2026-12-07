@@ -40,6 +40,11 @@ final class KCPKEViewController: UIViewController {
         KCBluetooth.shared.onNotifyFrame = { [weak self] hex in
             self?.frameAck(hex)
         }
+        // 自动感应的动作日志直接显示在页面底部，用户能看到到底有没有触发
+        KCBluetooth.shared.pkeLog = { [weak self] t in
+            guard let s = self else { return }
+            s.push(hhmmNow() + " " + t)
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -47,6 +52,12 @@ final class KCPKEViewController: UIViewController {
         refreshTimer?.invalidate()
         refreshTimer = nil
         KCBluetooth.shared.onNotifyFrame = nil
+    }
+
+    private func hhmmNow() -> String {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f.string(from: Date())
     }
 
     /// 发完 3 秒内车机有回包，就说明帧真的进去了（这是 iOS 上唯一的确认依据）
@@ -384,6 +395,8 @@ final class KCPKEViewController: UIViewController {
         syncGroup()
         push("正在下发「" + (sw.isOn ? "打开" : "关闭") + "无钥匙进入」…")
         sendCfg()
+        if sw.isOn { KCBluetooth.shared.startPkeWatch(unlock: un(), lockLevel: lockSens()) }
+        else { KCBluetooth.shared.stopPkeWatch() }
     }
 
     @objc private func pickUnlock() {
@@ -423,6 +436,7 @@ final class KCPKEViewController: UIViewController {
         ud.set(lockSens(), forKey: kLk)
         syncGroup()
         sendCfg()
+        if sw.isOn { KCBluetooth.shared.startPkeWatch(unlock: un(), lockLevel: lockSens()) }
     }
 
     /// 组 FF00 明文帧写进车机：开关和保存走同一条路，不再出现“开关只存本地”

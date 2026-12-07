@@ -508,6 +508,113 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
 
     private var pkeSeq: UInt8 = 0
 
+    // MARK: - 手机侧 PKE：原厂是车机自己判定，iOS 缺 39 信标帧，只能手机自己看远近
+
+    private var pkeWatchTimer: Timer?
+    private var pkeUnlockDbm: Double = -70
+    private var pkeLockDbm: Double = -86
+    private var pkeLocked = true
+    private var pkeNearSince: Date?
+    private var pkeFarSince: Date?
+    private var pkeLastAct: Date?
+    /// 自动感应的动作日志（PKE 页直接显示，用户能看到到底有没有触发）
+    var pkeLog: ((String) -> Void)?
+    var pkeWatchOn: Bool { pkeWatchTimer != nil }
+
+    /// 开锁阈值 70 → -70 dBm；落锁灵敏度 6~10 档 → -80 ~ -92 dBm
+    func startPkeWatch(unlock: Int, lockLevel: Int) {
+        pkeUnlockDbm = -Double(abs(unlock))
+        let lv = min(10, max(6, lockLevel))
+        pkeLockDbm = -(80.0 + Double(lv - 6) * 3.0)
+        stopPkeWatch()
+        pkeNearSince = nil
+        pkeFarSince = nil
+        pkeLastAct = nil
+        let t = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+            self?.pkeTick()
+        }
+        RunLoop.main.add(t, forMode: .common)
+        pkeWatchTimer = t
+        pkeLog?("自动感应已开启：走近到 \(Int(pkeUnlockDbm)) dBm 内自动开锁，走远低于 \(Int(pkeLockDbm)) dBm 自动上锁")
+    }
+
+    func stopPkeWatch() {
+        pkeWatchTimer?.invalidate()
+        pkeWatchTimer = nil
+        pkeNearSince = nil
+        pkeFarSince = nil
+    }
+
+    private func pkeTick() {
+        guard isConnected else { return }
+        readRSSINative { [weak self] r in
+            guard let s = self, let v = r else { return }
+            s.pkeDecide(Double(v))
+        }
+    }
+
+    private func pkeDecide(_ rssi: Double) {
+        let now = Date()
+        if let last = pkeLastAct, now.timeIntervalSince(last) < 8 { return }
+        if pkeLocked {
+            if rssi >= pkeUnlockDbm {
+                if pkeNearSince == nil { pkeNearSince = now }
+                if let t0 = pkeNearSince, now.timeIntervalSince(t0) >= 1.2 {
+                    if let e = sendPlain(type: "3A", data: "01000000") {
+                        pkeLog?("走近了（\(Int(rssi)) dBm）想开锁，没发出去：" + e)
+                    } else {
+                        pkeLocked = false
+                        pkeLastAct = now
+                        pkeLog?("走近 \(Int(rssi)) dBm → 已开车门")
+                    }
+                    pkeNearSince = nil
+                }
+            } else {
+                pkeNearSince = nil
+            }
+        } else {
+            if rssi <= pkeLockDbm {
+                if pkeFarSince == nil { pkeFarSince = now }
+                if let t0 = pkeFarSince, now.timeIntervalSince(t0) >= 4.0 {
+                    if let e = sendPlain(type: "3A", data: "00010000") {
+                        pkeLog?("走远了（\(Int(rssi)) dBm）想上锁，没发出去：" + e)
+                    } else {
+                        pkeLocked = true
+                        pkeLastAct = now
+                        pkeLog?("走远 \(Int(rssi)) dBm → 已锁车")
+                    }
+                    pkeFarSince = nil
+                }
+            } else {
+                pkeFarSince = nil
+            }
+        }
+    }
+
+    /// 组一帧 FF00 明文（FF00 + 类型 + 序号 + 15 字节数据 + 字节和）直接写进车机
+    func sendPlain(type: String, data: String) -> String? {
+        guard let p = conn, p.state == .connected else { return "蓝牙还没连上车机" }
+        guard let ch = writableChar(p) else { return "没找到车机的写入通道" }
+        pkeSeq = pkeSeq &+ 1
+        var payload = data.uppercased()
+        while payload.count < 30 { payload += "0" }
+        payload = String(payload.prefix(30))
+        let head = "FF00" + type.uppercased() + String(format: "%02X", pkeSeq) + payload
+        var bytes: [UInt8] = []
+        var i = head.startIndex
+        while i < head.endIndex {
+            let j = head.index(i, offsetBy: 2)
+            let b = UInt8(head[i..<j], radix: 16) ?? 0
+            bytes.append(b)
+            i = j
+        }
+        let sum = UInt8(bytes.reduce(0) { ($0 + Int($1)) & 0xFF })
+        bytes.append(sum)
+        let wt: CBCharacteristicWriteType = ch.properties.contains(.write) ? .withResponse : .withoutResponse
+        p.writeValue(Data(bytes), for: ch, type: wt)
+        return nil
+    }
+
     /// 直接给车机写一帧 FF00 明文（PKE 参数帧），完全不经过网页。
     /// payload 6 字节：无钥匙进入开关 / 速率 / 开锁信号 / 关锁灵敏度 / 两个钥匙位。返回 nil 表示已写出去。
     func sendPkeFrame(_ payload: [UInt8]) -> String? {

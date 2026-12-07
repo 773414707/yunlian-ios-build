@@ -23,6 +23,13 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
             _ = applyShortcut(item)
         }
         refreshQuickActions()
+        // 上次开着无钥匙进入：冷启动就把感应恢复起来（蓝牙没连时它只是空转，连上就生效）
+        let ud = UserDefaults.standard
+        if ud.string(forKey: "kc_pke") == "1" {
+            let un = ud.integer(forKey: "kc_pke_un")
+            let lk = ud.integer(forKey: "kc_pke_lk")
+            KCBluetooth.shared.startPkeWatch(unlock: un == 0 ? 70 : un, lockLevel: lk == 0 ? 8 : lk)
+        }
         return true
     }
 
