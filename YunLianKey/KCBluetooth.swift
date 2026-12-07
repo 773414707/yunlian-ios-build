@@ -429,8 +429,11 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         //    立刻尝试连回来确认；连得回来且信号弱就落锁，连不回来就是真走了。
         // 2）PKE 没开 → 单纯把连接补回来。
         if !manualClose {
-            if pkeWatchOn {
-                awayCheck(peripheral)
+            // 照安卓：断了就一直往连，永不收工（安卓那边是后台服务无限重连，所以重开蓝牙也能自己连回去）。
+            // 以前这里 PKE 开着走 awayCheck，连不回来就彻底放弃，设备就从“我的设备”掉到“其他设备”，
+            // 再也不回来 —— 用户看到的就是“一断开就没了”。
+            if true {
+                scheduleReconnect(peripheral.identifier.uuidString.uppercased(), 0)
             } else if reconnectTries < 3 {
                 reconnectTries += 1
                 let pid = peripheral.identifier.uuidString.uppercased()
@@ -438,6 +441,25 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
                     guard let s = self, !s.manualClose, !s.isConnected else { return }
                     s.doConnect(pid) { _ in }
                 }
+            }
+        }
+    }
+
+    /// 永久重连：间隔 3s→6s→12s→24s→48s→60s 封顶，一直连到连上或用户手动断开为止。
+    /// iOS 上没有任何“系统帮我连”的机制，App 不主动连，车机就永远躺在“其他设备”里。
+    private func scheduleReconnect(_ pid: String, _ n: Int) {
+        guard !manualClose else { return }
+        if isConnected { return }
+        let delays: [Double] = [3, 6, 12, 24, 48, 60]
+        let d = delays[min(n, delays.count - 1)]
+        DispatchQueue.main.asyncAfter(deadline: .now() + d) { [weak self] in
+            guard let s = self, !s.manualClose, !s.isConnected else { return }
+            s.doConnect(pid) { _ in }
+            // 不管回调来不来，8 秒一次统一检查：没连上就排下一轮（蓝牙关着也不会把链条卡死）
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+                guard let s2 = self, !s2.manualClose else { return }
+                if s2.isConnected { s2.pkeLog?("已自动连回 " + pid) }
+                else { s2.scheduleReconnect(pid, n + 1) }
             }
         }
     }
