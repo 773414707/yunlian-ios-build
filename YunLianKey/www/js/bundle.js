@@ -3282,6 +3282,20 @@ function getState() {
   return state;
 }
 
+/** 链路被系统掐断（蓝牙关了/设备断了）：把连接标记清干净，别再让界面显示“已连接” */
+function markOff() {
+  const was = state.connected;
+  state.connected = false;
+  state.native = false;
+  state.mode = 0;
+  state.ready = false;
+  state.buf = '';
+  state.rand = '';
+  state.notifyId = '';
+  try { if (was) emit(); } catch (e) {}
+  return !was;
+}
+
 async function openAdapter() {
   try {
     await wxp(wx.openBluetoothAdapter);
@@ -4572,6 +4586,7 @@ try { bindNotify(); } catch (e0) {
 
 module.exports = {
   setKey,
+  markOff,
   pkePlainWrite,
   autoPin,
   setCarKey,

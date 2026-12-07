@@ -312,6 +312,19 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         event("adapter", ["available": central.state == .poweredOn, "enabled": central.state == .poweredOn])
+        // 手机蓝牙被关掉/被系统收回：连接已经没了，必须立刻把“已连接”清掉，
+        // 否则首页还挂着绿标，用户以为还连着呢
+        if central.state != .poweredOn {
+            if let p = conn {
+                central.cancelPeripheralConnection(p)
+            }
+            conn = nil
+            connId = ""
+            writingNow = false
+            writeQ.removeAll()
+            if let d = nativeWait { nativeWait = nil; d("手机蓝牙已关闭") }
+            event("state", ["deviceId": "", "connected": false])
+        }
     }
 
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,

@@ -11058,6 +11058,17 @@ function esc(s) {
       if (window.AndroidUi && window.AndroidUi.quickDone) window.AndroidUi.quickDone();
     }, (ms === undefined ? 450 : ms)); } catch (e) {}
   }
+  // 系统把蓝牙关了 / 设备被系统断开：干净地把连接状态清掉（以前首页还挂着已连接）
+  window.__kcLinkLost = function () {
+    try {
+      if (ble.markOff && ble.markOff()) {
+        try { wx.showToast({ title: '蓝牙已断开（手机蓝牙关了吗）', icon: 'none', duration: 2200 }); } catch (e) {}
+        try { if (cur === 'home') viewHome(); } catch (e2) {}
+      }
+    } catch (e3) {}
+    return true;
+  };
+
   // 原生蓝牙页：原生连上后由网页接手做服务/通知/33 握手（只交接这一次）
   window.__kcNativeLinked = function (id, name) {
     try {

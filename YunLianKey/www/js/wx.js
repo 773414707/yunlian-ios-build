@@ -70,6 +70,18 @@
   function on(type, fn) {
     (EV[type] = EV[type] || []).push(fn);
   }
+  // iOS 壳：系统蓝牙一关，原生立刻报 adapter 不可用 + 断开，这里无条件把网页的连接状态清掉
+  on('adapter', function (o) {
+    if (!o || o.available === false || o.enabled === false) {
+      wx.__connected = false;
+      try { if (window.__kcLinkLost) window.__kcLinkLost(); } catch (e) {}
+    }
+  });
+  on('state', function (o) {
+    if (!o || o.connected) return;
+    wx.__connected = false;
+    try { if (window.__kcLinkLost) window.__kcLinkLost(); } catch (e) {}
+  });
 
   function ble(action, arg) {
     return new Promise(function (res, rej) {
