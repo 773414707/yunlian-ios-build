@@ -1934,7 +1934,7 @@ function esc(s) {
     else if (!bleFresh && live.locked !== undefined && live.locked !== null) lockedForDoor = on1(live.locked);
     // 刚按过开锁/上锁（90 秒内）：高亮跟着这次操作走，别被服务器那份延迟回包立刻改回反状态，
     // 否则点“开锁”后两个键看着都像上锁
-    if (bleOv.at && Date.now() - bleOv.at < 45000 && bleOv.locked !== null && bleOv.locked !== undefined) {
+    if (bleOv.at && Date.now() - bleOv.at < 8000 && bleOv.locked !== null && bleOv.locked !== undefined) {
       lockedForDoor = bleOv.locked === true;
     }
     // 灯光：车机 69 帧 byte0 0x40=大灯、0x80=小灯
@@ -1954,7 +1954,7 @@ function esc(s) {
       wndRB: false,
       wndTop: false
     };
-    if (lockedForDoor === true) { cl.dorLF = cl.dorRF = cl.dorLB = cl.dorRB = false; }
+    // 上锁不等于关门：门层只认车机 69 帧/校准位，绝不因为“按了锁”就把四个门画成关
     // 车窗：逐窗真值优先，只有“有窗开”总位时不指名是哪个窗
     // （原来按配置把整排都画成开，主驾窗一开就误报右前，用户实测过）
     var wcfg = winCfg();
@@ -1962,10 +1962,11 @@ function esc(s) {
     cl.wndLF = wnd.lf; cl.wndRF = wnd.rf; cl.wndLB = wnd.lb; cl.wndRB = wnd.rb; cl.wndTop = wnd.top;
     cl.wndGeneric = wnd.generic;
     // 蓝牙通道刚执行完：车模立刻跟着动（原厂蓝牙发完指令车模当场变，不等后台）
-    if (bleOv.at && Date.now() - bleOv.at < 45000) {
+    if (bleOv.at && Date.now() - bleOv.at < 8000) {
       if (bleOv.locked === true) {
-        cl.dorLF = cl.dorRF = cl.dorLB = cl.dorRB = false;
-        if (/车门未锁/.test(sTxt)) sTxt = '车门已锁';
+        // 只改锁的状态，不改门的开闭：门还开着就得说“车门未关”
+        var anyDoorOpen = cl.dorLF || cl.dorRF || cl.dorLB || cl.dorRB;
+        if (/车门未锁|车辆未锁/.test(sTxt)) sTxt = anyDoorOpen ? '车门未关·已上锁' : '车门已锁';
       } else if (bleOv.locked === false) {
         // 开锁 ≠ 开门：原厂开锁只解锁，不点亮门层。这里绝不能再把前门画成“已开”
         if (sTxt === '车门已锁' || sTxt === '车辆已锁') sTxt = '车门未锁';
@@ -1989,7 +1990,7 @@ function esc(s) {
     var realLocked = lockedNow;
     if (realLocked === null && /未锁|已解锁/.test(sTxt)) realLocked = false;
     if (realLocked === null && /已锁|上锁/.test(sTxt)) realLocked = true;
-    if (bleOv.at && Date.now() - bleOv.at < 60000 && bleOv.locked !== null && bleOv.locked !== undefined) {
+    if (bleOv.at && Date.now() - bleOv.at < 8000 && bleOv.locked !== null && bleOv.locked !== undefined) {
       lockedNow = bleOv.locked === true;
     }
     var wndAny = cl.wndLF || cl.wndRF || cl.wndLB || cl.wndRB || cl.wndTop || cl.wndGeneric;
@@ -2710,6 +2711,11 @@ function esc(s) {
       bleOv.at = Date.now();
       // 成功后不再弹横条提示，安静刷新就行
       setTimeout(refreshHome, 1200);
+      // 3 秒后再拉一次车机真值：锁没锁以车机为准，防“界面说已锁、车其实没锁”
+      setTimeout(function () {
+        try { if (api.fetchStatus) api.fetchStatus().catch(function () {}); } catch (eF) {}
+        try { setTimeout(refreshHome, 1500); } catch (eR) {}
+      }, 3000);
       setTimeout(refreshHome, 45000);
     } catch (e) {
       try { clearTimeout(tWait); } catch (e9) {}
