@@ -542,7 +542,7 @@ function esc(s) {
     }
     var bitLocked = bits && bits.locked !== undefined && bits.locked !== '' ? bits.locked === '1' : null;
     var bs1 = bleSt();
-    var bf1 = !!(bs1 && bs1.connected && bs1.vst && String(bs1.vst).length >= 16);
+    var bf1 = !!(bs1 && bs1.vst && String(bs1.vst).length >= 16 && freshVst(bs1));
     if (!txt.length && !bf1) {
       if (live.locked !== undefined && !on1(live.locked)) txt.push('车门未锁');
     }
@@ -1155,7 +1155,7 @@ function esc(s) {
     var cnt = 0;
     if (has(lf)) cnt++; if (has(rf)) cnt++; if (has(lb)) cnt++; if (has(rb)) cnt++; if (has(tp)) cnt++;
     var bsW = bleSt();
-    var bfW = !!(bsW && bsW.connected && bsW.vst && String(bsW.vst).length >= 16);
+    var bfW = !!(bsW && bsW.vst && String(bsW.vst).length >= 16 && freshVst(bsW));
     if (cnt > 1 && !bfW) {
       // 服务器把这台车每一块窗都报了，这才是准的（蓝牙连着时以车机 69 为准，不用服务器旧报文）
       r.lf = on1(lf); r.rf = on1(rf); r.lb = on1(lb); r.rb = on1(rb); r.top = on1(tp);
@@ -1928,7 +1928,7 @@ function esc(s) {
     var sTxt = statusText(d, live);
     var bits = stateBits() || {};
     // 蓝牙已经连上、车机也在发 69 状态帧：门/尾门只信车机，绝不再拿服务器旧缓存画门
-    var bleFresh = !!(bt && bt.connected && bt.vst && String(bt.vst).length >= 16);
+    var bleFresh = !!(bt && bt.vst && String(bt.vst).length >= 16 && freshVst(bt));
     var lockedForDoor = null;
     if (bits && bits.locked !== undefined && bits.locked !== '') lockedForDoor = String(bits.locked) === '1';
     else if (!bleFresh && live.locked !== undefined && live.locked !== null) lockedForDoor = on1(live.locked);
@@ -2484,6 +2484,11 @@ function esc(s) {
   // 以前是 bt.connected && bt.ready 才走蓝牙，握手没成 / 链路掉了就掉进网络分支，
   // 免登录蓝牙模式下根本没有会话，wx.request 必然报 “Unable to resolve host”。
   function bleSt() { try { return ble.getState() || {}; } catch (e) { return {}; } }
+  /** 车机 69 帧是否还算新鲜：蓝牙断了但 5 分钟内收到过，就继续用这份（比服务器旧缓存准） */
+  function freshVst(b) {
+    var at = b && b.st69 && b.st69.at;
+    return !!at && (Date.now() - at) < 300000;
+  }
   var BLE_KEY = {
     unlock: 'unlock', lock: 'lock',
     trunk: 'trunk', trunkClose: 'trunkClose',
