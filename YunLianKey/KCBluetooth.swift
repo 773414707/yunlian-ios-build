@@ -897,7 +897,9 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         let ud = UserDefaults.standard
         let un = ud.integer(forKey: "kc_pke_un")
         let lk = ud.integer(forKey: "kc_pke_lk")
-        let payload: [UInt8] = [1, 0, UInt8(un == 0 ? 70 : un), UInt8(lk == 0 ? 8 : lk), 0, 0]
+                // 与安卓 pkeArm 逐字节一致：btpke=1、btpkerate=2（安卓默认也是 2，填 0 车机不认）、
+        // rssi_unlock=近车门限、rssi_lock=离车档位、key_303130/key_powdey 两位填 0
+        let payload: [UInt8] = [1, 2, UInt8(un == 0 ? 70 : un), UInt8(lk == 0 ? 8 : lk), 0, 0]
         if let e = sendPkeFrame(payload) {
             pkeLog?("无钥匙进入参数没写进车机：" + e)
         } else {
@@ -911,7 +913,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
                     var q: [UInt8] = [0xFF, 0x00, 0x10, s0.pkeSeq]
                     for _ in 0..<15 { q.append(0) }
                     q.append(UInt8(q.reduce(0) { ($0 + Int($1)) & 0xFF }))
-                    p0.writeValue(Data(q), for: ch0, type: ch0.properties.contains(.write) ? .withResponse : .withoutResponse)
+                    s0.enqueuePke(q, ch0)
                 }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
@@ -930,8 +932,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         bytes.append(contentsOf: body)
         let sum = UInt8(bytes.reduce(0) { ($0 + Int($1)) & 0xFF })
         bytes.append(sum)
-        let type: CBCharacteristicWriteType = ch.properties.contains(.write) ? .withResponse : .withoutResponse
-        p.writeValue(Data(bytes), for: ch, type: type)
+        enqueuePke(bytes, ch)
         return nil
     }
 
@@ -940,17 +941,25 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         return Int(String(hex[at...at+1]), radix: 16)
     }
 
+    /// PKE 帧也走同一条写队列：一次只挂一条，等写回调再发下一条，避免和网页指令抢 GATT 丢帧
+    private func enqueuePke(_ bytes: [UInt8], _ ch: CBCharacteristic) {
+        let svc = ch.service.map { full($0.uuid) } ?? ""
+        let noResp = !ch.properties.contains(.write)
+        writeQ.append((CBUUID(string: svc), CBUUID(string: ch.uuid.uuidString), Data(bytes), "__pke", noResp))
+        pump()
+    }
+
     private func writableChar(_ p: CBPeripheral) -> CBCharacteristic? {
+        // 照安卓 BleBridge 的绑定规则：只认 FFE0 服务里的 FFE1；FFE1 不可写时用 FFE3。
+        // FFE2 是只写不通知的口子，往那儿发帧等于石沉大海 —— 以前“第一个能写的”会挑到它。
         let svcs = p.services ?? []
-        // 原厂主通道 FFE0/FFE1 优先，没有再挑第一个能写的
         for s in svcs where full(s.uuid).hasPrefix("FFE0") {
-            if let c = s.characteristics?.first(where: { full($0.uuid).hasPrefix("FFE1") }) {
+            let cs = s.characteristics ?? []
+            for c in cs where full(c.uuid).hasPrefix("FFE1") {
                 if c.properties.contains(.write) || c.properties.contains(.writeWithoutResponse) { return c }
             }
-        }
-        for s in svcs {
-            if let c = (s.characteristics ?? []).first(where: { $0.properties.contains(.write) || $0.properties.contains(.writeWithoutResponse) }) {
-                return c
+            for c in cs where full(c.uuid).hasPrefix("FFE3") {
+                if c.properties.contains(.write) || c.properties.contains(.writeWithoutResponse) { return c }
             }
         }
         return nil
