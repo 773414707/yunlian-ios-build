@@ -362,6 +362,29 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         waitConnect.removeAll()
         if let d = nativeWait { nativeWait = nil; d(nil) }
         peripheral.discoverServices(nil)
+
+        // 连上就当作“回到车边”：安卓就是连上马上解锁，这里补上
+        let ud = UserDefaults.standard
+        if !pkeWatchOn, ud.string(forKey: "kc_pke") == "1" {
+            let un = ud.integer(forKey: "kc_pke_un")
+            let lk = ud.integer(forKey: "kc_pke_lk")
+            startPkeWatch(unlock: un == 0 ? 70 : un, lockLevel: lk == 0 ? 8 : lk)
+        }
+        if pkeWatchOn {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                guard let s = self, s.isConnected, s.pkeWatchOn, s.pkeLocked else { return }
+                if let last = s.pkeLastAct, Date().timeIntervalSince(last) < 8 { return }
+                s.readRSSINative { r in
+                    guard let v = r, let s2 = self else { return }
+                    let dbm = Double(v)
+                    guard dbm >= s2.pkeUnlockDbm else { return }
+                    s2.pkeLocked = false
+                    s2.pkeLastAct = Date()
+                    s2.pkeLog?("连上了 \(v) dBm → 直接开锁（安卓同款行为）")
+                    s2.pkeFire(true)
+                }
+            }
+        }
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
@@ -524,6 +547,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     private var manualClose = false
     private var reconnectTries = 0
     private var awayTimer: Timer?
+    private var lastRssiLog = Date(timeIntervalSince1970: 0)
     private var lastPkePoll = Date(timeIntervalSince1970: 0)
 
     var connectedIdNative: String { connId }
@@ -578,6 +602,22 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         manualClose = true
         reconnectTries = 0
         closeConn()
+    }
+
+    /// 冷启动/回前台：像安卓一样自己把上次那台车机连回来（PKE 要靠这一步才“进车就解锁”）
+    func autoLinkLast(_ done: ((String?) -> Void)? = nil) {
+        if isConnected { done?(nil); return }
+        guard let id = UserDefaults.standard.string(forKey: "kc_ble_last_id"), !id.isEmpty else {
+            done?("没有上次的车机"); return
+        }
+        connectNative(id) { [weak self] err in
+            guard let s = self else { done?(err); return }
+            if err == nil {
+                s.pkeLog?("自动连回上次的车机")
+                s.runJS("window.__kcNativeLinked && window.__kcNativeLinked()")
+            }
+            done?(err)
+        }
     }
 
     /// 上次连过的车机（断开后仍留在本机，重进页面能直接重连）
@@ -655,8 +695,20 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         guard isConnected else { return }
         readRSSINative { [weak self] r in
             guard let s = self, let v = r else { return }
-            s.pkeDecide(Double(v))
+            let dbm = Double(v)
+            // 每 3 秒把当前信号写进日志：用户能自己看到“我站在车边到底读多少”
+            if Date().timeIntervalSince(s.lastRssiLog) > 3 {
+                s.lastRssiLog = Date()
+                s.pkeLog?("当前信号 \(Int(dbm)) dBm")
+            }
+            s.pkeDecide(dbm)
         }
+    }
+
+    /// PKE 的动作必须和按钮走同一条加密通道——明文的 3A 车机不认
+    private func pkeFire(_ unlock: Bool) {
+        let js = "window.__kcPkeAct ? window.__kcPkeAct(" + (unlock ? "true" : "false") + ") : false"
+        if Thread.isMainThread { runJS(js) } else { DispatchQueue.main.async { [weak self] in self?.runJS(js) } }
     }
 
     private func pkeDecide(_ rssi: Double) {
@@ -666,13 +718,10 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             if rssi >= pkeUnlockDbm {
                 if pkeNearSince == nil { pkeNearSince = now }
                 if let t0 = pkeNearSince, now.timeIntervalSince(t0) >= 1.2 {
-                    if let e = sendPlain(type: "3A", data: "01000000") {
-                        pkeLog?("走近了（\(Int(rssi)) dBm）想开锁，没发出去：" + e)
-                    } else {
-                        pkeLocked = false
-                        pkeLastAct = now
-                        pkeLog?("走近 \(Int(rssi)) dBm → 已开车门")
-                    }
+                    pkeLocked = false
+                    pkeLastAct = now
+                    pkeLog?("走近 \(Int(rssi)) dBm → 下发开锁（走加密控车通道，和按钮同一条）")
+                    pkeFire(true)
                     pkeNearSince = nil
                 }
             } else {
@@ -682,13 +731,10 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             if rssi <= pkeLockDbm {
                 if pkeFarSince == nil { pkeFarSince = now }
                 if let t0 = pkeFarSince, now.timeIntervalSince(t0) >= 4.0 {
-                    if let e = sendPlain(type: "3A", data: "00010000") {
-                        pkeLog?("走远了（\(Int(rssi)) dBm）想上锁，没发出去：" + e)
-                    } else {
-                        pkeLocked = true
-                        pkeLastAct = now
-                        pkeLog?("走远 \(Int(rssi)) dBm → 已锁车")
-                    }
+                    pkeLocked = true
+                    pkeLastAct = now
+                    pkeLog?("走远 \(Int(rssi)) dBm → 下发上锁（走加密控车通道）")
+                    pkeFire(false)
                     pkeFarSince = nil
                 }
             } else {

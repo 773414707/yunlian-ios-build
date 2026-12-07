@@ -312,7 +312,21 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         quickDone: function(){ post('quickDone'); },
         openPke: function(){ post('openPke'); },
         openBlue: function(){ post('openBlue'); },
-        pinWidget: function(k){ post('pinWidget', k); }
+        pinWidget: function(k){ post('pinWidget', k); },
+        pkeReport: function(s){ post('pkeReport', s); }
+      };
+      function rp(t){ try { if (window.AndroidUi && window.AndroidUi.pkeReport) window.AndroidUi.pkeReport(t); } catch (e) {} }
+      window.__kcPkeAct = function(unlock){
+        try {
+          var fn = unlock ? 'unlock' : 'lock';
+          if (!window.ble || !window.ble[fn]) { rp('控车通道没就绪'); return false; }
+          var p = window.ble[fn]();
+          Promise.resolve(p).then(
+            function(){ rp((unlock ? '开锁' : '上锁') + '已送达（车机回包）'); },
+            function(e){ rp((unlock ? '开锁' : '上锁') + '没送达：' + ((e && e.message) || e)); }
+          );
+          return true;
+        } catch (e2) { rp('调用失败：' + ((e2 && e2.message) || e2)); return false; }
       };
     })();
     """
@@ -420,6 +434,8 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
                                       preferredStyle: .alert)
             a.addAction(UIAlertAction(title: "知道了", style: .default, handler: nil))
             present(a, animated: true, completion: nil)
+        case "pkeReport":
+            KCBluetooth.shared.pkeLog?("车机：" + (body["a"] as? String ?? ""))
         case "quickDone":
             // 指令已经发出去：闪一下状态就退回桌面
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in

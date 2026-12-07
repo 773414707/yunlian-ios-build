@@ -30,6 +30,12 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
             let lk = ud.integer(forKey: "kc_pke_lk")
             KCBluetooth.shared.startPkeWatch(unlock: un == 0 ? 70 : un, lockLevel: lk == 0 ? 8 : lk)
         }
+        // PKE 开着：冷启动等网页加载完，自己连回上次那台车机（安卓就是这个行为）
+        if ud.string(forKey: "kc_pke") == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) {
+                if !KCBluetooth.shared.isConnected { KCBluetooth.shared.autoLinkLast(nil) }
+            }
+        }
         return true
     }
 
@@ -117,6 +123,12 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     func applicationDidBecomeActive(_ application: UIApplication) {
+        // 回到前台：PKE 开着就把上次的车机连回来（断过的话）
+        if UserDefaults.standard.string(forKey: "kc_pke") == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                if !KCBluetooth.shared.isConnected { KCBluetooth.shared.autoLinkLast(nil) }
+            }
+        }
         // 静默控车那一趟已经结束了：撤掉黑幕，App 正常可用
         if UserDefaults.standard.bool(forKey: "kcQuickDone"),
            UserDefaults.standard.bool(forKey: "kcQuickOnly") {

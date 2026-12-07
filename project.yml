@@ -35,7 +35,7 @@ targets:
         PRODUCT_NAME: YunLianKey
         INFOPLIST_FILE: YunLianKey/Info.plist
         MARKETING_VERSION: "1.0.0"
-        CURRENT_PROJECT_VERSION: "1459"
+        CURRENT_PROJECT_VERSION: "1460"
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_ENTITLEMENTS: YunLianKey/YunLianKey.entitlements
         DEVELOPMENT_TEAM: UMACBN562C
@@ -60,7 +60,7 @@ targets:
         INFOPLIST_FILE: KongcheWidget/Info.plist
         CODE_SIGN_ENTITLEMENTS: KongcheWidget/KongcheWidget.entitlements
         MARKETING_VERSION: "1.0.0"
-        CURRENT_PROJECT_VERSION: "1459"
+        CURRENT_PROJECT_VERSION: "1460"
         DEVELOPMENT_TEAM: UMACBN562C
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: "Apple Distribution: han wei"
