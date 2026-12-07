@@ -424,6 +424,8 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             "characteristicId": full(characteristic.uuid),
             "value": d.hexUpper
         ])
+        let h = d.hexUpper
+        if let cb = onNotifyFrame { DispatchQueue.main.async { cb(h) } }
     }
 
     // MARK: - 给原生页面用（PKE 设置页，不经过网页）
@@ -432,6 +434,9 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     var connectedName: String { conn?.name ?? conn?.identifier.uuidString.uppercased() ?? "" }
 
     private var pendingRssiNative: [(Int?) -> Void] = []
+
+    /// 原生页监听车机回包（PKE 页用它判断参数到底写进去没有）
+    var onNotifyFrame: ((String) -> Void)?
 
     // MARK: - 原生「蓝牙扫描 / 连接」页（做法一：界面与连接在原生，认证那一步交回网页一次）
 

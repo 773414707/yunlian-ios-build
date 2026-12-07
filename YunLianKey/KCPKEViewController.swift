@@ -24,6 +24,8 @@ final class KCPKEViewController: UIViewController {
     private let status = UILabel()
     private var refreshTimer: Timer?
     private var reading = false
+    private var lastSendAt: Date?
+    private var sentNote = ""
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -35,12 +37,24 @@ final class KCPKEViewController: UIViewController {
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             self?.refreshConn()
         }
+        KCBluetooth.shared.onNotifyFrame = { [weak self] hex in
+            self?.frameAck(hex)
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         refreshTimer?.invalidate()
         refreshTimer = nil
+        KCBluetooth.shared.onNotifyFrame = nil
+    }
+
+    /// 发完 3 秒内车机有回包，就说明帧真的进去了（这是 iOS 上唯一的确认依据）
+    private func frameAck(_ hex: String) {
+        guard let t = lastSendAt, Date().timeIntervalSince(t) < 3.0 else { return }
+        lastSendAt = nil
+        status.text = sentNote + "，车机已回包 " + String(hex.prefix(12))
+        status.textColor = UIColor(red: 0.09, green: 0.53, blue: 0.31, alpha: 1)
     }
 
     // MARK: - 骨架
@@ -369,6 +383,7 @@ final class KCPKEViewController: UIViewController {
         ud.set(sw.isOn ? "1" : "0", forKey: kOn)
         syncGroup()
         push("正在下发「" + (sw.isOn ? "打开" : "关闭") + "无钥匙进入」…")
+        sendCfg()
     }
 
     @objc private func pickUnlock() {
@@ -407,6 +422,15 @@ final class KCPKEViewController: UIViewController {
         ud.set(un(), forKey: kUn)
         ud.set(lockSens(), forKey: kLk)
         syncGroup()
+        sendCfg()
+    }
+
+    /// 组 FF00 明文帧写进车机：开关和保存走同一条路，不再出现“开关只存本地”
+    private func sendCfg() {
+        guard KCBluetooth.shared.isConnected else {
+            push("没发到车机：蓝牙还没连上车机，先去蓝牙扫描页连上", bad: true)
+            return
+        }
         let payload: [UInt8] = [
             sw.isOn ? 1 : 0,
             0,
@@ -417,8 +441,21 @@ final class KCPKEViewController: UIViewController {
         ]
         if let err = KCBluetooth.shared.sendPkeFrame(payload) {
             push("没发到车机：" + err, bad: true)
-        } else {
-            push("已发到车机：开锁信号 " + String(un()) + "，关锁灵敏度 " + String(lockSens()))
+            return
+        }
+        lastSendAt = Date()
+        sentNote = "已发到车机：无钥匙进入" + (sw.isOn ? "开" : "关") +
+            "，开锁信号 " + String(un()) + "，关锁灵敏度 " + String(lockSens())
+        push(sentNote)
+        // 车机不回包时也不能一直“正在下发”，2 秒后给个兜底说法
+        let sent = "已发出：无钥匙进入" + (sw.isOn ? "开" : "关") +
+            "，开锁 " + String(un()) + "，关锁 " + String(lockSens()) + "（车机没回确认）"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+            guard let s = self else { return }
+            if s.status.text.contains("正在下发") {
+                s.status.text = sent
+                s.status.textColor = UIColor(red: 0.62, green: 0.45, blue: 0.11, alpha: 1)
+            }
         }
     }
 
