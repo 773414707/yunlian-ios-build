@@ -403,20 +403,6 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
                 s.pushPkeCfg()
             }
         }
-        if pkeWatchOn {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
-                guard let s = self, s.isConnected, s.pkeWatchOn else { return }
-                if Date().timeIntervalSince(s.pkeUnlockCool) < 12 { return }
-                s.readRSSINative { r in
-                    guard let v = r, let s2 = self else { return }
-                    let dbm = Double(v)
-                    guard dbm >= s2.pkeUnlockDbm else { return }
-                    s2.pkeUnlockCool = Date()
-                    s2.pkeLog?("连上了 \(v) dBm → 直接开锁（安卓同款行为）")
-                    s2.pkeFire(true)
-                }
-            }
-        }
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
@@ -469,7 +455,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
                 settled = true
                 s.central?.cancelPeripheralConnection(p)
                 if let d = s.nativeWait { s.nativeWait = nil; d("连不回来") }
-                s.pkeLog?("连不回来了，人已经在远处：回到范围就补发上锁")
+                s.pkeLog?("连不回来了，人可能走远了：回到范围再连上，落锁由车机判")
                 s.pendingLock = true
                 s.retryLockWhenBack(pid, 0)
             }
@@ -489,6 +475,8 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         }
     }
 
+    /// 原厂没有“回来补发上锁”这一说：落锁由车机自己判。
+    /// 这里只负责把连接重新拉起来（车机需要一条连着蓝牙才能测信号），不发任何指令。
     private func retryLockWhenBack(_ pid: String, _ n: Int) {
         guard pendingLock, n < 6 else { pendingLock = false; return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 20.0) { [weak self] in
@@ -496,8 +484,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             s.doConnect(pid) { err in
                 if err == nil {
                     s.pendingLock = false
-                    s.pkeLog?("回到范围了，立刻补发上锁")
-                    s.pkeFire(false)
+                    s.pkeLog?("连回车上，继续把链路保持住（不补发指令，落锁由车机判）")
                 } else {
                     s.retryLockWhenBack(pid, n + 1)
                 }
@@ -505,7 +492,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         }
     }
 
-    /// 连回来之后的短时探测：每秒看一次信号，交给 pkeDecide 判落锁
+    /// 连回来之后的短时探测：只记录信号，判距在车机主控，见 pkeDecide
     private func pkeProbe(_ n: Int) {
         guard n > 0, isConnected else { return }
         readRSSINative { [weak self] r in
@@ -815,59 +802,23 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     }
 
     /// PKE 的动作必须和按钮走同一条加密通道——明文的 3A 车机不认
-    private func pkeFire(_ unlock: Bool) {
+    func pkeFire(_ unlock: Bool) {
         let js = "window.__kcPkeAct ? window.__kcPkeAct(" + (unlock ? "true" : "false") + ") : false"
         if Thread.isMainThread { runJS(js) } else { DispatchQueue.main.async { [weak self] in self?.runJS(js) } }
     }
 
     private func pkeDecide(_ rssi: Double) {
-        let now = Date()
-        // 车在着车/行驶：人在车里，信号本来就在 -80 上下抖，这一律不许动作（行驶中乱锁就是这里）
-        if carPkeArmed {
-            if !pkePausedLogged {
-                pkePausedLogged = true
-                pkeLog?("主控已接管无钥匙进入，手机不再判距离")
-            }
-            return
+        // 照安卓（原厂 BleYZ01）：手机这边根本不判距离。
+        // 原厂驱动里没有任何“按 RSSI 阈值发上锁/解锁”的循环，303112/303117 只在用按钮时发；
+        // 距离判定在车机主控里做——车机自己读信号、自己开锁落锁。
+        // 手机唯一要做的事：把参数（开锁距离 / 落锁灵敏度）写进车机，然后**保持蓝牙连着**，
+        // 让车机一直有信号可测。这里只记录信号，绝不发任何开锁/上锁指令。
+        if !pkePausedLogged {
+            pkePausedLogged = true
+            pkeLog?("距离由车机主控判定，手机只保持连接（当前 " + String(Int(rssi)) + " dBm）")
         }
-        if carMoving {
-            if !pkePausedLogged {
-                pkePausedLogged = true
-                pkeLog?("车辆在启动/行驶，自动感应先暂停（熄火后再管）")
-            }
-            pkeNearSince = nil
-            pkeFarSince = nil
-            return
-        }
-        pkePausedLogged = false
-        // 不再拿内存里的“已锁/已开”当依据：那个状态一旦和车上不一样，后面就再也不发了
-        // （用户实测：站在车边 -57 dBm，App 认为已经开过，于是一直不动）。
-        // 开锁、上锁本身是幂等的，只按距离 + 冷却时间决定要不要再发一次。
-        if rssi >= pkeUnlockDbm {
-            if pkeNearSince == nil { pkeNearSince = now }
-            if let t0 = pkeNearSince, now.timeIntervalSince(t0) >= 1.2,
-               now.timeIntervalSince(pkeUnlockCool) >= 30 {
-                pkeNearSince = nil
-                pkeUnlockCool = now
-                pkeLog?("走近 \(Int(rssi)) dBm → 下发开锁")
-                pkeFire(true)
-            }
-        } else {
-            pkeNearSince = nil
-        }
-
-        if rssi <= pkeLockDbm {
-            if pkeFarSince == nil { pkeFarSince = now }
-            if let t0 = pkeFarSince, now.timeIntervalSince(t0) >= 3.5,
-               now.timeIntervalSince(pkeLockCool) >= 30 {
-                pkeFarSince = nil
-                pkeLockCool = now
-                pkeLog?("走远 \(Int(rssi)) dBm → 下发上锁")
-                pkeFire(false)
-            }
-        } else {
-            pkeFarSince = nil
-        }
+        pkeNearSince = nil
+        pkeFarSince = nil
     }
 
     /// 组一帧 FF00 明文（FF00 + 类型 + 序号 + 15 字节数据 + 字节和）直接写进车机
