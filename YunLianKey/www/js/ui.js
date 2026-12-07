@@ -11005,6 +11005,11 @@ function esc(s) {
     }
     else if (v === 'ble') viewBle();
     else if (v === 'scan') {
+      // iOS：这一页已经搬成原生（扫描/连接/断开/状态），网页不再画
+      if (window.AndroidUi && AndroidUi.openBlue) {
+        try { AndroidUi.openBlue(); } catch (e0) {}
+        return;
+      }
       viewScan();
       // 扫描页的状态行（蓝牙/授权/定位）每 1.5 秒重读一次，用户中途去设置里开了权限回来就能看到变化
       timer = setInterval(function () {
@@ -11053,6 +11058,28 @@ function esc(s) {
       if (window.AndroidUi && window.AndroidUi.quickDone) window.AndroidUi.quickDone();
     }, (ms === undefined ? 450 : ms)); } catch (e) {}
   }
+  // 原生蓝牙页：原生连上后由网页接手做服务/通知/33 握手（只交接这一次）
+  window.__kcNativeLinked = function (id, name) {
+    try {
+      ble.connect({ deviceId: String(id || ''), name: String(name || '') }).then(function () {
+        try { wx.showToast({ title: '车机已认证', icon: 'success' }); } catch (e) {}
+      }).catch(function (e) {
+        try { wx.showToast({ title: '认证没过：' + ((e && e.message) || ''), icon: 'none', duration: 2600 }); } catch (e2) {}
+      });
+    } catch (e3) {}
+    return true;
+  };
+  // 原生蓝牙页关掉：回到进来之前的那一页
+  window.__kcBlueClosed = function () {
+    try {
+      var back = navStack.length ? navStack.pop() : 'home';
+      go(back, { noStack: true });
+    } catch (e) {
+      try { go('home'); } catch (e2) {}
+    }
+    return true;
+  };
+
   window.__kcQuick = function (r) {
     var r0 = String(r || '');
     if (r0.indexOf('cmd:') === 0) {

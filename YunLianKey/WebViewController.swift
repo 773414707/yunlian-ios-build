@@ -310,7 +310,8 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         askCamera: function(){ post('askCamera'); },
         pickContact: function(){ post('pickContact'); },
         quickDone: function(){ post('quickDone'); },
-        openPke: function(){ post('openPke'); }
+        openPke: function(){ post('openPke'); },
+        openBlue: function(){ post('openBlue'); }
       };
     })();
     """
@@ -406,6 +407,11 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
             let vc = KCPKEViewController()
             vc.modalPresentationStyle = .fullScreen
             present(vc, animated: true, completion: nil)
+        case "openBlue":
+            // 原生「蓝牙扫描 / 连接」页：扫描、连接、断开、状态全在原生做
+            let bvc = KCBlueViewController()
+            bvc.modalPresentationStyle = .fullScreen
+            present(bvc, animated: true, completion: nil)
         case "quickDone":
             // 指令已经发出去：闪一下状态就退回桌面
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in

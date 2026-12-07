@@ -343,11 +343,13 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         UserDefaults.standard.set(connId, forKey: "kc_ble_last")
         for c in waitConnect { ok(c, [:]) }
         waitConnect.removeAll()
+        if let d = nativeWait { nativeWait = nil; d(nil) }
         peripheral.discoverServices(nil)
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         event("state", ["deviceId": peripheral.identifier.uuidString.uppercased(), "connected": false])
+        if let d = nativeWait { nativeWait = nil; d("连不上（" + (error?.localizedDescription ?? "未知") + "）") }
         for c in waitConnect { fail(c, "连不上（" + (error?.localizedDescription ?? "未知") + "）") }
         waitConnect.removeAll()
         conn = nil; connId = ""
@@ -355,6 +357,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         event("state", ["deviceId": peripheral.identifier.uuidString.uppercased(), "connected": false])
+        if let d = nativeWait { nativeWait = nil; d("连接断开了") }
         if !waitConnect.isEmpty {
             for c in waitConnect { fail(c, "连接断开了（" + (error?.localizedDescription ?? "") + "）") }
             waitConnect.removeAll()
@@ -429,6 +432,55 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     var connectedName: String { conn?.name ?? conn?.identifier.uuidString.uppercased() ?? "" }
 
     private var pendingRssiNative: [(Int?) -> Void] = []
+
+    // MARK: - 原生「蓝牙扫描 / 连接」页（做法一：界面与连接在原生，认证那一步交回网页一次）
+
+    private var nativeWait: ((String?) -> Void)?
+
+    var connectedIdNative: String { connId }
+
+    /// 扫到的设备快照：有名字的排前面，同组按信号强弱
+    func scanSnapshot() -> [[String: Any]] {
+        return found.values.sorted { a, b in
+            let na = (a["name"] as? String) ?? ""
+            let nb = (b["name"] as? String) ?? ""
+            if na.isEmpty != nb.isEmpty { return !na.isEmpty }
+            return ((a["RSSI"] as? Int) ?? -127) > ((b["RSSI"] as? Int) ?? -127)
+        }
+    }
+
+    @discardableResult
+    func startScanNative() -> String? {
+        ensureCentral()
+        guard let c = central else { return "蓝牙初始化失败" }
+        if c.state != .poweredOn { return "手机蓝牙没开" }
+        stopScan()
+        found.removeAll()
+        c.scanForPeripherals(withServices: nil,
+                             options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
+        return nil
+    }
+
+    func stopScanNative() { stopScan() }
+
+    func connectNative(_ id: String, _ done: @escaping (String?) -> Void) {
+        ensureCentral()
+        let up = id.uppercased()
+        if let p = conn, p.identifier.uuidString.uppercased() == up, p.state == .connected {
+            done(nil); return
+        }
+        guard let p = device(up) else { done("没找到这台车机，请重新扫描"); return }
+        nativeWait = done
+        connId = up
+        stopScan()
+        conn = p
+        p.delegate = self
+        central?.connect(p, options: nil)
+    }
+
+    func disconnectNative() { closeConn() }
+
+    func runJS(_ js: String) { eval(js) }
 
     func readRSSINative(_ done: @escaping (Int?) -> Void) {
         guard let p = conn, p.state == .connected else { done(nil); return }
