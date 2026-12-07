@@ -2075,3 +2075,25 @@ body[data-t="night"] .dkx-btc, body[data-t="blue"] .dkx-btc { background: linear
 .wash-tip .wt-l b{display:block;font-size:15px;color:#1b4fa0;font-weight:600;margin-bottom:2px}
 .wash-tip .wt-l span{display:block;font-size:12.5px;color:#4a6c9b;line-height:1.45}
 .wash-tip .wt-b{flex:none;font-size:13px;color:#fff;background:#2e80ff;border-radius:10px;padding:7px 14px}
+
+/* 登录页协议勾选 + 协议全文层 */
+.agree-row{display:flex;align-items:center;flex-wrap:wrap;gap:2px;margin:10px 2px 12px;font-size:12.5px;line-height:1.5;color:#6b7a90}
+.agree{display:flex;align-items:center;gap:7px;cursor:pointer}
+.agree input{position:absolute;opacity:0;width:0;height:0}
+.agree-tick{width:17px;height:17px;border-radius:50%;border:1.5px solid #b9c6d8;display:inline-block;position:relative;flex:0 0 auto;transition:.15s}
+.agree input:checked + .agree-tick{background:#1f6bff;border-color:#1f6bff}
+.agree input:checked + .agree-tick:after{content:'';position:absolute;left:4.5px;top:1.5px;width:5px;height:9px;border:2px solid #fff;border-top:0;border-left:0;transform:rotate(42deg)}
+.agree-txt{color:#6b7a90}
+.agree-link{color:#1f6bff;text-decoration:none}
+.agree-and{color:#6b7a90}
+.shake{animation:agreeShake .18s 3}
+@keyframes agreeShake{0%,100%{transform:translateX(0)}25%{transform:translateX(-5px)}75%{transform:translateX(5px)}}
+.agree-layer{position:fixed;left:0;top:0;right:0;bottom:0;z-index:9999;background:#fff;display:flex;flex-direction:column;overflow:hidden}
+.agree-head{flex:0 0 auto;height:52px;display:flex;align-items:center;padding:0 18px;border-bottom:1px solid #eef2f7;background:#fff}
+.agree-title{flex:1;font-size:17px;font-weight:600;color:#1b2b43}
+.agree-close{width:32px;height:32px;line-height:30px;text-align:center;font-size:22px;color:#8fa0b6}
+.agree-body{flex:1 1 auto;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:16px 18px 24px}
+.agree-date{font-size:12px;color:#98a7bb;margin-bottom:12px}
+.agree-body h3{font-size:15px;color:#1b2b43;margin:18px 0 8px;font-weight:600}
+.agree-body p{font-size:13.5px;line-height:1.85;color:#41536b;margin:0 0 10px;text-align:justify;word-break:break-word}
+.agree-foot{flex:0 0 auto;padding:10px 18px calc(12px + env(safe-area-inset-bottom));background:#fff;border-top:1px solid #eef2f7}

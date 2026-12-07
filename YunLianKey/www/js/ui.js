@@ -3,7 +3,7 @@
   'use strict';
   var api = window.api, ble = window.ble;
   var root = document.getElementById('root');
-  var APP_VER = '1.0.1426';   // 三端统一版本号：发版时同步改这里
+  var APP_VER = '1.0.1427';   // 三端统一版本号：发版时同步改这里
   var cur = '';
   // 页面导航栈：返回键/侧滑一律回上一级，不再一律跳首页
   var navStack = [];
@@ -1411,6 +1411,41 @@ function esc(s) {
     } catch (e) {}
   }
 
+  /** 协议全文：全屏铺开，读完点“我已阅读并同意”就直接勾上，不用回去再点一次 */
+  function openAgree(doc) {
+    var d = (window.KC_AGREE || {})[doc];
+    if (!d) { wx.showToast({ title: '协议内容缺失', icon: 'none' }); return; }
+    var old = document.getElementById('agreeLayer');
+    if (old) old.parentNode.removeChild(old);
+    var layer = document.createElement('div');
+    layer.id = 'agreeLayer';
+    layer.className = 'agree-layer';
+    var h = '<div class="agree-head"><div class="agree-title">' + esc(d.title) + '</div><div class="agree-close" id="agreeClose">×</div></div>';
+    h += '<div class="agree-body"><div class="agree-date">' + esc(d.updated || '') + '</div>';
+    var it = d.intro || [];
+    for (var i = 0; i < it.length; i++) h += '<p>' + esc(it[i]) + '</p>';
+    var ss = d.sections || [];
+    var ps;
+    for (var j = 0; j < ss.length; j++) {
+      h += '<h3>' + esc(ss[j].h || '') + '</h3>';
+      ps = ss[j].p || [];
+      for (var k = 0; k < ps.length; k++) h += '<p>' + esc(ps[k]) + '</p>';
+    }
+    h += '</div><div class="agree-foot"><button class="big-btn" id="agreeOk">我已阅读并同意</button></div>';
+    layer.innerHTML = h;
+    document.body.appendChild(layer);
+    layer.scrollTop = 0;
+    document.getElementById('agreeOk').addEventListener('click', function () {
+      var c = document.getElementById('agreeChk');
+      if (c) c.checked = true;
+      cfgSet('kc_agree', '1');
+      if (layer.parentNode) layer.parentNode.removeChild(layer);
+    });
+    document.getElementById('agreeClose').addEventListener('click', function () {
+      if (layer.parentNode) layer.parentNode.removeChild(layer);
+    });
+  }
+
   function viewLogin() {
     var last = '';
     var pwd = '';
@@ -1422,6 +1457,7 @@ function esc(s) {
     } catch (e) {}
     var bioOn = bioCan();
     var bioSay = !bioOn ? '这台手机还没设锁屏/指纹' : (pwd ? '按一下指纹，不用再输密码' : '先登录一次，下次按指纹直接进');
+    var agreed = cfg('kc_agree', '0') === '1';
     root.innerHTML = '<div class="page login2">' +
       '<div class="lg-bg"><span class="orb o1"></span><span class="orb o2"></span><span class="orb o3"></span></div>' +
       '<div class="safe-top"></div>' +
@@ -1438,9 +1474,24 @@ function esc(s) {
         '<label class="chk"><input type="checkbox" id="save"' + (rem === '1' ? ' checked' : '') + '><span>保存账号密码</span></label>' +
         '<div class="link" id="forgot">忘记密码？</div>' +
       '</div>' +
+      '<div class="agree-row" id="agreeRow">' +
+        '<label class="agree"><input type="checkbox" id="agreeChk"' + (agreed ? ' checked' : '') + '><span class="agree-tick"></span></label>' +
+        '<span class="agree-txt">我已阅读并同意</span>' +
+        '<a class="agree-link" data-doc="eula">《用户协议》</a><span class="agree-and">和</span>' +
+        '<a class="agree-link" data-doc="privacy">《隐私政策》</a>' +
+      '</div>' +
       '<button class="big-btn" id="go">登 录</button>' +
       '<div class="lg-ver">v' + APP_VER + '</div>' +
       '</div>';
+    var chkA = document.getElementById('agreeChk');
+    if (chkA) chkA.addEventListener('change', function () { cfgSet('kc_agree', this.checked ? '1' : '0'); });
+    var lks = document.querySelectorAll('.agree-link');
+    for (var li = 0; li < lks.length; li++) {
+      lks[li].addEventListener('click', function (ev) {
+        ev.preventDefault();
+        openAgree(this.getAttribute('data-doc'));
+      });
+    }
     var goBtn = document.getElementById('go');
     goBtn.addEventListener('click', function () { if (goBtn._suppress) { goBtn._suppress = false; return; } doLogin(); });
     // 长按 5 秒进入蓝牙配对：全程无提示，配对没成功就回登录页，进不了主页
@@ -1523,6 +1574,13 @@ function esc(s) {
   };
 
   async function doLogin(a0, p0) {
+    if (!a0 && (cfg('kc_agree', '0') !== '1')) {
+      wx.showToast({ title: '请先阅读并同意用户协议和隐私政策', icon: 'none', duration: 3000 });
+      var rr = document.getElementById('agreeRow');
+      if (rr) { rr.classList.add('shake'); setTimeout(function () { rr.classList.remove('shake'); }, 600); }
+      return;
+    }
+
     var a = a0 || document.getElementById('acc').value.trim();
     var p = p0 || document.getElementById('pwd').value.trim();
     if (!a || !p) { wx.showToast({ title: '账号密码都要填', icon: 'none' }); return; }
