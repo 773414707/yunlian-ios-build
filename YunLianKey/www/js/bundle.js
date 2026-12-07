@@ -4600,6 +4600,8 @@ module.exports = {
   saveTarget,
   bindMyMac, macIsMine, cleanName,
   clearTarget,
+  lock: function () { return cmdLock(false); },
+  unlock: function () { return cmdUnlock(false); },
   handshake,
   queryAir,
   setAir,

@@ -359,10 +359,16 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
       window.__kcKeepOff = kcKeepStop;
       window.__kcPkeAct = function(unlock){
         var fn = unlock ? 'unlock' : 'lock';
+        // bundle 顶层原来只导出了 pke.lock/pke.unlock，没有 lock/unlock，自动感应一直卡在
+        // “控车通道没就绪”——这一版两个入口都认，哪个在就用哪个
+        function act(){
+          if (window.ble && typeof window.ble[fn] === 'function') return window.ble[fn]();
+          if (window.ble && window.ble.pke && typeof window.ble.pke[fn] === 'function') return window.ble.pke[fn]();
+          throw new Error('控车通道没就绪');
+        }
         function fire(){
-          if (!window.ble || !window.ble[fn]) { rp('控车通道没就绪'); return false; }
           try {
-            var p = window.ble[fn]();
+            var p = act();
             Promise.resolve(p).then(
               function(){ rp((unlock ? '开锁' : '上锁') + '已送达（车机回包）'); },
               function(e){ rp((unlock ? '开锁' : '上锁') + '没送达：' + ((e && e.message) || e)); }
