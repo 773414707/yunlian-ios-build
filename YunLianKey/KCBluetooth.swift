@@ -382,6 +382,16 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         if conn?.identifier == peripheral.identifier { conn = nil; connId = "" }
         writingNow = false
         writeQ.removeAll()
+        // 走远了/车机休眠导致的意外断开：自己连回来（用户主动断开的不重连）
+        if !manualClose, reconnectTries < 3 {
+            reconnectTries += 1
+            let pid = peripheral.identifier.uuidString.uppercased()
+            event("state", ["deviceId": pid, "connected": false])
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) { [weak self] in
+                guard let s = self, !s.manualClose, !s.isConnected else { return }
+                s.doConnect(pid) { _ in }
+            }
+        }
     }
 
     // MARK: - CBPeripheralDelegate
@@ -458,6 +468,9 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     // MARK: - 原生「蓝牙扫描 / 连接」页（做法一：界面与连接在原生，认证那一步交回网页一次）
 
     private var nativeWait: ((String?) -> Void)?
+    /// 用户主动点了“断开”：这种情况不要自动重连
+    private var manualClose = false
+    private var reconnectTries = 0
 
     var connectedIdNative: String { connId }
 
@@ -486,6 +499,13 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     func stopScanNative() { stopScan() }
 
     func connectNative(_ id: String, _ done: @escaping (String?) -> Void) {
+        manualClose = false
+        reconnectTries = 0
+        doConnect(id, done)
+    }
+
+    /// 真正建连（自动重连也走这里，但不重置重试计数，避免无限连）
+    private func doConnect(_ id: String, _ done: @escaping (String?) -> Void) {
         ensureCentral()
         let up = id.uppercased()
         if let p = conn, p.identifier.uuidString.uppercased() == up, p.state == .connected {
@@ -500,7 +520,11 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         central?.connect(p, options: nil)
     }
 
-    func disconnectNative() { closeConn() }
+    func disconnectNative() {
+        manualClose = true
+        reconnectTries = 0
+        closeConn()
+    }
 
     /// 上次连过的车机（断开后仍留在本机，重进页面能直接重连）
     var lastLinkedId: String {

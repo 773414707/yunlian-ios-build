@@ -311,7 +311,8 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         pickContact: function(){ post('pickContact'); },
         quickDone: function(){ post('quickDone'); },
         openPke: function(){ post('openPke'); },
-        openBlue: function(){ post('openBlue'); }
+        openBlue: function(){ post('openBlue'); },
+        pinWidget: function(k){ post('pinWidget', k); }
       };
     })();
     """
@@ -412,6 +413,13 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
             let bvc = KCBlueViewController()
             bvc.modalPresentationStyle = .fullScreen
             present(bvc, animated: true, completion: nil)
+        case "pinWidget":
+            // iPhone 没有“一键上图”这回事，只能走系统的添加小组件流程
+            let a = UIAlertController(title: "添加桌面卡片",
+                                      message: "回到桌面，长按空白处 → 点左上角「+」→ 搜索「云联数字钥匙」→ 选尺寸 → 添加。",
+                                      preferredStyle: .alert)
+            a.addAction(UIAlertAction(title: "知道了", style: .default, handler: nil))
+            present(a, animated: true, completion: nil)
         case "quickDone":
             // 指令已经发出去：闪一下状态就退回桌面
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
