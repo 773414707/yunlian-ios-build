@@ -33,11 +33,11 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
 
     private func ensureCentral() {
         guard central == nil else { return }
-        // 不要传 CBCentralManagerOptionRestoreIdentifierKey：一旦传了，CoreBluetooth 会强制要求
-        // delegate 实现 centralManager:willRestoreState:，缺了就在初始化这一行 throw 崩溃。
-        // 后台保持连接靠 Info.plist 的 bluetooth-central 后台模式，与状态恢复是两回事。
+        // 传恢复标识：系统因内存把 App 收走时，车机侧的蓝牙事件能把 App 唤回来接着连，
+        // 用户不用打开 App 也能保持近场钥匙可用（willRestoreState 已实现，不会崩）。
         central = CBCentralManager(delegate: self, queue: .main, options: [
-            CBCentralManagerOptionShowPowerAlertKey: false
+            CBCentralManagerOptionShowPowerAlertKey: false,
+            CBCentralManagerOptionRestoreIdentifierKey: "com.kongche.app.kc.central"
         ])
     }
 
@@ -47,6 +47,12 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             for p in list {
                 p.delegate = self
                 devices[p.identifier.uuidString.uppercased()] = p
+                // 系统把那台车机的连接一起交接回来：直接接着用，别让它断了
+                if p.state == .connected {
+                    conn = p
+                    connId = p.identifier.uuidString.uppercased()
+                    p.discoverServices(nil)
+                }
             }
         }
     }
