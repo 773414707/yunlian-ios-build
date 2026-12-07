@@ -1934,9 +1934,6 @@ function esc(s) {
     else if (!bleFresh && live.locked !== undefined && live.locked !== null) lockedForDoor = on1(live.locked);
     // 刚按过开锁/上锁（90 秒内）：高亮跟着这次操作走，别被服务器那份延迟回包立刻改回反状态，
     // 否则点“开锁”后两个键看着都像上锁
-    if (bleOv.at && Date.now() - bleOv.at < 8000 && bleOv.locked !== null && bleOv.locked !== undefined) {
-      lockedForDoor = bleOv.locked === true;
-    }
     // 灯光：车机 69 帧 byte0 0x40=大灯、0x80=小灯
     var lg = ligState();
     var lgBig = !!lg.big;
@@ -1964,9 +1961,7 @@ function esc(s) {
     // 蓝牙通道刚执行完：车模立刻跟着动（原厂蓝牙发完指令车模当场变，不等后台）
     if (bleOv.at && Date.now() - bleOv.at < 8000) {
       if (bleOv.locked === true) {
-        // 只改锁的状态，不改门的开闭：门还开着就得说“车门未关”
-        var anyDoorOpen = cl.dorLF || cl.dorRF || cl.dorLB || cl.dorRB;
-        if (/车门未锁|车辆未锁/.test(sTxt)) sTxt = anyDoorOpen ? '车门未关·已上锁' : '车门已锁';
+        // 车机没回“已锁”就绝不写“已锁”：按了锁只是发出指令，锁没锁只认车机
       } else if (bleOv.locked === false) {
         // 开锁 ≠ 开门：原厂开锁只解锁，不点亮门层。这里绝不能再把前门画成“已开”
         if (sTxt === '车门已锁' || sTxt === '车辆已锁') sTxt = '车门未锁';
@@ -1990,9 +1985,6 @@ function esc(s) {
     var realLocked = lockedNow;
     if (realLocked === null && /未锁|已解锁/.test(sTxt)) realLocked = false;
     if (realLocked === null && /已锁|上锁/.test(sTxt)) realLocked = true;
-    if (bleOv.at && Date.now() - bleOv.at < 8000 && bleOv.locked !== null && bleOv.locked !== undefined) {
-      lockedNow = bleOv.locked === true;
-    }
     var wndAny = cl.wndLF || cl.wndRF || cl.wndLB || cl.wndRB || cl.wndTop || cl.wndGeneric;
     var engOn = (bleFresh && bits.eng !== undefined) ? (bits.eng === '1') : (on1(live.eng) || !!(bits && bits.eng === '1'));
   // 洗车模式：车机那位（urole 0x052）经常回不来，操作事实以本机记录为准，
@@ -2696,6 +2688,20 @@ function esc(s) {
 
   async function runQuick(k, bkey, nkey) {
     var st = bleSt();
+    // 门还开着就点锁：车机本来就不会执行（原厂一样），以前这里先画成“已上锁”才让人以为锁了
+    if (nkey === 'lock' || nkey === 'lockCar') {
+      var nb = stateBits() || {};
+      var btNow = bleSt() || {};
+      var doorOpen = false;
+      if (btNow.connected && btNow.vst) {
+        doorOpen = !!(on1(nb.dorLF) || on1(nb.dorRF) || on1(nb.dorLB) || on1(nb.dorRB));
+      }
+      if (doorOpen) {
+        wx.showToast({ title: '车门还没关，车机不会上锁', icon: 'none', duration: 3000 });
+        setTimeout(refreshHome, 800);
+        return;
+      }
+    }
     busy = true;
     try {
       wx.showLoading({ title: '发送中…', mask: true });
