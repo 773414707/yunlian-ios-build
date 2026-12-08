@@ -4649,6 +4649,22 @@ function esc(s) {
       cb('');
     }).catch(function () { cb(''); });
   }
+  // 静默配对：界面上不提示任何东西。没连上就等连接，连上立刻发 3F（原厂 303457）
+  window.pairSilent = function () {
+    var n = window.__psN || 0;
+    if (n > 10) { window.__psN = 0; return; }
+    var st = {};
+    try { st = ble.getState() || {}; } catch (e) {}
+    if (!st.connected) {
+      window.__psN = n + 1;
+      try { if (ble.autoConnect) ble.autoConnect({ silent: true, onlyLast: true }); } catch (e) {}
+      setTimeout(function () { window.pairSilent(); }, 3000);
+      return;
+    }
+    window.__psN = 0;
+    try { window.AndroidBle.call('pairnow', '{}', ''); } catch (e) {}
+  };
+
   function viewPair() {
     // 和原厂一样：点进去什么都不显示，后台自己配对，系统框弹出来就点「配对」
     _pgOn = true;
@@ -5487,7 +5503,7 @@ function esc(s) {
       '</div>';
 
     pk2UnDots(un); pk2SensDots(sens);
-    document.getElementById('pkPair').addEventListener('click', function () { go('pair'); });
+    document.getElementById('pkPair').addEventListener('click', function () { window.pairSilent(); });
     var encBox = document.getElementById('pkEnc');
     if (encBox) encBox.addEventListener('change', function () {
       var on2 = !!encBox.checked;
@@ -5897,10 +5913,9 @@ function esc(s) {
     cfgSet('kc_shake', '0');
     try { if (window.__ble) window.__ble('shakeCfg', { on: '0', lv: '3' }); } catch (e) {}
     document.getElementById('blPair').addEventListener('click', function () {
-      // 原厂没有“配对”这一步：断了就重新扫、重新直连，3~5 秒就好
-      try { wx.showToast({ title: '正在重连车机…', icon: 'none', duration: 2000 }); } catch (e) {}
-      try { if (ble.disconnect) ble.disconnect(); } catch (e) {}
-      setTimeout(function () { try { if (ble.startScan) ble.startScan(function () {}); } catch (e) {} }, 1200);
+      // 原厂做法：点这一行界面什么都不显示，后台自己发「蓝牙手机配对」命令，
+      // 过几秒车机发起配对，iOS 系统弹出「88880157 想与你的 iPhone 配对」
+      window.pairSilent();
     });
 
     (function () {
