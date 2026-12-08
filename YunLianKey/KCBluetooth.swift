@@ -607,7 +607,14 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
-        guard error == nil, let d = characteristic.value else { return }
+        // 读/收数据失败都从这里出来：如果是“加密不足”，iOS 这时候已经在自动弹「蓝牙配对请求」了
+        if let e = error as NSError? {
+            if e.code == CBATTError.insufficientEncryption.rawValue {
+                pkeLog?("车机要求先配对才能读，系统会弹「蓝牙配对请求」，点配对就行")
+            }
+            return
+        }
+        guard let d = characteristic.value else { return }
         let svc = characteristic.service.map { full($0.uuid) } ?? ""
         event("value", [
             "deviceId": peripheral.identifier.uuidString.uppercased(),
@@ -1111,13 +1118,6 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             }
         }
         return nil
-    }
-
-    /// 读特征的回调：如果车机对“读”要求加密，iOS 会在这里返回「加密不足」并自动开始配对
-    func peripheral(_ peripheral: CBPeripheral, didReadValueFor characteristic: CBCharacteristic, error: Error?) {
-        if let e = error as NSError?, e.code == CBATTError.insufficientEncryption.rawValue {
-            pkeLog?("车机要求先配对才能读，系统会弹「蓝牙配对请求」，点配对就行")
-        }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didReadRSSI RSSI: NSNumber, error: Error?) {
