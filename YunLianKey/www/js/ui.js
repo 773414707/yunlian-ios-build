@@ -4713,31 +4713,41 @@ function esc(s) {
   }
   window.pushBtKey = pushBtKey;
 
-  /** 主动向服务器要一次设备列表，把里面所有 32 位 hex 都当候选钥匙推给原生。
-   *  只靠本地缓存不够 —— 服务器把 btkey 放哪个字段没人知道，这里连原文一起记进 ble.txt。 */
+  /** 一次把所有可能带密钥的接口都拉一遍，把里面 32 位 hex 全当候选钥匙推给原生。
+   *  服务器把 btkey 放哪个字段没人知道 —— 干脆每个接口的原文都记进 ble.txt，一个一个看。 */
   window.pullServerKeys = function () {
-    var tid = '';
-    try { tid = (api.curTid && api.curTid()) || ''; } catch (e) {}
     function nl(t) { try { window.AndroidBle.call('nlog', JSON.stringify({ t: t }), ''); } catch (e) {} }
-    function pick(tag, txt) {
-      var hit = (String(txt || '').match(/[0-9A-Fa-f]{32}/g) || []).map(function (x) { return x.toUpperCase(); });
-      hit = hit.filter(function (x, i, a) { return a.indexOf(x) === i; });
-      nl(tag + ' 原文 ' + String(txt || '').slice(0, 280));
-      if (!hit.length) { nl(tag + ' 里没找到 32 位密钥'); return []; }
-      nl(tag + ' 捞出 ' + hit.length + ' 把：' + hit.map(function (x) { return x.slice(0, 4); }).join(','));
-      return hit;
-    }
     var all = [];
-    try {
-      api.call('20101010', {}, { timeout: 22000 }).then(function (r) {
-        all = all.concat(pick('20101010', JSON.stringify((r && r.body) || {})));
-        var uniq = all.filter(function (x, i, a) { return a.indexOf(x) === i; }).slice(0, 12);
-        if (!uniq.length) return;
-        window.__kcBtKeyPushed = uniq.join(',');
-        try { window.AndroidBle.call('setkeys', JSON.stringify({ keys: uniq }), ''); } catch (e) {}
-      }).catch(function (e) { nl('20101010 拉不到 ' + ((e && e.message) || e)); });
-    } catch (e) {}
-  };
+    function scan(tag, obj) {
+      var txt = JSON.stringify(obj || {});
+      nl(tag + ' 原文 ' + txt.slice(0, 240));
+      var hit = (txt.match(/[0-9A-Fa-f]{32}/g) || []).map(function (x) { return x.toUpperCase(); });
+      hit = hit.filter(function (x, i, a) { return a.indexOf(x) === i; });
+      if (hit.length) {
+        nl(tag + ' 32位：' + hit.map(function (x) { return x.slice(0, 4); }).join(','));
+        for (var i = 0; i < hit.length; i++) all.push(hit[i]);
+      } else { nl(tag + ' 没有32位串'); }
+    }
+    var codes = ['20101010', '20101107', '203100', '20101109'];
+    var i = 0;
+    function next() {
+      if (i >= codes.length) {
+        var uniq = all.filter(function (x, idx, a) { return a.indexOf(x) === idx; }).slice(0, 12);
+        nl('钥匙册 ' + uniq.length + ' 把' + (uniq.length ? '：' + uniq.map(function (x) { return x.slice(0, 4); }).join(',') : ''));
+        if (uniq.length) {
+          window.__kcBtKeyPushed = uniq.join(',');
+          try { window.AndroidBle.call('setkeys', JSON.stringify({ keys: uniq }), ''); } catch (e) {}
+        }
+        return;
+      }
+      var code = codes[i++];
+      try {
+        api.call(code, {}, { timeout: 18000 }).then(function (r) { scan(code, (r && r.body) || {}); next(); })
+          .catch(function (e) { nl(code + ' 失败 ' + ((e && e.message) || e)); next(); });
+      } catch (e) { next(); }
+    }
+    next();
+  };;
 
   window.pairSilent = function () {
     pushBtKey();
@@ -4750,14 +4760,7 @@ function esc(s) {
     if (tid) body.tid = tid;
     function nl(t) { try { window.AndroidBle.call('nlog', JSON.stringify({ t: t }), ''); } catch (e) {} }
     nl('点配对 → 303457 tid=' + tid + ' 云端下发');
-    // 顺手把设备列表原样抓一份：服务器到底给没给 btkey、用的哪个字段名，一眼就能看到
-    try {
-      api.call('20101010', {}, { timeout: 20000 }).then(function (r) {
-        nl('20101010 回：' + JSON.stringify((r && r.body) || {}).slice(0, 300));
-      }).catch(function (e) {
-        nl('20101010 取不到：' + ((e && e.message) || e));
-      });
-    } catch (e) {}
+    try { window.pullServerKeys(); } catch (e) {}
     try {
       api.call('303457', body, { timeout: 45000 }).then(function (r) {
         var sh = (r && r.sysHead) || {};

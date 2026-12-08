@@ -181,6 +181,11 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             }.filter { $0.count >= 32 }.map { String($0.prefix(32)) }
             yzExtraKeys = Array(list.prefix(12))
             bleLog("候选钥匙 " + String(yzKeyCandidates.count) + " 把：" + yzKeyCandidates.map { String($0.prefix(4)) }.joined(separator: ","))
+            // 拿到新钥匙就立刻重新握手一轮，不用等下次重连
+            if !yzHsDone && isConnected {
+                yzHsTried = 0
+                yzHandshakeStart()
+            }
             ok(cb, ["n": yzExtraKeys.count])
 
         case "nlog":
