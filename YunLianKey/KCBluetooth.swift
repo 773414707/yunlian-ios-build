@@ -386,6 +386,8 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         waitConnect.removeAll()
         if let d = nativeWait { nativeWait = nil; d(nil) }
         peripheral.discoverServices(nil)
+        probedPairing = false
+        readOnce.removeAll()
         // 照原厂：连上就先做 33 握手，握手成功车机才把这台手机当“已匹配”
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.yzHandshakeStart() }
         runJS("window.__kcKeepOn && window.__kcKeepOn()")
@@ -566,6 +568,25 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
                 if c.properties.contains(.notify) || c.properties.contains(.indicate) {
                     if !c.isNotifying { peripheral.setNotifyValue(true, for: c) }
                 }
+            }
+        }
+        // 主动“碰”一遍车机的特征：iOS 只有在访问到需要配对的属性时，才会弹那次「蓝牙配对请求」。
+        // 官方 App 就是靠这一步，让 88880000 系列设备出现在系统「我的装置」里（带 ⓘ，可忽略此设备）。
+        // 我们以前从不碰，所以系统里永远存不住。只读不写，不会动到车里的任何状态。
+        if !probedPairing {
+            probedPairing = true
+            let reads = (service.characteristics ?? []).filter { $0.properties.contains(.read) }
+            for c in reads {
+                let kk = key + "|" + full(c.uuid)
+                if readOnce.contains(kk) { continue }
+                readOnce.insert(kk)
+                peripheral.readValue(for: c)
+            }
+            let notifyNeedEnc = (service.characteristics ?? []).contains {
+                $0.properties.contains(.notifyEncryptionRequired) || $0.properties.contains(.indicateEncryptionRequired)
+            }
+            if notifyNeedEnc {
+                pkeLog?("车机有个必须配对的通道，系统应该会弹「蓝牙配对请求」，请点配对")
             }
         }
     }
@@ -963,6 +984,8 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     private let yzDefaultKeyHex = "43705A09A356FE8EF4EB57E15A005529"
     private var yzRandKeyHex = ""
     private var yzHsDone = false
+    private var probedPairing = false
+    private var readOnce = Set<String>()
     private var yzHsTried = 0
 
     /// 本车固定密钥：服务器下发过就用下发的（存 UserDefaults），没有就用原厂内置那把
@@ -1088,6 +1111,13 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             }
         }
         return nil
+    }
+
+    /// 读特征的回调：如果车机对“读”要求加密，iOS 会在这里返回「加密不足」并自动开始配对
+    func peripheral(_ peripheral: CBPeripheral, didReadValueFor characteristic: CBCharacteristic, error: Error?) {
+        if let e = error as NSError?, e.code == CBATTError.insufficientEncryption.rawValue {
+            pkeLog?("车机要求先配对才能读，系统会弹「蓝牙配对请求」，点配对就行")
+        }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didReadRSSI RSSI: NSNumber, error: Error?) {
