@@ -639,7 +639,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
                 if let pl = aesECB(false, keyHex: yzKeyHex, dataHex: body), pl.count == 32 {
                     yzRandKeyHex = pl.uppercased()
                     yzHsDone = true
-                    pkeLog?("车机握手成功（密钥通了），把手机配对写进车机本地")
+                    pairSay("车机握手成功（密钥通了），现在发手机配对")
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
                         guard let s2 = self else { return }
                         _ = s2.yzPhonePair()
@@ -648,7 +648,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
                         }
                     }
                 } else {
-                    pkeLog?("收到车机握手包但解不开（密钥不对）")
+                    pairSay("收到车机握手包但解不开（默认密钥不对）")
                 }
             }
         }
@@ -656,7 +656,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         if (h.hasPrefix("FF12") || h.hasPrefix("FF00")), h.count >= 8 {
             let ty3f = String(h.dropFirst(4).prefix(2))
             if ty3f == "3F" {
-                pkeLog?("车机已确认：这台手机配对成功，记在车机本地了")
+                pairSay("车机已确认：这台手机配对成功，记在车机本地了")
             }
         }
         // 旁听车机对 PKE 参数的应答：车机回了 11/10，就说明参数真进了主控
@@ -918,13 +918,23 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         }
     }
 
+    /// 配对过程中的每一句话都同时推到网页的配对页（用户不切页也能看到卡在哪一步）
+    private func pairSay(_ t: String) {
+        pkeLog?(t)
+        var q = t
+        q = q.replacingOccurrences(of: "\\", with: "\\\\")
+        q = q.replacingOccurrences(of: "\"", with: "\\\"")
+        q = q.replacingOccurrences(of: "\n", with: " ")
+        runJS("window.__kcPairSay && window.__kcPairSay(\"" + q + "\")")
+    }
+
     /// 「蓝牙手机配对」手动入口：先保证 33 密钥通道通了，再发 3F 让车机自己发起系统配对。
     /// 原厂 303457 就是 getCmd("3F","010000", btencode=true)；车机收到后会主动发配对请求，
     /// iPhone 这时才弹「蓝牙配对请求 —— 88880157 想与你的 iPhone 配对」，配完就进系统「我的设备」。
     func pairNow(_ cb: String) {
-        pkeLog?("点了「蓝牙手机配对」：先通密钥通道，再让车机发起系统配对")
+        pairSay("点了「蓝牙手机配对」：先通密钥通道，再让车机发起系统配对")
         if !isConnected {
-            pkeLog?("还没连上车机，先连上再配对")
+            pairSay("还没连上车机，先连上再配对")
             ok(cb, ["sent": false, "err": "还没连上车机"])
             return
         }
@@ -932,16 +942,16 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         let t0 = Date()
         func attempt() {
             if yzHsDone, yzSendEnc("3F", "010000") {
-                pkeLog?("已发「手机配对」（加密）——手机屏幕马上会弹「蓝牙配对请求」，弹了点「配对」")
+                pairSay("已发「手机配对」（加密）——手机屏幕马上会弹「蓝牙配对请求」，弹了点「配对」")
                 ok(cb, ["sent": true, "enc": 1])
                 return
             }
             if Date().timeIntervalSince(t0) > 10 {
                 if let err = sendPlain(type: "3F", data: "010000") {
-                    pkeLog?("配对指令没发出去：" + err)
+                    pairSay("配对指令没发出去：" + err)
                     ok(cb, ["sent": false, "err": err])
                 } else {
-                    pkeLog?("已发「手机配对」（明文兜底）——手机要是弹「蓝牙配对请求」，点「配对」")
+                    pairSay("已发「手机配对」（明文兜底）——手机要是弹「蓝牙配对请求」，点「配对」")
                     ok(cb, ["sent": true, "enc": 0])
                 }
                 return
@@ -1222,7 +1232,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         if yzHsDone { return }
         yzHsTried += 1
         if yzHsTried > 25 {
-            pkeLog?("车机 25 次握手都没回包，参数可能写不进去")
+            pairSay("车机 25 次握手都没回包，收不到应答（通知没开或车机不理）")
             return
         }
         pkeSeq = pkeSeq &+ 1
@@ -1232,7 +1242,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         let plain = "FF11" + "33" + seqH + t30
         let frame = "FF11" + "33" + enc + String(format: "%02X", yzSum(plain))
         let wrote = yzWriteRaw(frame)
-        if yzHsTried == 1 { pkeLog?(wrote ? "开始和车机握手（第 1 次）" : "握手帧没写出去：没找到车机写入通道") }
+        if yzHsTried == 1 { pairSay(wrote ? "开始和车机握手（第 1 次）" : "握手帧没写出去：没找到车机写入通道") }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in self?.yzHandshakeTick() }
     }
 

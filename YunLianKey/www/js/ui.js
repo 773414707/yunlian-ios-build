@@ -4667,8 +4667,21 @@ function esc(s) {
         '<div id="pgState" style="font-size:14px;color:#5b6b7a;line-height:1.8">正在检查连接…</div>' +
       '</div>' +
       '<button class="pk2-save" id="pgPairBtn" style="margin-top:16px">开始配对</button>' +
+      '<div class="set-card" style="margin-top:12px;padding:14px 16px">' +
+        '<div style="font-size:12px;color:#8a99ad;margin-bottom:6px">配对过程（卡住时把这一块截图发给工程师）</div>' +
+        '<div id="pgLog" style="font-size:12px;color:#5b6b7a;line-height:1.9;font-family:Menlo,monospace;white-space:pre-wrap"></div>' +
+      '</div>' +
       '<div class="dk-tip">配对是车机主动发起的，App 只负责把「手机配对」这条指令发进车机。</div>' +
       '</div>';
+
+    var logEl = document.getElementById('pgLog');
+    window.__kcPairSay = function (t) {
+      if (!logEl) return;
+      var hh = new Date();
+      var ts = ('0' + hh.getHours()).slice(-2) + ':' + ('0' + hh.getMinutes()).slice(-2);
+      logEl.textContent += (logEl.textContent ? '\n' : '') + ts + ' ' + t;
+      logEl.scrollTop = logEl.scrollHeight;
+    };
 
     var stateEl = document.getElementById('pgState');
     var btn = document.getElementById('pgPairBtn');
@@ -4712,6 +4725,7 @@ function esc(s) {
       });
     }
 
+    window.__kcPairLeave = function () { logEl = null; };
     // 进页面先自动来一发：和原厂一样，“点进去就配对”，不用再找按钮
     say2('正在检查连接…');
     setTimeout(function () { if (_pgOn && !fired) fire(); }, 500);
