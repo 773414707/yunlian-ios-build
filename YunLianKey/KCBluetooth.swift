@@ -371,7 +371,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         found[id] = o
         event("found", o)
         // PKE 开着且就是这台车机：把广播的 RSSI 也喂进判定（安卓就是这么攒样本的，每秒好几个）
-        if pkeWatchTimer != nil, let cid = connId, id == cid { pkeFeed(RSSI.intValue) }
+        if pkeWatchTimer != nil, !connId.isEmpty, id == connId { pkeFeed(RSSI.intValue) }
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
