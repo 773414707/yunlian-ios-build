@@ -56,7 +56,8 @@ jobs:
           xcodebuild -project YunLianKey.xcodeproj -scheme YunLianKey \
             -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
             -archivePath build/YunLianKey.xcarchive \
-            archive | tail -40
+            archive > build.log 2>&1 || { grep -E "error:" build.log | head -30; exit 1; }
+          tail -5 build.log
 
       - name: Export IPA
         run: |
