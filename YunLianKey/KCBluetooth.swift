@@ -932,31 +932,32 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     /// 原厂 303457 就是 getCmd("3F","010000", btencode=true)；车机收到后会主动发配对请求，
     /// iPhone 这时才弹「蓝牙配对请求 —— 88880157 想与你的 iPhone 配对」，配完就进系统「我的设备」。
     func pairNow(_ cb: String) {
-        pairSay("点了「蓝牙手机配对」：先通密钥通道，再让车机发起系统配对")
         if !isConnected {
             pairSay("还没连上车机，先连上再配对")
             ok(cb, ["sent": false, "err": "还没连上车机"])
             return
         }
         if !yzHsDone && yzHsTried == 0 { yzHandshakeStart() }
-        let t0 = Date()
+        var n = 0
         func attempt() {
-            if yzHsDone, yzSendEnc("3F", "010000") {
-                pairSay("已发「手机配对」（加密）——手机屏幕马上会弹「蓝牙配对请求」，弹了点「配对」")
-                ok(cb, ["sent": true, "enc": 1])
-                return
-            }
-            if Date().timeIntervalSince(t0) > 10 {
-                if let err = sendPlain(type: "3F", data: "010000") {
-                    pairSay("配对指令没发出去：" + err)
-                    ok(cb, ["sent": false, "err": err])
-                } else {
-                    pairSay("已发「手机配对」（明文兜底）——手机要是弹「蓝牙配对请求」，点「配对」")
-                    ok(cb, ["sent": true, "enc": 0])
+            n += 1
+            if yzSendCmd("3F", "010000") {
+                pairSay(yzHsDone ? "已发「手机配对」（会话密钥）" : "已发「手机配对」（本车固定密钥）")
+                ok(cb, ["sent": true, "enc": yzHsDone ? 1 : 0])
+                // 原厂发完 3F 车机会要求加密重连；这里补一条 33 走一次加密写入，
+                // iOS 才会把「88880157 想与你的 iPhone 配对」弹出来
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+                    guard let s = self, s.isConnected else { return }
+                    _ = s.yzSendCmd("33", "303030303030")
                 }
                 return
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { attempt() }
+            if n < 6 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { attempt() }
+            } else {
+                pairSay("配对指令没发出去：写不进车机（通道没就绪）")
+                ok(cb, ["sent": false, "err": "写不进车机"])
+            }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { attempt() }
     }
@@ -1198,6 +1199,22 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         return true
     }
 
+    /// 原厂 getCmd 的 btmode 分支：没握手时是 FF11 + 本车固定密钥，握手后升级成 FF12 + 会话随机数。
+    /// 关键：配对(3F) 在没握手时也必须走 FF11 加密，不能用 FF00 明文 —— 明文车机直接丢弃。
+    @discardableResult
+    func yzSendCmd(_ type: String, _ payloadHex: String) -> Bool {
+        pkeSeq = pkeSeq &+ 1
+        let seqH = String(format: "%02X", pkeSeq)
+        let t30 = pad30Hex(payloadHex)
+        let useRand = yzHsDone && yzRandKeyHex.count == 32
+        let keyHex = useRand ? yzRandKeyHex : yzKeyHex
+        let pre = useRand ? "FF12" : "FF11"
+        guard let enc = aesECB(true, keyHex: keyHex, dataHex: seqH + t30), enc.count == 32 else { return false }
+        let plain = pre + type.uppercased() + seqH + t30
+        let frame = pre + type.uppercased() + enc + String(format: "%02X", yzSum(plain))
+        return yzWriteRaw(frame)
+    }
+
     /// 发一条 FF12 加密帧（用握手拿到的会话密钥）。原厂 3A/39/3F 都走这里。
     @discardableResult
     func yzSendEnc(_ type: String, _ payloadHex: String) -> Bool {
@@ -1215,7 +1232,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     /// 发出去车机才把这台手机记到它的本地，这就是“匹配过后保存到本地”那一步。
     @discardableResult
     func yzPhonePair() -> Bool {
-        let ok = yzSendEnc("3F", "010000")
+        let ok = yzSendCmd("3F", "010000")
         pkeLog?(ok ? "已向车机发「手机配对」：车机正在把这台手机记到本地" : "配对帧没发出去（还没握手或没有写通道）")
         return ok
     }
