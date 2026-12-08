@@ -1968,6 +1968,7 @@ function esc(s) {
   }
 
   function viewHome() {
+    try { window.bleGuard(true); } catch (eGH) {}
     try { pullModelTag(); } catch (eP2) {}
     try { healPlateToCar(); } catch (ePl) {}
     try { healModelTag(); } catch (eH) {}
@@ -4652,8 +4653,11 @@ function esc(s) {
   /* 统一连接守护（照安卓的后台常连）：只要在蓝牙页/PKE页，就每 12 秒补一次连接，
      未连接时只跑一个实例，绝不和别的 autoConnect 抢状态机。连上就发掉挂着的配对命令。 */
   window.bleGuard = function (on) {
-    if (window.__bgT) { clearInterval(window.__bgT); window.__bgT = 0; }
-    if (!on) return;
+    if (!on) {
+      if (window.__bgT) { clearInterval(window.__bgT); window.__bgT = 0; }
+      return;
+    }
+    if (window.__bgT) return;   // 已经在跑就别重置，否则页面每次重绘都会重新发一次连接
     var busy = false;
     var tick = function () {
       var st = {};
