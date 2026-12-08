@@ -39,12 +39,6 @@ jobs:
           plutil -replace CFBundleIdentifier -string com.kongche.ghkc "$APP/Info.plist"
           plutil -p "$APP/Info.plist" | grep -E "CFBundleIdentifier|CFBundleExecutable|CFBundleShortVersionString|CFBundleVersion"
           # App Store 收据签名残留会让自签包启动失败
-          # 中文 .app 目录名和中文可执行名在自签安装里容易踩编码坑，统一改成 ASCII
-          mv "$APP/$(plutil -extract CFBundleExecutable raw "$APP/Info.plist")" "$APP/GHKC"
-          plutil -replace CFBundleExecutable -string GHKC "$APP/Info.plist"
-          mv "$APP" work/Payload/GHKC.app
-          APP=work/Payload/GHKC.app
-          echo "APP=$APP" >> $GITHUB_ENV
           rm -rf "$APP/SC_Info"
           rm -rf "$APP/_CodeSignature"
           cp ghkc/profile.mobileprovision "$APP/embedded.mobileprovision"
