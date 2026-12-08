@@ -370,6 +370,8 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         ]
         found[id] = o
         event("found", o)
+        // PKE 开着且就是这台车机：把广播的 RSSI 也喂进判定（安卓就是这么攒样本的，每秒好几个）
+        if pkeWatchTimer != nil, let cid = connId, id == cid { pkeFeed(RSSI.intValue) }
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
@@ -395,6 +397,9 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         let n0 = (peripheral.name ?? "").replacingOccurrences(of: "'", with: "")
         runJS("window.__kcNativeLinked && window.__kcNativeLinked('" + connId + "','" + n0 + "')")
 
+        // 新链路：RSSI 窗口重新攒（安卓 pkeLinkAt = now; pkeWin.clear()）
+        pkeWin.removeAll()
+        pkeLinkAt = Date()
         // 连上就当作“回到车边”：安卓就是连上马上解锁，这里补上
         let ud = UserDefaults.standard
         if !pkeWatchOn, ud.string(forKey: "kc_pke") == "1" {
@@ -825,6 +830,15 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     private var carPkeReadback = false
     private var pkeNearSince: Date?
     private var pkeFarSince: Date?
+    /// 安卓 pkeFeed 的五个状态量，1:1 搬过来
+    private var pkeWin: [Int] = []
+    private var pkeSensLevel = 8
+    private var pkeFarSeen = true
+    private var pkeNearSeen = false
+    private var pkeActAt = Date(timeIntervalSince1970: 0)
+    private var pkeUnlockAt = Date(timeIntervalSince1970: 0)
+    private var pkeLockAt = Date(timeIntervalSince1970: 0)
+    private var pkeLinkAt = Date()
     private var pkeLastAct: Date?
     private var pkeUnlockCool = Date(timeIntervalSince1970: 0)
     private var pkeLockCool = Date(timeIntervalSince1970: 0)
@@ -861,7 +875,16 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         RunLoop.main.add(cm, forMode: .common)
         carMoveTimer = cm
         pkeWatchTimer = t
-        pkeLog?("已下发：无钥匙进入开、开锁门限 \(Int(abs(pkeUnlockDbm))) dBm、落锁门限 \(Int(abs(pkeLockDbm))) dBm——开锁/上锁由车机执行")
+        pkeSensLevel = lv
+        pkeWin.removeAll()
+        pkeLinkAt = Date()
+        pkeActAt = Date(timeIntervalSince1970: 0)
+        // 安卓靠“常驻扫描广播”给 PKE 供样本（每秒好几个），只读 GATT RSSI 太稀、判定必抖。
+        // 这里连上以后保持一路扫描，didDiscover 里把本车的 RSSI 喂进判定（和安卓一模一样）。
+        if isConnected {
+            central?.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
+        }
+        pkeLog?("自动感应已开：走近 \(Int(abs(pkeUnlockDbm))) dBm 自动开锁，走远 \(Int(abs(pkeLockDbm))) dBm 自动上锁（跟安卓同一套判法）")
     }
 
     func stopPkeWatch() {
@@ -913,16 +936,53 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         if Thread.isMainThread { runJS(js) } else { DispatchQueue.main.async { [weak self] in self?.runJS(js) } }
     }
 
-    private func pkeDecide(_ rssi: Double) {
-        // 与安卓端完全一致：手机只负责下发参数 + 保持连接，
-        // 距离判定和开/上锁的动作用车机自己完成（btpke=1 即“车机模块自己做近场判定”）。
-        // 原厂 BleYZ01 的 RSSI 回调也只是把数值上抛给界面，没有任何自动动作。
-        // 这里只记录信号、不做任何动作——手机一律不判远近、不自动发开锁/上锁。
-        pkeNearSince = nil
-        pkeFarSince = nil
-        if !pkePausedLogged {
-            pkePausedLogged = true
-            pkeLog?("参数已交给车机（btpke=1），距离判定由车机自己做，手机只保持连接")
+    /// 距离判定：照安卓 BleBridge.pkeFeed 逐条搬（5 帧窗口投票 + 走远/走近各一张票 + 灵敏度间隔）
+    /// 安卓原文注释：说明书原话是“站左前门 3 米点查询，把信号值填进开锁信号强度（建议 70），
+    /// 自动关锁灵敏度选 6-10，数字小灵敏、数字大间隔长”。这里就是同一套。
+    private func pkeDecide(_ rssiDouble: Double) {
+        pkeFeed(Int(rssiDouble))
+    }
+
+    private func pkeFeed(_ rssi: Int) {
+        guard pkeWatchTimer != nil else { return }
+        guard rssi < 0 && rssi > -100 else { return }
+        // 人在车里 / 着车行驶：信号本来就在 -80 上下抖，一律不动作（行驶中来回乱锁就是这里）
+        if carMoving {
+            if !pkePausedLogged {
+                pkePausedLogged = true
+                pkeLog?("车辆在启动/行驶，自动感应先暂停（熄火后再管）")
+            }
+            return
+        }
+        pkePausedLogged = false
+        pkeWin.append(rssi)
+        while pkeWin.count > 5 { pkeWin.removeFirst() }
+        if pkeWin.count < 3 { return }
+        let now = Date()
+        let th = Int(pkeUnlockDbm)
+        let far = th - 10
+        var strong = 0, weak = 0
+        for v in pkeWin { if v >= th { strong += 1 }; if v <= far { weak += 1 } }
+        let gapSec = Double(min(10, max(6, pkeSensLevel)))
+        if weak >= 1 { pkeFarSeen = true }     // 见过远处的弱信号 = 人确实离开过
+        if strong >= 3 { pkeNearSeen = true }  // 见过近处的强信号 = 人确实到过车边
+        if now.timeIntervalSince(pkeLinkAt) < 6 { return }  // 刚连上 6 秒内不判
+        if pkeLocked && pkeFarSeen && strong >= 3
+            && now.timeIntervalSince(pkeActAt) > gapSec
+            && now.timeIntervalSince(pkeUnlockAt) > 30 {
+            pkeLog?("走近了（\(rssi) dBm，\(strong)/\(pkeWin.count) 帧够强）→ 发开锁")
+            pkeFire(true)
+            pkeActAt = now; pkeUnlockAt = now
+            pkeLocked = false
+            pkeFarSeen = false   // 解过锁就把“走远过”这张票用掉，原地不动不会再解第二次
+        } else if !pkeLocked && pkeNearSeen && weak >= 3
+            && now.timeIntervalSince(pkeActAt) > gapSec
+            && now.timeIntervalSince(pkeLockAt) > 30 {
+            pkeLog?("走远了（\(rssi) dBm，\(weak)/\(pkeWin.count) 帧够弱）→ 发上锁")
+            pkeFire(false)
+            pkeActAt = now; pkeLockAt = now
+            pkeLocked = true
+            pkeNearSeen = false
         }
     }
 
