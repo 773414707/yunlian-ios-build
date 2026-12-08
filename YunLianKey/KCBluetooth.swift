@@ -636,9 +636,18 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             let ty33 = String(h.dropFirst(4).prefix(2))
             if ty33 == "33", !yzHsDone {
                 let body = String(h.dropFirst(6).dropLast(2))
-                if let pl = aesECB(false, keyHex: yzKeyHex, dataHex: body), pl.count == 32 {
+                var pl: String? = nil
+                var usedKey = ""
+                for k in [yzKeyHex, yzMaskKeyHex] {
+                    if let d0 = aesECB(false, keyHex: k, dataHex: body), d0.count == 32 {
+                        pl = d0; usedKey = k; break
+                    }
+                }
+                if let pl = pl {
                     yzRandKeyHex = pl.uppercased()
                     yzHsDone = true
+                    // 哪把钥匙解开了就永久记成这台车的密钥，下次直接用
+                    UserDefaults.standard.set(usedKey, forKey: "kc_yz_key")
                     pairSay("车机握手成功（密钥通了），现在发手机配对")
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
                         guard let s2 = self else { return }
@@ -1123,6 +1132,8 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     // 之后车机才认这台手机。以前 iOS 从来不做这一步 —— 这就是“匹配过了但没保存、PKE 用不了”的根。
 
     private let yzDefaultKeyHex = "43705A09A356FE8EF4EB57E15A005529"
+    /// 官方 ble.xml 的 YZ 节点 mask 值（32 hex），作为第二把候选本车密钥
+    private let yzMaskKeyHex = "2D9AC39628A585AE69FEC312797725BD"
     private var yzRandKeyHex = ""
     private var yzHsDone = false
     private var probedPairing = false
@@ -1255,7 +1266,9 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         pkeSeq = pkeSeq &+ 1
         let seqH = String(format: "%02X", pkeSeq)
         let t30 = pad30Hex("303030303030")
-        guard let enc = aesECB(true, keyHex: yzKeyHex, dataHex: seqH + t30), enc.count == 32 else { return }
+        // 本车密钥可能不是内置那一把：前 12 次用下发/内置，第 13 次起换官方 mask 值再试
+        let keyHex = yzHsTried <= 12 ? yzKeyHex : yzMaskKeyHex
+        guard let enc = aesECB(true, keyHex: keyHex, dataHex: seqH + t30), enc.count == 32 else { return }
         let plain = "FF11" + "33" + seqH + t30
         let frame = "FF11" + "33" + enc + String(format: "%02X", yzSum(plain))
         let wrote = yzWriteRaw(frame)
