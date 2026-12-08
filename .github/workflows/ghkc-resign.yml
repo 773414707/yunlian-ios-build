@@ -63,9 +63,8 @@ jobs:
         run: |
           set -e
           mkdir -p out
-          ditto -c -k --sequesterRsrc --keepParent work/Payload out/Payload.zip
-          # 用标准 ipa 结构：zip 根里就是 Payload
-          cd work && ditto -c -k --sequesterRsrc Payload ../out/GHKC-copy.ipa
+          # 标准 ipa 结构：zip 根里就是 Payload（子 shell 里切目录，别动后面步骤的 cwd）
+          (cd work && ditto -c -k --sequesterRsrc Payload ../out/GHKC-copy.ipa)
           ls -lh out/
           unzip -l out/GHKC-copy.ipa | head -5
 
