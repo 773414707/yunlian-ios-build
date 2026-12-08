@@ -4649,19 +4649,45 @@ function esc(s) {
       cb('');
     }).catch(function () { cb(''); });
   }
-  // 静默配对：界面上不提示任何东西。没连上就等连接，连上立刻发 3F（原厂 303457）
+  /* 统一连接守护（照安卓的后台常连）：只要在蓝牙页/PKE页，就每 12 秒补一次连接，
+     未连接时只跑一个实例，绝不和别的 autoConnect 抢状态机。连上就发掉挂着的配对命令。 */
+  window.bleGuard = function (on) {
+    if (window.__bgT) { clearInterval(window.__bgT); window.__bgT = 0; }
+    if (!on) return;
+    var busy = false;
+    var tick = function () {
+      var st = {};
+      try { st = ble.getState() || {}; } catch (e) {}
+      if (st.connected) {
+        busy = false;
+        if (window.__pairPending) {
+          window.__pairPending = false;
+          try { window.AndroidBle.call('pairnow', '{}', ''); } catch (e2) {}
+        }
+        return;
+      }
+      if (busy) return;
+      busy = true;
+      try {
+        Promise.resolve(ble.autoConnect({ silent: true, onlyLast: false })).then(function () {
+          busy = false;
+        }, function () { busy = false; });
+      } catch (e3) { busy = false; }
+    };
+    window.__bgT = setInterval(tick, 12000);
+    setTimeout(tick, 300);
+  };
+
+  // 静默配对：界面上不提示任何东西。没连上就先挂起，连接一建立立刻发 3F（原厂 303457）
   window.pairSilent = function () {
-    var n = window.__psN || 0;
-    if (n > 10) { window.__psN = 0; return; }
     var st = {};
     try { st = ble.getState() || {}; } catch (e) {}
     if (!st.connected) {
-      window.__psN = n + 1;
-      try { if (ble.autoConnect) ble.autoConnect({ silent: true, onlyLast: true }); } catch (e) {}
-      setTimeout(function () { window.pairSilent(); }, 3000);
+      window.__pairPending = true;
+      window.bleGuard(true);
       return;
     }
-    window.__psN = 0;
+    window.__pairPending = false;
     try { window.AndroidBle.call('pairnow', '{}', ''); } catch (e) {}
   };
 
@@ -5457,6 +5483,7 @@ function esc(s) {
   function pk2SensDots(v) { pk2Dots('pkSensDots', Math.max(1, Math.min(5, parseInt(v, 10) - 5))); }
 
   function viewPke() {
+    try { window.bleGuard(true); } catch (eG0) {}
     var on = cfg('kc_pke', '0') === '1';
     var un = pkeNum('kc_pke_un', 70);
     var sens = pkeSens(pkeNum('kc_pke_lk', 8));
@@ -5674,15 +5701,23 @@ function esc(s) {
     document.getElementById('pkS').addEventListener('click', doSave);
 
     // 进页面先从车机读一次真实参数（303461 operator=0），回包把界面摆成车机现在的值
-    setTimeout(function () {
+    // 静默等连接：连上就自动把车机上的 PKE 参数读回来（最多等 24 秒，期间不打扰用户）
+    var rdTry = 0;
+    function readWhenReady() {
+      if (cur !== 'pke') return;
       var st0 = {}; try { st0 = ble.getState() || {}; } catch (e) {}
-      if (!st0.connected) { say('车机没连上，下面的开关和数值暂时只能存在手机上', true); return; }
-      say('正在从车机读取当前 PKE 参数…');
+      if (!st0.connected) {
+        rdTry++;
+        if (rdTry <= 8) { setTimeout(readWhenReady, 3000); return; }
+        say('车机没连上，下面的开关和数值暂时只能存在手机上', true);
+        return;
+      }
       try { pkeRead(); } catch (e5) {}
-      setTimeout(function () { if (cur === 'pke') say(''); }, 3000);
-    }, 400);
+    }
+    setTimeout(readWhenReady, 400);
   }
   function viewBle() {
+    try { window.bleGuard(true); } catch (eGB) {}
     setTimeout(function () {
       var st = {};
       try { st = ble.getState() || {}; } catch (e) {}
@@ -5819,15 +5854,7 @@ function esc(s) {
     }
     document.getElementById('blScan').addEventListener('click', function () {
       vibr(10);
-      var st = {};
-      try { st = ble.getState() || {}; } catch (e) {}
-      if (!st.connected) {
-        wx.showModal({
-          title: '蓝牙未连接', content: '打开蓝牙扫描页面，手动连接蓝牙？',
-          cancelText: '取消', confirmText: '打开',
-          success: function (r) { if (r.confirm) go('scan'); }
-        });
-      } else { go('scan'); }
+      go('scan');
     });
 
     document.getElementById('blSw').addEventListener('change', function () {
@@ -5874,16 +5901,6 @@ function esc(s) {
 
     document.getElementById('blPke').addEventListener('click', function () {
       vibr(10);
-      var st = {};
-      try { st = ble.getState() || {}; } catch (e) {}
-      if (!st.connected) {
-        wx.showModal({
-          title: '操作失败', content: '请先连接蓝牙后再操作.',
-          cancelText: '取消', confirmText: '打开',
-          success: function (r) { if (r.confirm) go('scan'); }
-        });
-        return;
-      }
       go('pke');
     });
 
