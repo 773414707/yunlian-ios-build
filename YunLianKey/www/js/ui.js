@@ -5054,6 +5054,15 @@ function esc(s) {
     if (!mac) {
       return Promise.resolve();   // 静默：没连上就什么都不弹
     }
+    /* iOS：没有 createBond，也没有 __yzWrite。改走原生 pairnow：
+       33 握手过了就发加密 3F，没过就退明文 3F——车机收到后自己发起系统配对，
+       iPhone 这时弹「蓝牙配对请求」，点了「配对」就落进系统「我的设备」（官方 App 就是这一步）。 */
+    try {
+      if (window.AndroidBle && window.AndroidBle.platform === 'ios' && window.AndroidBle.call) {
+        window.AndroidBle.call('pairnow', '{}', '');
+        return Promise.resolve(true);
+      }
+    } catch (ePN) {}
     return Promise.resolve(window.__yzState ? window.__yzState() : {}).then(function (st) {
       var hs = Number((st || {}).hs || 0);
       if (!hs) {

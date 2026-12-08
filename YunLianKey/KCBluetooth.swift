@@ -161,6 +161,9 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             let on = isPoweredOn
             ok(cb, ["bt": on, "auth": true, "authLoc": true, "loc": true])
 
+        case "pairnow":
+            pairNow(cb)
+
         case "bond":
             // iOS 没有系统级配对入口，BLE 走应用层加密，按“已配对”回
             ok(cb, ["state": 12])
@@ -913,6 +916,31 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             }
             s.pkeDecide(dbm)
         }
+    }
+
+    /// 「蓝牙手机配对」手动入口：先保证 33 密钥通道通了，再发 3F 让车机自己发起系统配对。
+    /// 原厂 303457 就是 getCmd("3F","010000", btencode=true)；车机收到后会主动发配对请求，
+    /// iPhone 这时才弹「蓝牙配对请求 —— 88880157 想与你的 iPhone 配对」，配完就进系统「我的设备」。
+    func pairNow(_ cb: String) {
+        pkeLog?("点了「蓝牙手机配对」：先通密钥通道，再让车机发起系统配对")
+        let attempt: () -> Void = { [weak self] in
+            guard let s = self else { return }
+            if s.yzHsDone, s.yzSendEnc("3F", "010000") {
+                s.pkeLog?("已发「手机配对」（加密）——注意手机屏幕，车机会弹「蓝牙配对请求」，弹了就点「配对」")
+                s.ok(cb, ["sent": true, "enc": 1])
+                return
+            }
+            if let err = s.sendPlain(type: "3F", data: "010000") {
+                s.pkeLog?("配对指令没发出去：" + err)
+                s.ok(cb, ["sent": false, "err": err])
+                return
+            }
+            s.pkeLog?("已发「手机配对」（明文）——注意手机屏幕，车机会弹「蓝牙配对请求」，弹了点「配对」")
+            s.ok(cb, ["sent": true, "enc": 0])
+        }
+        if yzHsDone { attempt(); return }
+        yzHandshakeStart()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { attempt() }
     }
 
     /// PKE 页「加密链路」开关：开了才用 FF12 加密发 39，默认关（明文那条现在是能用的）
