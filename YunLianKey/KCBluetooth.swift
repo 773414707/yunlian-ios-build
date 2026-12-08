@@ -158,8 +158,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             ok(cb, [:])
 
         case "status":
-            let on = isPoweredOn
-            ok(cb, ["bt": on, "auth": true, "authLoc": true, "loc": true])
+            answerStatus(cb, tries: 0)
 
         case "pairnow":
             pairNow(cb)
@@ -195,6 +194,18 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         default:
             fail(cb, "未知操作 " + action)
         }
+    }
+
+    /// iOS 的 CBCentralManager 刚起来时 state 是 unknown，这时直接回“已关闭”会误导界面
+    private func answerStatus(_ cb: String, tries: Int) {
+        guard let c = central else { ok(cb, ["bt": false, "auth": true, "authLoc": true, "loc": true]); return }
+        if c.state == .unknown && tries < 4 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                self?.answerStatus(cb, tries: tries + 1)
+            }
+            return
+        }
+        ok(cb, ["bt": c.state == .poweredOn, "auth": true, "authLoc": true, "loc": true])
     }
 
     private func answerPower(_ cb: String, tries: Int) {
