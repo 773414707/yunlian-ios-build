@@ -43,8 +43,12 @@ jobs:
           rm -rf "$APP/_CodeSignature"
           cp ghkc/profile.mobileprovision "$APP/embedded.mobileprovision"
           security cms -D -i ghkc/profile.mobileprovision > p.plist
-          /usr/libexec/PlistBuddy -c "Print :Entitlements" p.plist > ent.plist
-          /usr/libexec/PlistBuddy -c "Print :Entitlements" p.plist | head -40
+          python3 - <<'EOF'
+          import plistlib
+          p = plistlib.load(open('p.plist','rb'))
+          plistlib.dump(p['Entitlements'], open('ent.plist','wb'), fmt=plistlib.FMT_XML)
+          print(open('ent.plist').read())
+          EOF
 
       - name: Codesign
         run: |
