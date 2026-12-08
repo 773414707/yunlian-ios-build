@@ -4708,7 +4708,7 @@ function esc(s) {
       var sig = cands.join(',');
       if (window.__kcBtKeyPushed === sig) return;
       window.__kcBtKeyPushed = sig;
-      window.AndroidBle.call('setkeys', { keys: cands }, '');
+      window.AndroidBle.call('setkeys', JSON.stringify({ keys: cands }), '');
     } catch (e) {}
   }
   window.pushBtKey = pushBtKey;
@@ -4718,7 +4718,7 @@ function esc(s) {
   window.pullServerKeys = function () {
     var tid = '';
     try { tid = (api.curTid && api.curTid()) || ''; } catch (e) {}
-    function nl(t) { try { window.AndroidBle.call('nlog', { t: t }, ''); } catch (e) {} }
+    function nl(t) { try { window.AndroidBle.call('nlog', JSON.stringify({ t: t }), ''); } catch (e) {} }
     function pick(tag, txt) {
       var hit = (String(txt || '').match(/[0-9A-Fa-f]{32}/g) || []).map(function (x) { return x.toUpperCase(); });
       hit = hit.filter(function (x, i, a) { return a.indexOf(x) === i; });
@@ -4729,12 +4729,12 @@ function esc(s) {
     }
     var all = [];
     try {
-      api.call('20101010', { tid: tid }, { timeout: 22000 }).then(function (r) {
+      api.call('20101010', {}, { timeout: 22000 }).then(function (r) {
         all = all.concat(pick('20101010', JSON.stringify((r && r.body) || {})));
         var uniq = all.filter(function (x, i, a) { return a.indexOf(x) === i; }).slice(0, 12);
         if (!uniq.length) return;
         window.__kcBtKeyPushed = uniq.join(',');
-        try { window.AndroidBle.call('setkeys', { keys: uniq }, ''); } catch (e) {}
+        try { window.AndroidBle.call('setkeys', JSON.stringify({ keys: uniq }), ''); } catch (e) {}
       }).catch(function (e) { nl('20101010 拉不到 ' + ((e && e.message) || e)); });
     } catch (e) {}
   };
@@ -4748,11 +4748,11 @@ function esc(s) {
     try { tid = (api.curTid && api.curTid()) || ''; } catch (e) {}
     var body = {};
     if (tid) body.tid = tid;
-    function nl(t) { try { window.AndroidBle.call('nlog', { t: t }, ''); } catch (e) {} }
+    function nl(t) { try { window.AndroidBle.call('nlog', JSON.stringify({ t: t }), ''); } catch (e) {} }
     nl('点配对 → 303457 tid=' + tid + ' 云端下发');
     // 顺手把设备列表原样抓一份：服务器到底给没给 btkey、用的哪个字段名，一眼就能看到
     try {
-      api.call('20101010', { tid: tid }, { timeout: 20000 }).then(function (r) {
+      api.call('20101010', {}, { timeout: 20000 }).then(function (r) {
         nl('20101010 回：' + JSON.stringify((r && r.body) || {}).slice(0, 300));
       }).catch(function (e) {
         nl('20101010 取不到：' + ((e && e.message) || e));
