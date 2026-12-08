@@ -4694,7 +4694,7 @@ function esc(s) {
       var cands = [];
       if (own.length >= 32) cands.push(own.slice(0, 32));
       var seen = 0;
-      for (var i = 0; i < localStorage.length && seen < 40; i++) {
+      for (var i = 0; i < localStorage.length && seen < 200; i++) {
         var lk = localStorage.key(i);
         var lv = '';
         try { lv = localStorage.getItem(lk) || ''; } catch (e) { continue; }
@@ -4723,6 +4723,14 @@ function esc(s) {
     if (tid) body.tid = tid;
     function nl(t) { try { window.AndroidBle.call('nlog', { t: t }, ''); } catch (e) {} }
     nl('点配对 → 303457 tid=' + tid + ' 云端下发');
+    // 顺手把设备列表原样抓一份：服务器到底给没给 btkey、用的哪个字段名，一眼就能看到
+    try {
+      api.call('20101010', { tid: tid }, { timeout: 20000 }).then(function (r) {
+        nl('20101010 回：' + JSON.stringify((r && r.body) || {}).slice(0, 300));
+      }).catch(function (e) {
+        nl('20101010 取不到：' + ((e && e.message) || e));
+      });
+    } catch (e) {}
     try {
       api.call('303457', body, { timeout: 45000 }).then(function (r) {
         var sh = (r && r.sysHead) || {};

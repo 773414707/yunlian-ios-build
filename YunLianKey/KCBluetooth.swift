@@ -258,6 +258,18 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
 
     private func full(_ u: CBUUID) -> String { normalize(u.uuidString) }
 
+    /// 取 UUID 的 4 位短码。iOS 给标准 16 位 UUID 补全成 "0000FFE0-0000-1000-8000-00805F9B34FB"，
+    /// 用 hasPrefix("FFE0") 去比永远比不到 —— 原生写通道就这么一直返回 nil，33 握手/3F 配对/PKE 一条都发不出去。
+    private func shortId(_ u: CBUUID) -> String {
+        let s = u.uuidString.uppercased().replacingOccurrences(of: " ", with: "")
+        if s.count == 4 { return s }
+        if s.count == 8 { return String(s.prefix(4)) }
+        if s.hasPrefix("0000") && s.hasSuffix("-0000-1000-8000-00805F9B34FB") {
+            return String(s.dropFirst(4).prefix(4))
+        }
+        return s
+    }
+
     private func device(_ id: String) -> CBPeripheral? {
         if let p = devices[id.uppercased()] { return p }
         if let uuid = UUID(uuidString: id), let p = central?.retrievePeripherals(withIdentifiers: [uuid]).first {
@@ -593,6 +605,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         for s in peripheral.services ?? [] {
             peripheral.discoverCharacteristics(nil, for: s)
         }
+        bleLog("服务清单 " + (peripheral.services ?? []).map { shortId($0.uuid) }.joined(separator: ",") + " 写通道=" + (writableChar(peripheral).map { shortId($0.uuid) } ?? "无"))
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
@@ -613,12 +626,14 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         }
         if let cb = waitChars[key] { ok(cb, ["list": list]); waitChars.removeValue(forKey: key) }
         // FFE0 下的通知特征全部打开：不开就收不到车机的 33 握手应答和 69 状态帧
-        if key.hasPrefix("FFE0") {
+        let sid = shortId(service.uuid)
+        if sid == "FFE0" || sid == "FFF0" || service.characteristics?.contains(where: { shortId($0.uuid) == "FFE1" }) == true {
             for c in service.characteristics ?? [] {
                 if c.properties.contains(.notify) || c.properties.contains(.indicate) {
                     if !c.isNotifying { peripheral.setNotifyValue(true, for: c) }
                 }
             }
+            bleLog("通知已开 " + sid + " 共" + String((service.characteristics ?? []).count) + "个特征")
         }
         // 主动“碰”一遍车机的特征：iOS 只有在访问到需要配对的属性时，才会弹那次「蓝牙配对请求」。
         // 官方 App 就是靠这一步，让 88880000 系列设备出现在系统「我的装置」里（带 ⓘ，可忽略此设备）。
@@ -1308,11 +1323,15 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     /// 直写一帧，不进写队列（原厂握手就是直接写，失败下一轮再来）
     @discardableResult
     private func yzWriteRaw(_ hex: String) -> Bool {
-        guard let p = conn, p.state == .connected, let ch = writableChar(p) else { return false }
+        guard let p = conn, p.state == .connected else { bleLog("TX失败 没连上车机"); return false }
+        guard let ch = writableChar(p) else {
+            bleLog("TX失败 没有写通道（服务发现了" + String((p.services ?? []).count) + "个，FFE1还没就绪）")
+            return false
+        }
         let bytes = hexBytes(hex)
         guard !bytes.isEmpty else { return false }
         let wt: CBCharacteristicWriteType = ch.properties.contains(.write) ? .withResponse : .withoutResponse
-        bleLog("TX " + hex.uppercased())
+        bleLog("TX " + hex.uppercased() + " →" + shortId(ch.uuid))
         p.writeValue(Data(bytes), for: ch, type: wt)
         return true
     }
@@ -1404,13 +1423,19 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         // 照安卓 BleBridge 的绑定规则：只认 FFE0 服务里的 FFE1；FFE1 不可写时用 FFE3。
         // FFE2 是只写不通知的口子，往那儿发帧等于石沉大海 —— 以前“第一个能写的”会挑到它。
         let svcs = p.services ?? []
-        for s in svcs where full(s.uuid).hasPrefix("FFE0") {
+        for s in svcs where shortId(s.uuid) == "FFE0" || shortId(s.uuid) == "FFF0" {
             let cs = s.characteristics ?? []
-            for c in cs where full(c.uuid).hasPrefix("FFE1") {
+            for c in cs where shortId(c.uuid) == "FFE1" || shortId(c.uuid) == "FFF4" {
                 if c.properties.contains(.write) || c.properties.contains(.writeWithoutResponse) { return c }
             }
-            for c in cs where full(c.uuid).hasPrefix("FFE3") {
+            for c in cs where shortId(c.uuid) == "FFE3" || shortId(c.uuid) == "FFF1" {
                 if c.properties.contains(.write) || c.properties.contains(.writeWithoutResponse) { return c }
+            }
+        }
+        // 兜底：任何服务里第一个能写的特征（有些固件把写口放在别的服务下）
+        for s in svcs {
+            for c in s.characteristics ?? [] where c.properties.contains(.write) || c.properties.contains(.writeWithoutResponse) {
+                return c
             }
         }
         return nil
