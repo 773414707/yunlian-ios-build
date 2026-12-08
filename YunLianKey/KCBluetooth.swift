@@ -403,6 +403,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        bleLog("=== 连接上 " + peripheral.identifier.uuidString)
         conn = peripheral
         connId = peripheral.identifier.uuidString.uppercased()
         peripheral.delegate = self
@@ -444,6 +445,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        bleLog("=== 连接失败 " + (error?.localizedDescription ?? "未知"))
         event("state", ["deviceId": peripheral.identifier.uuidString.uppercased(), "connected": false])
         if let d = nativeWait { nativeWait = nil; d("连不上（" + (error?.localizedDescription ?? "未知") + "）") }
         for c in waitConnect { fail(c, "连不上（" + (error?.localizedDescription ?? "未知") + "）") }
@@ -452,6 +454,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        bleLog("=== 断开 " + (error?.localizedDescription ?? "正常断开"))
         runJS("window.__kcKeepOff && window.__kcKeepOff()")
         event("state", ["deviceId": peripheral.identifier.uuidString.uppercased(), "connected": false])
         if let d = nativeWait { nativeWait = nil; d("连接断开了") }
@@ -640,6 +643,9 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+        if let d = characteristic.value, !d.isEmpty {
+            bleLog("RX " + full(characteristic.service?.uuid ?? CBUUID()) + " " + hexOf(d))
+        }
         // 读/收数据失败都从这里出来：如果是“加密不足”，iOS 这时候已经在自动弹「蓝牙配对请求」了
         if let e = error as NSError? {
             if e.code == CBATTError.insufficientEncryption.rawValue {
@@ -952,6 +958,30 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         }
     }
 
+    /// 蓝牙收发日志：每条 TX/RX 原样落盘到 Documents/ble.txt。
+    /// 「文件」App → 我的 iPhone → 云联数字钥匙 → 就能把这个文件导出来。
+    /// 原厂 BleYZ01 的收发就是靠这个对齐的（握手 33、配对 3F、PKE 10/11）。
+    private func bleLog(_ line: String) {
+        let df = DateFormatter()
+        df.dateFormat = "HH:mm:ss.SSS"
+        let s = df.string(from: Date()) + " " + line + "\n"
+        DispatchQueue.global(qos: .utility).async {
+            let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("ble.txt")
+            if let h = try? FileHandle(forWritingTo: url) {
+                h.seekToEndOfFile()
+                h.write(s.data(using: .utf8) ?? Data())
+                try? h.close()
+            } else {
+                try? s.write(to: url, atomically: true, encoding: .utf8)
+            }
+        }
+    }
+
+    private func hexOf(_ d: Data) -> String {
+        return d.map { String(format: "%02X", $0) }.joined()
+    }
+
     /// 配对过程中的每一句话都同时推到网页的配对页（用户不切页也能看到卡在哪一步）
     private func pairSay(_ t: String) {
         pkeLog?(t)
@@ -1231,6 +1261,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         let bytes = hexBytes(hex)
         guard !bytes.isEmpty else { return false }
         let wt: CBCharacteristicWriteType = ch.properties.contains(.write) ? .withResponse : .withoutResponse
+        bleLog("TX " + hex.uppercased())
         p.writeValue(Data(bytes), for: ch, type: wt)
         return true
     }

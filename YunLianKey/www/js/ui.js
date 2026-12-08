@@ -4561,7 +4561,7 @@ function esc(s) {
       row('stAuth', '蓝牙授权', 'stAuthV') +
       row('stLoc', '定位状态', 'stLocV') +
       row('stLocA', '定位授权', 'stLocAV') +
-      '<div class="swrow" id="ilog"><div><div class="t">上传蓝牙日志</div></div><div class="chev">›</div></div>' +
+      '<div class="swrow" id="ilog"><div><div class="t">蓝牙日志</div><div class="s">文件App › 我的 iPhone › 云联数字钥匙 › ble.txt</div></div><div class="chev">›</div></div>' +
       '</div>';
   }
 
@@ -4852,7 +4852,14 @@ function esc(s) {
     var iga = document.getElementById('stLocA');
     if (iga) iga.addEventListener('click', function () { try { ble.openAppSettings(); } catch (e) {} });
     var ilo = document.getElementById('ilog');
-    if (ilo) ilo.addEventListener('click', function () { wx.showToast({ title: '日志上报暂未开放', icon: 'none' }); });
+    if (ilo) ilo.addEventListener('click', function () {
+      wx.showModal({
+        title: '蓝牙日志已存到本机',
+        content: '打开系统「文件」App → 浏览 → 我的 iPhone → 云联数字钥匙 → ble.txt，长按分享出来即可。\n\n里面是蓝牙每一帧的收发原文（TX 发出 / RX 收到），能直接看出握手和配对卡在哪一步。',
+        showCancel: false,
+        confirmText: '知道了'
+      });
+    });
 
     document.getElementById('scan').addEventListener('click', function () {
       if (scanning) return;
@@ -5624,7 +5631,7 @@ function esc(s) {
               var p2 = (o && o.path) ? o.path : '';
               wx.showModal({
                 title: '蓝牙日志在这里',
-                content: p2 ? ('用手机「文件管理」打开：Android → media → com.kongche.app → ble.log，把这个文件发微信给我就行。') : '日志还没开始记（先连一次车机再说）',
+                content: '打开系统「文件」App → 浏览 → 我的 iPhone → 云联数字钥匙 → ble.txt，长按分享发给我就行。里面是蓝牙每一帧 TX/RX 原文。',
                 showCancel: false, confirmText: '知道了'
               });
               if (p2) say('日志位置：' + p2);
