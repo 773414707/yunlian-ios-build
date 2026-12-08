@@ -505,7 +505,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             // 再也不回来 —— 用户看到的就是“一断开就没了”。
             let pid0 = peripheral.identifier.uuidString.uppercased()
             if Date().timeIntervalSince(last33At) < 3.0 {
-                bleLog("发过 33 就被踢，2 秒后再回来")
+                bleLog("发过 33 就被踢：车机解密失败直接断链，30 秒后再试")
                 scheduleReconnect(pid0, 0)
             } else if true {
                 scheduleReconnect(pid0, 1)
@@ -525,7 +525,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     private func scheduleReconnect(_ pid: String, _ n: Int) {
         guard !manualClose else { return }
         if isConnected { return }
-        let delays: [Double] = [1, 2, 4, 8, 15, 30]
+        let delays: [Double] = [2, 30, 60]
         let d = delays[min(n, delays.count - 1)]
         DispatchQueue.main.asyncAfter(deadline: .now() + d) { [weak self] in
             guard let s = self, !s.manualClose, !s.isConnected else { return }
@@ -1404,8 +1404,8 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         }
         waitTicks = 0
         yzHsTried += 1
-        if yzHsTried > 6 {
-            bleLog("握手套数用完（6 次），停下等重连")
+        if yzHsTried > 2 {
+            bleLog("握手套数用完（2 次），停下等重连")
             pairSay("车机没回握手包，停下等重连")
             return
         }
