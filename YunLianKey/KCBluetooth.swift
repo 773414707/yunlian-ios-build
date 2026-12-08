@@ -861,7 +861,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         RunLoop.main.add(cm, forMode: .common)
         carMoveTimer = cm
         pkeWatchTimer = t
-        pkeLog?("自动感应已开启：走近到 \(Int(pkeUnlockDbm)) dBm 内自动开锁，走远低于 \(Int(pkeLockDbm)) dBm 自动上锁")
+        pkeLog?("已下发：无钥匙进入开、开锁门限 \(Int(abs(pkeUnlockDbm))) dBm、落锁门限 \(Int(abs(pkeLockDbm))) dBm——开锁/上锁由车机执行")
     }
 
     func stopPkeWatch() {
@@ -914,54 +914,15 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     }
 
     private func pkeDecide(_ rssi: Double) {
-        let now = Date()
-        // 只有当车机真的回读确认了参数（carPkeArmed），才把判距完全交给车机；
-        // 否则车机那条路没通，手机必须兜底判，不然就是“近车不开、离车不锁”。
-        if carPkeArmed {
-            if !pkePausedLogged {
-                pkePausedLogged = true
-                pkeLog?("主控已确认参数，距离改由车机判，手机不再判远近")
-            }
-            pkeNearSince = nil
-            pkeFarSince = nil
-            return
-        }
-        // 车在着车/行驶：人在车里，信号本来就在 -80 上下抖，这一律不许动作（行驶中乱锁就是这里）
-        if carMoving {
-            if !pkePausedLogged {
-                pkePausedLogged = true
-                pkeLog?("车辆在启动/行驶，自动感应先暂停（熄火后再管）")
-            }
-            pkeNearSince = nil
-            pkeFarSince = nil
-            return
-        }
-        pkePausedLogged = false
-        // 只按距离 + 冷却时间决定要不要发，开锁/上锁本身是幂等的
-        if rssi >= pkeUnlockDbm {
-            if pkeNearSince == nil { pkeNearSince = now }
-            if let t0 = pkeNearSince, now.timeIntervalSince(t0) >= 1.2,
-               now.timeIntervalSince(pkeUnlockCool) >= 30 {
-                pkeNearSince = nil
-                pkeUnlockCool = now
-                pkeLog?("走近 \(Int(rssi)) dBm → 下发开锁")
-                pkeFire(true)
-            }
-        } else {
-            pkeNearSince = nil
-        }
-
-        if rssi <= pkeLockDbm {
-            if pkeFarSince == nil { pkeFarSince = now }
-            if let t0 = pkeFarSince, now.timeIntervalSince(t0) >= 3.5,
-               now.timeIntervalSince(pkeLockCool) >= 30 {
-                pkeFarSince = nil
-                pkeLockCool = now
-                pkeLog?("走远 \(Int(rssi)) dBm → 下发上锁")
-                pkeFire(false)
-            }
-        } else {
-            pkeFarSince = nil
+        // 与安卓端完全一致：手机只负责下发参数 + 保持连接，
+        // 距离判定和开/上锁的动作用车机自己完成（btpke=1 即“车机模块自己做近场判定”）。
+        // 原厂 BleYZ01 的 RSSI 回调也只是把数值上抛给界面，没有任何自动动作。
+        // 这里只记录信号、不做任何动作——手机一律不判远近、不自动发开锁/上锁。
+        pkeNearSince = nil
+        pkeFarSince = nil
+        if !pkePausedLogged {
+            pkePausedLogged = true
+            pkeLog?("参数已交给车机（btpke=1），距离判定由车机自己做，手机只保持连接")
         }
     }
 
