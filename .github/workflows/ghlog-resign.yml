@@ -1,0 +1,95 @@
+name: Resign GHKC with BLE logger
+
+on:
+  workflow_dispatch:
+
+jobs:
+  resign:
+    runs-on: macos-15
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Import signing identity
+        env:
+          P12: ${{ secrets.SIGN_P12_BASE64 }}
+          P12_PWD: ${{ secrets.SIGN_P12_PASSWORD }}
+        run: |
+          set -e
+          KC=build.keychain
+          security create-keychain -p kcpass $KC
+          security set-keychain-settings -lut 21600 $KC
+          security unlock-keychain -p kcpass $KC
+          echo "$P12" | base64 --decode > /tmp/sign.p12
+          security import /tmp/sign.p12 -k $KC -P "$P12_PWD" -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k kcpass $KC >/dev/null
+          security list-keychains -d user -s $KC $(security list-keychains -d user | tr -d '"')
+          rm -f /tmp/sign.p12
+          security find-identity -v -p codesigning $KC
+
+      - name: Build logger dylib
+        run: |
+          set -e
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          xcrun -sdk iphoneos clang -arch arm64 -miphoneos-version-min=12.0 \
+            -dynamiclib -fobjc-arc -O2 \
+            -framework Foundation -framework CoreBluetooth \
+            -isysroot "$SDK" ghlog/ghlog.m -o ghlog.dylib
+          ls -lh ghlog.dylib
+          lipo -info ghlog.dylib
+
+      - name: Unpack and patch
+        run: |
+          set -e
+          rm -rf work && mkdir work
+          ditto -x -k ghkc/source.ipa work
+          APP=$(ls -d work/Payload/*.app | head -1)
+          echo "APP=$APP" >> $GITHUB_ENV
+          BIN="$APP/$(plutil -extract CFBundleExecutable raw "$APP/Info.plist")"
+          echo "BIN=$BIN" >> $GITHUB_ENV
+          plutil -replace CFBundleIdentifier -string com.kongche.ghkc "$APP/Info.plist"
+          plutil -replace UIFileSharingEnabled -bool YES "$APP/Info.plist" 2>/dev/null || plutil -insert UIFileSharingEnabled -bool YES "$APP/Info.plist"
+          plutil -replace LSSupportsOpeningDocumentsInPlace -bool YES "$APP/Info.plist" 2>/dev/null || plutil -insert LSSupportsOpeningDocumentsInPlace -bool YES "$APP/Info.plist"
+          rm -rf "$APP/SC_Info" "$APP/_CodeSignature"
+          cp ghkc/profile.mobileprovision "$APP/embedded.mobileprovision"
+          mkdir -p "$APP/Frameworks"
+          cp ghlog.dylib "$APP/Frameworks/ghlog.dylib"
+          file "$BIN"
+
+      - name: Inject load command
+        run: |
+          set -e
+          brew install optool || (git clone --depth 1 https://github.com/alexzielenski/optool.git /tmp/optool && \
+            cd /tmp/optool && xcodebuild -project optool.xcodeproj -target optool -configuration Release \
+            CONFIGURATION_BUILD_DIR=/tmp/optoolbuild >/dev/null && cp /tmp/optoolbuild/optool /usr/local/bin/)
+          which optool
+          optool install -c load -p "@executable_path/Frameworks/ghlog.dylib" -t "$BIN"
+          otool -l "$BIN" | grep -A3 LC_LOAD_DYLIB | grep -i ghlog
+
+      - name: Codesign
+        run: |
+          set -e
+          security unlock-keychain -p kcpass build.keychain
+          codesign --force --timestamp=none --sign "Apple Distribution: han wei" "$APP/Frameworks/ghlog.dylib"
+          security cms -D -i ghkc/profile.mobileprovision > p.plist
+          python3 - <<'EOF'
+          import plistlib
+          p = plistlib.load(open('p.plist','rb'))
+          plistlib.dump(p['Entitlements'], open('ent.plist','wb'), fmt=plistlib.FMT_XML)
+          EOF
+          codesign --force --timestamp=none --sign "Apple Distribution: han wei" --entitlements ent.plist "$APP"
+          codesign --verify --deep --strict "$APP" && echo "VERIFY OK"
+
+      - name: Repack IPA
+        run: |
+          set -e
+          mkdir -p out
+          (cd work && ditto -c -k --sequesterRsrc --keepParent Payload ../out/GHKC-log.ipa)
+          ls -lh out/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ghkc-log-ipa
+          path: out/GHKC-log.ipa
+          retention-days: 14
