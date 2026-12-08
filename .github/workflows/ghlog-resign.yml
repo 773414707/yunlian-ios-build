@@ -60,12 +60,8 @@ jobs:
       - name: Inject load command
         run: |
           set -e
-          brew install optool || (git clone --depth 1 https://github.com/alexzielenski/optool.git /tmp/optool && \
-            cd /tmp/optool && xcodebuild -project optool.xcodeproj -target optool -configuration Release \
-            CONFIGURATION_BUILD_DIR=/tmp/optoolbuild >/dev/null && cp /tmp/optoolbuild/optool /usr/local/bin/)
-          which optool
-          optool install -c load -p "@executable_path/Frameworks/ghlog.dylib" -t "$BIN"
-          otool -l "$BIN" | grep -A3 LC_LOAD_DYLIB | grep -i ghlog
+          python3 ghlog/inject_lc.py "$BIN" "@executable_path/Frameworks/ghlog.dylib"
+          otool -l "$BIN" | grep -i -B2 -A2 ghlog
 
       - name: Codesign
         run: |
