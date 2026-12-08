@@ -4650,85 +4650,40 @@ function esc(s) {
     }).catch(function () { cb(''); });
   }
   function viewPair() {
+    // 和原厂一样：点进去什么都不显示，后台自己配对，系统框弹出来就点「配对」
     _pgOn = true;
-    var st = {};
-    try { st = ble.getState() || {}; } catch (e) {}
     root.innerHTML = '<div class="page"><div class="safe-top"></div>' +
-      '<div class="nav nav-c blue"><button class="back" onclick="UI.back()">‹</button>' +
+      '<div class="nav nav-c blue"><button class="back" onclick="UI.back()">\u2039</button>' +
       '<div class="nav-tc">蓝牙手机配对</div></div>' +
-      '<div class="set-card" style="margin-top:10px;padding:16px">' +
-        '<div style="font-size:14px;color:#333;line-height:1.9">' +
-          '点下面的「开始配对」，App 会让车机主动发起一次系统配对。<br>' +
-          '手机这时会弹「蓝牙配对请求 —— 想与你的 iPhone 配对」，点<b>配对</b>就行，不用输密码。<br>' +
-          '配完之后这台车机会进系统蓝牙的「我的设备」（带 ⓘ 按钮），车机也会把这台手机记在本地。' +
-        '</div>' +
-      '</div>' +
-      '<div class="set-card" style="margin-top:12px;padding:16px">' +
-        '<div id="pgState" style="font-size:14px;color:#5b6b7a;line-height:1.8">正在检查连接…</div>' +
-      '</div>' +
-      '<button class="pk2-save" id="pgPairBtn" style="margin-top:16px">开始配对</button>' +
-      '<div class="set-card" style="margin-top:12px;padding:14px 16px">' +
-        '<div style="font-size:12px;color:#8a99ad;margin-bottom:6px">配对过程（卡住时把这一块截图发给工程师）</div>' +
-        '<div id="pgLog" style="font-size:12px;color:#5b6b7a;line-height:1.9;font-family:Menlo,monospace;white-space:pre-wrap"></div>' +
-      '</div>' +
-      '<div class="dk-tip">配对是车机主动发起的，App 只负责把「手机配对」这条指令发进车机。</div>' +
       '</div>';
-
-    var logEl = document.getElementById('pgLog');
     window.__kcPairSay = function (t) {
-      if (!logEl) return;
-      var hh = new Date();
-      var ts = ('0' + hh.getHours()).slice(-2) + ':' + ('0' + hh.getMinutes()).slice(-2);
-      logEl.textContent += (logEl.textContent ? '\n' : '') + ts + ' ' + t;
-      logEl.scrollTop = logEl.scrollHeight;
+      try {
+        var v = (localStorage.getItem('kcPairLog') || '');
+        v = v.split('\n').slice(-120).join('\n') + '\n' + t;
+        localStorage.setItem('kcPairLog', v);
+      } catch (e) {}
     };
-
-    var stateEl = document.getElementById('pgState');
-    var btn = document.getElementById('pgPairBtn');
-    var fired = false;
-
-    function say2(t) { if (stateEl && _pgOn) stateEl.textContent = t; }
-
+    var sent = 0, t0 = Date.now();
     function fire() {
-      var s2 = {};
-      try { s2 = ble.getState() || {}; } catch (e) {}
-      if (!s2.connected) {
-        say2('还没连上车机，正在自动连接…');
-        try {
-          if (ble.autoConnect) ble.autoConnect({ silent: true, onlyLast: true });
-          else if (ble.startScan) ble.startScan(function () {});
-        } catch (e0) {}
-        return false;
+      if (!_pgOn) return;
+      var s = {};
+      try { s = ble.getState() || {}; } catch (e) {}
+      if (!s.connected) {
+        try { if (ble.autoConnect) ble.autoConnect({ silent: true, onlyLast: true }); } catch (e) {}
+        return;
       }
-      say2('已连上，正在把「手机配对」指令发进车机…');
-      try { window.AndroidBle.call('pairnow', '{}', ''); } catch (e1) {}
-      fired = true;
-      setTimeout(function () {
-        say2('指令已发出。手机屏幕上应该弹「蓝牙配对请求」，点<b>配对</b>。没弹的话点下面再试一次。');
-        if (btn) btn.textContent = '再发起一次配对';
-      }, 1800);
-      return true;
+      try { window.AndroidBle.call('pairnow', '{}', ''); } catch (e) {}
+      sent++;
     }
-
-    if (btn) {
-      btn.addEventListener('click', function () {
-        if (fire()) return;
-        // 没连上：等它连上来再自动发一次
-        var t0 = Date.now();
-        var iv = setInterval(function () {
-          if (!_pgOn) { clearInterval(iv); return; }
-          var s3 = {};
-          try { s3 = ble.getState() || {}; } catch (e) {}
-          if (s3.connected) { clearInterval(iv); fire(); return; }
-          if (Date.now() - t0 > 15000) { clearInterval(iv); say2('还是没连上车机，先去「蓝牙扫描」页选 88880157 连一下'); }
-        }, 700);
-      });
-    }
-
-    window.__kcPairLeave = function () { logEl = null; };
-    // 进页面先自动来一发：和原厂一样，“点进去就配对”，不用再找按钮
-    say2('正在检查连接…');
-    setTimeout(function () { if (_pgOn && !fired) fire(); }, 500);
+    fire();
+    var iv = setInterval(function () {
+      if (!_pgOn) { clearInterval(iv); return; }
+      if (sent === 0) { fire(); }
+      else if (sent === 1 && Date.now() - t0 > 12000) { fire(); }
+      else if (sent >= 2) { clearInterval(iv); }
+      if (Date.now() - t0 > 22000) { clearInterval(iv); }
+    }, 600);
+    window.__kcPairLeave = function () {};
   }
 
   function viewScan() {
@@ -5502,10 +5457,10 @@ function esc(s) {
         '<button class="pk2-hbtn" id="pkQ">读取信号值</button>' +
       '</div>' +
       '<div class="pk2-card">' +
+        '<div class="pk2-row" id="pkPair"><div style="flex:1;min-width:0"><div class="pk2-t">蓝牙手机配对</div></div><div class="chev">›</div></div>' +
         '<div class="pk2-row"><div style="flex:1"><div class="pk2-t">无钥匙进入</div></div>' +
           '<div class="sw"><input type="checkbox" id="pkSw"' + (on ? ' checked' : '') + '><span></span></div></div>' +
-        '<div class="pk2-row" id="pkPair"><div class="pk2-ico">📱</div><div style="flex:1"><div class="pk2-t">蓝牙手机配对</div><div class="pk2-s">让车机记住这台手机</div></div><div class="chev">›</div></div>' +
-        '<div class="pk2-row"><div class="pk2-ico">🔐</div><div style="flex:1;min-width:0"><div class="pk2-t">加密链路</div><div class="pk2-s">握手成功后控车走加密 · 默认关，不对就关回来</div></div>' +
+        '<div class="pk2-row" style="display:none"><div style="flex:1;min-width:0"><div class="pk2-t">加密链路</div><div class="pk2-s">握手成功后控车走加密</div></div>' +
           '<div class="sw"><input type="checkbox" id="pkEnc"' + (encOn ? ' checked' : '') + '><span></span></div></div>' +
       '</div>' +
       '<div class="pk2-card">' +
