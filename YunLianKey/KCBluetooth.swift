@@ -1,4 +1,5 @@
 import Foundation
+import CommonCrypto
 import CoreBluetooth
 import UIKit
 import WebKit
@@ -385,6 +386,8 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         waitConnect.removeAll()
         if let d = nativeWait { nativeWait = nil; d(nil) }
         peripheral.discoverServices(nil)
+        // 照原厂：连上就先做 33 握手，握手成功车机才把这台手机当“已匹配”
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.yzHandshakeStart() }
         runJS("window.__kcKeepOn && window.__kcKeepOn()")
         // 连上就把车机交给网页：网页要发现服务/特征、拿写通道、自己握手
         let n0 = (peripheral.name ?? "").replacingOccurrences(of: "'", with: "")
@@ -533,8 +536,10 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         }
         for c in waitSvc { ok(c, ["list": list]) }
         waitSvc.removeAll()
-        if let first = peripheral.services?.first {
-            peripheral.discoverCharacteristics(nil, for: first)
+        // 以前只发现第一个服务的特征：车机要是把 FFE0 排在后面，就永远找不到 FFE1 写通道
+        // —— “没找到车机的写入通道”就是这么来的。全部服务都查一遍。
+        for s in peripheral.services ?? [] {
+            peripheral.discoverCharacteristics(nil, for: s)
         }
     }
 
@@ -555,6 +560,14 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             ])
         }
         if let cb = waitChars[key] { ok(cb, ["list": list]); waitChars.removeValue(forKey: key) }
+        // FFE0 下的通知特征全部打开：不开就收不到车机的 33 握手应答和 69 状态帧
+        if key.hasPrefix("FFE0") {
+            for c in service.characteristics ?? [] {
+                if c.properties.contains(.notify) || c.properties.contains(.indicate) {
+                    if !c.isNotifying { peripheral.setNotifyValue(true, for: c) }
+                }
+            }
+        }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
@@ -582,6 +595,21 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             "value": d.hexUpper
         ])
         let h = d.hexUpper
+        // 33 握手应答：FF11/FF12 + 33 + 32hex 密文 + 校验；用本车密钥解出 32 hex 就是会话密钥
+        if (h.hasPrefix("FF11") || h.hasPrefix("FF12")), h.count >= 38 {
+            let ty33 = String(h.dropFirst(4).prefix(2))
+            if ty33 == "33", !yzHsDone {
+                let body = String(h.dropFirst(6).dropLast(2))
+                if let pl = aesECB(false, keyHex: yzKeyHex, dataHex: body), pl.count == 32 {
+                    yzRandKeyHex = pl.uppercased()
+                    yzHsDone = true
+                    pkeLog?("车机和这台手机握上手了（已匹配），开始把 PKE 参数写进主控")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.pushPkeCfg() }
+                } else {
+                    pkeLog?("收到车机握手包但解不开（密钥不对）")
+                }
+            }
+        }
         // 旁听车机对 PKE 参数的应答：车机回了 11/10，就说明参数真进了主控
         if (h.hasPrefix("FF00") || h.hasPrefix("FF12")), h.count >= 22 {
             let ty = String(h.dropFirst(4).prefix(2))
@@ -926,6 +954,111 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         bytes.append(sum)
         enqueuePke(bytes, ch)
         return nil
+    }
+
+    // MARK: - 车机 33 握手（AES-ECB，照原厂 BleYZ01 / 安卓 BleBridge 逐字节一致）
+    // 原厂连接后先做这一步（每 900ms 重发一条 33，直到车机回包），拿到会话随机数才算“匹配上了”，
+    // 之后车机才认这台手机。以前 iOS 从来不做这一步 —— 这就是“匹配过了但没保存、PKE 用不了”的根。
+
+    private let yzDefaultKeyHex = "43705A09A356FE8EF4EB57E15A005529"
+    private var yzRandKeyHex = ""
+    private var yzHsDone = false
+    private var yzHsTried = 0
+
+    /// 本车固定密钥：服务器下发过就用下发的（存 UserDefaults），没有就用原厂内置那把
+    private var yzKeyHex: String {
+        let raw = (UserDefaults.standard.string(forKey: "kc_yz_key") ?? "").uppercased()
+        let clean = String(raw.filter { "0123456789ABCDEF".contains($0) })
+        return clean.count >= 32 ? String(clean.prefix(32)) : yzDefaultKeyHex
+    }
+
+    private func hexBytes(_ s: String) -> [UInt8] {
+        let u = s.uppercased()
+        var out: [UInt8] = []
+        var i = u.startIndex
+        while i < u.endIndex, out.count < 128 {
+            guard let j = u.index(i, offsetBy: 2, limitedBy: u.endIndex), u.distance(from: i, to: j) == 2 else { break }
+            if let b = UInt8(u[i..<j], radix: 16) { out.append(b) } else { break }
+            i = j
+        }
+        return out
+    }
+
+    private func hexString(_ b: [UInt8]) -> String {
+        return b.map { String(format: "%02X", $0) }.joined()
+    }
+
+    /// 校验：整帧按字节累加取低 8 位（原厂 Hex.hex2char 的做法）
+    private func yzSum(_ hex: String) -> UInt8 {
+        let bs = hexBytes(hex)
+        return UInt8(bs.reduce(0) { ($0 + Int($1)) & 0xFF })
+    }
+
+    /// 补到 30 个 hex 字符（15 字节），不够补 0
+    private func pad30Hex(_ payload: String) -> String {
+        var v = payload.uppercased()
+        while v.count < 30 { v += "0" }
+        return String(v.prefix(30))
+    }
+
+    /// AES/ECB/NoPadding，key 取 hex 前 32 字符（16 字节）
+    private func aesECB(_ enc: Bool, keyHex: String, dataHex: String) -> String? {
+        let key = hexBytes(String(keyHex.uppercased().prefix(32)))
+        let dat = hexBytes(dataHex)
+        guard key.count == 16, dat.count > 0, dat.count % 16 == 0 else { return nil }
+        var out = Data(count: dat.count + kCCBlockSizeAES128)
+        var moved = 0
+        let st = out.withUnsafeMutableBytes { ob -> Int32 in
+            Data(dat).withUnsafeBytes { db -> Int32 in
+                Data(key).withUnsafeBytes { kb -> Int32 in
+                    CCCrypt(CCOperation(enc ? kCCEncrypt : kCCDecrypt),
+                            CCAlgorithm(kCCAlgorithmAES),
+                            CCOptions(kCCOptionECBMode),
+                            kb.baseAddress, key.count, nil,
+                            db.baseAddress, dat.count,
+                            ob.baseAddress, ob.count, &moved)
+                }
+            }
+        }
+        guard st == kCCSuccess, moved > 0 else { return nil }
+        return hexString(Array(out.prefix(moved)))
+    }
+
+    /// 直写一帧，不进写队列（原厂握手就是直接写，失败下一轮再来）
+    @discardableResult
+    private func yzWriteRaw(_ hex: String) -> Bool {
+        guard let p = conn, p.state == .connected, let ch = writableChar(p) else { return false }
+        let bytes = hexBytes(hex)
+        guard !bytes.isEmpty else { return false }
+        let wt: CBCharacteristicWriteType = ch.properties.contains(.write) ? .withResponse : .withoutResponse
+        p.writeValue(Data(bytes), for: ch, type: wt)
+        return true
+    }
+
+    /// 握手：FF11 33 <AES(seq+15字节0) 32hex> <校验>，每 900ms 一条，最多 25 次
+    func yzHandshakeStart() {
+        yzHsDone = false
+        yzHsTried = 0
+        yzHandshakeTick()
+    }
+
+    private func yzHandshakeTick() {
+        guard isConnected else { return }
+        if yzHsDone { return }
+        yzHsTried += 1
+        if yzHsTried > 25 {
+            pkeLog?("车机 25 次握手都没回包，参数可能写不进去")
+            return
+        }
+        pkeSeq = pkeSeq &+ 1
+        let seqH = String(format: "%02X", pkeSeq)
+        let t30 = pad30Hex("303030303030")
+        guard let enc = aesECB(true, keyHex: yzKeyHex, dataHex: seqH + t30), enc.count == 32 else { return }
+        let plain = "FF11" + "33" + seqH + t30
+        let frame = "FF11" + "33" + enc + String(format: "%02X", yzSum(plain))
+        let wrote = yzWriteRaw(frame)
+        if yzHsTried == 1 { pkeLog?(wrote ? "开始和车机握手（第 1 次）" : "握手帧没写出去：没找到车机写入通道") }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in self?.yzHandshakeTick() }
     }
 
     private func U8(_ hex: [Character], _ at: Int) -> Int? {
