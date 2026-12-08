@@ -892,8 +892,23 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         }
     }
 
+    /// PKE 页「加密链路」开关：开了才用 FF12 加密发 39，默认关（明文那条现在是能用的）
+    private var encLinkOn: Bool { UserDefaults.standard.string(forKey: "kc_pke_enc") == "1" }
+
+    /// 走加密通道直接开/上锁（原厂 39：开锁 01 00 00 00、上锁 00 01 00 00）
+    func encFire(_ unlock: Bool) -> Bool {
+        guard yzHsDone else {
+            pkeLog?("还没握手成功，加密链路暂时发不出去（先用明文）")
+            return false
+        }
+        let ok = yzSendEnc("39", unlock ? "01000000" : "00010000")
+        pkeLog?(ok ? "（加密链路）已发" + (unlock ? "开锁" : "上锁") : "（加密链路）没发出去")
+        return ok
+    }
+
     /// PKE 的动作必须和按钮走同一条加密通道——明文的 3A 车机不认
     func pkeFire(_ unlock: Bool) {
+        if encLinkOn, encFire(unlock) { return }
         let js = "window.__kcPkeAct ? window.__kcPkeAct(" + (unlock ? "true" : "false") + ") : false"
         if Thread.isMainThread { runJS(js) } else { DispatchQueue.main.async { [weak self] in self?.runJS(js) } }
     }

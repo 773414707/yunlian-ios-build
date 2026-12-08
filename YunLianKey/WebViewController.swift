@@ -495,6 +495,11 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
             KCBluetooth.shared.lastDiag = body["a"] as? String ?? ""
         case "pkeReport":
             KCBluetooth.shared.pkeLog?("车机：" + (body["a"] as? String ?? ""))
+        case "encset":
+            // PKE 页的“加密链路”开关：开了才把开锁/上锁走 FF12 加密，默认关，随时能关回来
+            let on = (body["on"] as? Bool) ?? ((body["on"] as? String) == "1")
+            UserDefaults.standard.set(on ? "1" : "0", forKey: "kc_pke_enc")
+            KCBluetooth.shared.pkeLog?(on ? "加密链路已打开（控车走 FF12，需要先握手成功）" : "加密链路已关闭，回到明文通道")
         case "quickDone":
             // 指令已经发出去：闪一下状态就退回桌面
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in

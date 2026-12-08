@@ -5536,6 +5536,7 @@ function esc(s) {
     var un = pkeNum('kc_pke_un', 70);
     var sens = pkeSens(pkeNum('kc_pke_lk', 8));
     var sig = cfg('kc_pke_rssi', '');
+    var encOn = cfg('kc_pke_enc', '0') === '1';
 
     root.innerHTML = '<div class="page"><div class="safe-top"></div>' +
       PK2_CSS +
@@ -5550,6 +5551,8 @@ function esc(s) {
         '<div class="pk2-row"><div style="flex:1"><div class="pk2-t">无钥匙进入</div></div>' +
           '<div class="sw"><input type="checkbox" id="pkSw"' + (on ? ' checked' : '') + '><span></span></div></div>' +
         '<div class="pk2-row" id="pkPair"><div class="pk2-ico">📱</div><div style="flex:1"><div class="pk2-t">蓝牙手机配对</div><div class="pk2-s">让车机记住这台手机</div></div><div class="chev">›</div></div>' +
+        '<div class="pk2-row"><div class="pk2-ico">🔐</div><div style="flex:1;min-width:0"><div class="pk2-t">加密链路</div><div class="pk2-s">握手成功后控车走加密 · 默认关，不对就关回来</div></div>' +
+          '<div class="sw"><input type="checkbox" id="pkEnc"' + (encOn ? ' checked' : '') + '><span></span></div></div>' +
       '</div>' +
       '<div class="pk2-card">' +
         '<div class="pk2-row" id="pkUnRow"><div class="pk2-ico">🚶</div>' +
@@ -5576,6 +5579,14 @@ function esc(s) {
 
     pk2UnDots(un); pk2SensDots(sens);
     document.getElementById('pkPair').addEventListener('click', function () { go('pair'); });
+    var encBox = document.getElementById('pkEnc');
+    if (encBox) encBox.addEventListener('change', function () {
+      var on2 = !!encBox.checked;
+      cfgSet('kc_pke_enc', on2 ? '1' : '0');
+      try { if (window.__ble) window.__ble('encset', { on: on2 }); } catch (e) {}
+      say(on2 ? '加密链路已打开：握手成功后控车走加密；开锁不对就马上关回来'
+              : '加密链路已关闭：回到明文通道（现在能用的那条）');
+    });
 
     // 顶部：现在到底连没连上车机，一句话说清
     setTimeout(function () {
