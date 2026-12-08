@@ -5770,6 +5770,7 @@ function esc(s) {
         '<div class="dkx-nt">蓝牙设置</div>' +
       '</div>' +
       '<div class="dkx-group" style="margin-top:0">' +
+        dkNav('blScan', '蓝牙扫描', '', 'scan') +
         dkSw('blSw', bOn, '蓝牙', 'bt') +
         dkSw('blVib', vOn, '蓝牙连接振动', 'vib') +
         dkNav('blPke', '蓝牙PKE配置', '', 'key') +
