@@ -4684,15 +4684,26 @@ function esc(s) {
 
   // 静默配对：界面上不提示任何东西。没连上就先挂起，连接一建立立刻发 3F（原厂 303457）
   window.pairSilent = function () {
+    // 原厂 actions.xml 里 303457「蓝牙手机配对」的 steps 是 type="cmd"（走服务器下发），
+    // 不是本地蓝牙帧；取消配对 303458 才是 cmdbt。车机收到 303457 后自己进配对模式并主动发 SMP，
+    // 系统才弹"88880157 想与你的 iPhone 配对"——所以这条必须先走网络。
+    var tid = '';
+    try { tid = (api.curTid && api.curTid()) || ''; } catch (e) {}
+    var body = {};
+    if (tid) body.tid = tid;
+    try {
+      api.call('303457', body, { timeout: 45000 }).catch(function () {});
+    } catch (e) {}
+    // 本地蓝牙再补一帧 3F（原厂安卓 BleYZ01 的做法），两条通道并行，哪条先成就弹
     var st = {};
     try { st = ble.getState() || {}; } catch (e) {}
-    if (!st.connected) {
+    if (st.connected) {
+      window.__pairPending = false;
+      try { window.AndroidBle.call('pairnow', '{}', ''); } catch (e) {}
+    } else {
       window.__pairPending = true;
       window.bleGuard(true);
-      return;
     }
-    window.__pairPending = false;
-    try { window.AndroidBle.call('pairnow', '{}', ''); } catch (e) {}
   };
 
   function viewPair() {
