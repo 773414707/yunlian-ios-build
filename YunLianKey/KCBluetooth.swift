@@ -505,8 +505,8 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             // 再也不回来 —— 用户看到的就是“一断开就没了”。
             let pid0 = peripheral.identifier.uuidString.uppercased()
             if Date().timeIntervalSince(last33At) < 3.0 {
-                bleLog("发过 33 就被踢，5 秒后再回来")
-                scheduleReconnect(pid0, 5)
+                bleLog("发过 33 就被踢，2 秒后再回来")
+                scheduleReconnect(pid0, 0)
             } else if true {
                 scheduleReconnect(pid0, 1)
             } else if reconnectTries < 3 {
@@ -525,7 +525,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     private func scheduleReconnect(_ pid: String, _ n: Int) {
         guard !manualClose else { return }
         if isConnected { return }
-        let delays: [Double] = [3, 6, 12, 24, 48, 60]
+        let delays: [Double] = [1, 2, 4, 8, 15, 30]
         let d = delays[min(n, delays.count - 1)]
         DispatchQueue.main.asyncAfter(deadline: .now() + d) { [weak self] in
             guard let s = self, !s.manualClose, !s.isConnected else { return }
@@ -1213,6 +1213,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     /// 每把钥匙上一次解出的明文，用来判断车机序号是不是连续
     private var yzSeqByKey: [String: String] = [:]
     private var last33At = Date(timeIntervalSince1970: 0)
+    private var waitTicks = 0
 
     /// 手里的候选钥匙：下发/缓存的 → 原厂内置 → 官方 mask → 网页捞来的
     private var yzKeyCandidates: [String] {
@@ -1387,12 +1388,21 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     func yzHandshakeStart() {
         yzHsDone = false
         yzHsTried = 0
+        waitTicks = 0
         yzHandshakeTick()
     }
 
     private func yzHandshakeTick() {
         guard isConnected else { return }
         if yzHsDone { return }
+        // 写通道还没就绪先别发，也不耗次数 —— 日志里 36 次"TX失败 没有写通道"全是硬发撞出来的
+        if writableChar == nil {
+            waitTicks += 1
+            if waitTicks > 60 { bleLog("等写通道超时（18秒），停下"); return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.yzHandshakeTick() }
+            return
+        }
+        waitTicks = 0
         yzHsTried += 1
         if yzHsTried > 6 {
             bleLog("握手套数用完（6 次），停下等重连")
