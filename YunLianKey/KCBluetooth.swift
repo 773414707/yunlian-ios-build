@@ -160,6 +160,20 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         case "status":
             answerStatus(cb, tries: 0)
 
+        case "setkey":
+            // 服务器 20101010 里的 dev.btkey 才是本车真正的 16 字节密钥（原厂 UtilsField.btkey(null)）。
+            // 之前用的是内置那把，握手解不开 33 应答，所以 3F 永远发不进车机 —— 配对框自然不弹。
+            let raw = String((arg["key"] as? String ?? "").uppercased().filter { "0123456789ABCDEF".contains($0) })
+            guard raw.count >= 32 else { fail(cb, ["err": "服务器没下发配对密钥 btkey"]); return }
+            let k32 = String(raw.prefix(32))
+            if UserDefaults.standard.string(forKey: "kc_yz_key") != k32 {
+                UserDefaults.standard.set(k32, forKey: "kc_yz_key")
+                yzRandKeyHex = ""
+                yzHsDone = false
+                yzHsTried = 0
+            }
+            ok(cb, ["key": k32])
+
         case "pairnow":
             pairNow(cb)
 

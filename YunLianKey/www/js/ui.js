@@ -4683,7 +4683,22 @@ function esc(s) {
   };
 
   // 静默配对：界面上不提示任何东西。没连上就先挂起，连接一建立立刻发 3F（原厂 303457）
+  /** 把服务器下发的本车蓝牙密钥推给原生（原厂 UtilsField.btkey(null) 用的就是同一个字段）：
+   *  没有它，33 握手解不开，3F 配对帧会被车机丢弃，系统配对框永远不会弹。 */
+  function pushBtKey() {
+    try {
+      var m = wx.getStorageSync('kc_devmeta') || {};
+      var k = String(m.btkey || '').toUpperCase().replace(/[^0-9A-F]/g, '');
+      if (k.length < 32) return;
+      if (window.__kcBtKeyPushed === k) return;
+      window.__kcBtKeyPushed = k;
+      window.AndroidBle.call('setkey', { key: k }, '');
+    } catch (e) {}
+  }
+  window.pushBtKey = pushBtKey;
+
   window.pairSilent = function () {
+    pushBtKey();
     // 原厂 actions.xml 里 303457「蓝牙手机配对」的 steps 是 type="cmd"（走服务器下发），
     // 不是本地蓝牙帧；取消配对 303458 才是 cmdbt。车机收到 303457 后自己进配对模式并主动发 SMP，
     // 系统才弹"88880157 想与你的 iPhone 配对"——所以这条必须先走网络。
@@ -4702,7 +4717,8 @@ function esc(s) {
       try { window.AndroidBle.call('pairnow', '{}', ''); } catch (e) {}
     } else {
       window.__pairPending = true;
-      window.bleGuard(true);
+      pushBtKey();
+    window.bleGuard(true);
     }
   };
 
