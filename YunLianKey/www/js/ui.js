@@ -5851,10 +5851,8 @@ function esc(s) {
         } catch (e) {}
       });
     }
-    document.getElementById('blScan').addEventListener('click', function () {
-      vibr(10);
-      go('scan');
-    });
+    var elScan = document.getElementById('blScan');
+    if (elScan) elScan.addEventListener('click', function () { vibr(10); go('scan'); });
 
     document.getElementById('blSw').addEventListener('change', function () {
       var self = this;
