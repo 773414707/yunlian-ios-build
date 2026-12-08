@@ -631,11 +631,24 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
                 if let pl = aesECB(false, keyHex: yzKeyHex, dataHex: body), pl.count == 32 {
                     yzRandKeyHex = pl.uppercased()
                     yzHsDone = true
-                    pkeLog?("车机和这台手机握上手了（已匹配），开始把 PKE 参数写进主控")
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.pushPkeCfg() }
+                    pkeLog?("车机握手成功（密钥通了），把手机配对写进车机本地")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                        guard let s2 = self else { return }
+                        _ = s2.yzPhonePair()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                            self?.pushPkeCfg()
+                        }
+                    }
                 } else {
                     pkeLog?("收到车机握手包但解不开（密钥不对）")
                 }
+            }
+        }
+        // 3F 应答 = 车机确认“这台手机已配对，记到本地了”
+        if (h.hasPrefix("FF12") || h.hasPrefix("FF00")), h.count >= 8 {
+            let ty3f = String(h.dropFirst(4).prefix(2))
+            if ty3f == "3F" {
+                pkeLog?("车机已确认：这台手机配对成功，记在车机本地了")
             }
         }
         // 旁听车机对 PKE 参数的应答：车机回了 11/10，就说明参数真进了主控
@@ -886,17 +899,55 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     }
 
     private func pkeDecide(_ rssi: Double) {
-        // 照安卓（原厂 BleYZ01）：手机这边根本不判距离。
-        // 原厂驱动里没有任何“按 RSSI 阈值发上锁/解锁”的循环，303112/303117 只在用按钮时发；
-        // 距离判定在车机主控里做——车机自己读信号、自己开锁落锁。
-        // 手机唯一要做的事：把参数（开锁距离 / 落锁灵敏度）写进车机，然后**保持蓝牙连着**，
-        // 让车机一直有信号可测。这里只记录信号，绝不发任何开锁/上锁指令。
-        if !pkePausedLogged {
-            pkePausedLogged = true
-            pkeLog?("距离由车机主控判定，手机只保持连接（当前 " + String(Int(rssi)) + " dBm）")
+        let now = Date()
+        // 只有当车机真的回读确认了参数（carPkeArmed），才把判距完全交给车机；
+        // 否则车机那条路没通，手机必须兜底判，不然就是“近车不开、离车不锁”。
+        if carPkeArmed {
+            if !pkePausedLogged {
+                pkePausedLogged = true
+                pkeLog?("主控已确认参数，距离改由车机判，手机不再判远近")
+            }
+            pkeNearSince = nil
+            pkeFarSince = nil
+            return
         }
-        pkeNearSince = nil
-        pkeFarSince = nil
+        // 车在着车/行驶：人在车里，信号本来就在 -80 上下抖，这一律不许动作（行驶中乱锁就是这里）
+        if carMoving {
+            if !pkePausedLogged {
+                pkePausedLogged = true
+                pkeLog?("车辆在启动/行驶，自动感应先暂停（熄火后再管）")
+            }
+            pkeNearSince = nil
+            pkeFarSince = nil
+            return
+        }
+        pkePausedLogged = false
+        // 只按距离 + 冷却时间决定要不要发，开锁/上锁本身是幂等的
+        if rssi >= pkeUnlockDbm {
+            if pkeNearSince == nil { pkeNearSince = now }
+            if let t0 = pkeNearSince, now.timeIntervalSince(t0) >= 1.2,
+               now.timeIntervalSince(pkeUnlockCool) >= 30 {
+                pkeNearSince = nil
+                pkeUnlockCool = now
+                pkeLog?("走近 \(Int(rssi)) dBm → 下发开锁")
+                pkeFire(true)
+            }
+        } else {
+            pkeNearSince = nil
+        }
+
+        if rssi <= pkeLockDbm {
+            if pkeFarSince == nil { pkeFarSince = now }
+            if let t0 = pkeFarSince, now.timeIntervalSince(t0) >= 3.5,
+               now.timeIntervalSince(pkeLockCool) >= 30 {
+                pkeFarSince = nil
+                pkeLockCool = now
+                pkeLog?("走远 \(Int(rssi)) dBm → 下发上锁")
+                pkeFire(false)
+            }
+        } else {
+            pkeFarSince = nil
+        }
     }
 
     /// 组一帧 FF00 明文（FF00 + 类型 + 序号 + 15 字节数据 + 字节和）直接写进车机
@@ -945,7 +996,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         pkeLog?("已把无钥匙进入参数写进车机（开 \(unV) / 关 \(lkV)），车机应保持启用")
         // 主控接管：安卓这边根本没有“手机判距离”的逻辑，全靠车机模块。
         // iOS 从写下参数这一刻起也不再自己判远近，避免和车机抢着开锁/落锁（行驶中来回乱锁就是这么来的）。
-        carPkeArmed = true
+        // 只有车机回读确认（收到 11/10 应答）才算接管，写成功不算
         // 照安卓：30 秒内没回应就换个序号再补发，最多补 2 次
         let retryAt: [Double] = [1.0, 2.2, 3.6]
         for (idx, d) in retryAt.enumerated() {
@@ -1063,6 +1114,28 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         let wt: CBCharacteristicWriteType = ch.properties.contains(.write) ? .withResponse : .withoutResponse
         p.writeValue(Data(bytes), for: ch, type: wt)
         return true
+    }
+
+    /// 发一条 FF12 加密帧（用握手拿到的会话密钥）。原厂 3A/39/3F 都走这里。
+    @discardableResult
+    func yzSendEnc(_ type: String, _ payloadHex: String) -> Bool {
+        guard yzHsDone, yzRandKeyHex.count == 32 else { return false }
+        pkeSeq = pkeSeq &+ 1
+        let seqH = String(format: "%02X", pkeSeq)
+        let t30 = pad30Hex(payloadHex)
+        let plain = "FF12" + type.uppercased() + seqH + t30
+        guard let enc = aesECB(true, keyHex: yzRandKeyHex, dataHex: seqH + t30), enc.count == 32 else { return false }
+        let frame = "FF12" + type.uppercased() + enc + String(format: "%02X", yzSum(plain))
+        return yzWriteRaw(frame)
+    }
+
+    /// 原厂 303457「蓝牙手机配对」= FF12 3F 01 00 00（加密）。
+    /// 发出去车机才把这台手机记到它的本地，这就是“匹配过后保存到本地”那一步。
+    @discardableResult
+    func yzPhonePair() -> Bool {
+        let ok = yzSendEnc("3F", "010000")
+        pkeLog?(ok ? "已向车机发「手机配对」：车机正在把这台手机记到本地" : "配对帧没发出去（还没握手或没有写通道）")
+        return ok
     }
 
     /// 握手：FF11 33 <AES(seq+15字节0) 32hex> <校验>，每 900ms 一条，最多 25 次
