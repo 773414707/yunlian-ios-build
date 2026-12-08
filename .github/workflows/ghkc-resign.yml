@@ -1,0 +1,72 @@
+name: Resign GHKC official IPA
+
+on:
+  workflow_dispatch:
+
+jobs:
+  resign:
+    runs-on: macos-15
+    timeout-minutes: 25
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Import signing identity
+        env:
+          P12: ${{ secrets.SIGN_P12_BASE64 }}
+          P12_PWD: ${{ secrets.SIGN_P12_PASSWORD }}
+        run: |
+          set -e
+          KC=build.keychain
+          security create-keychain -p kcpass $KC
+          security set-keychain-settings -lut 21600 $KC
+          security unlock-keychain -p kcpass $KC
+          echo "$P12" | base64 --decode > /tmp/sign.p12
+          security import /tmp/sign.p12 -k $KC -P "$P12_PWD" -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k kcpass $KC >/dev/null
+          security list-keychains -d user -s $KC $(security list-keychains -d user | tr -d '"')
+          rm -f /tmp/sign.p12
+          security find-identity -v -p codesigning $KC
+
+      - name: Unpack and patch
+        run: |
+          set -e
+          rm -rf work && mkdir work
+          ditto -x -k ghkc/source.ipa work
+          APP=$(ls -d work/Payload/*.app | head -1)
+          echo "APP=$APP" >> $GITHUB_ENV
+          # 换成我们团队的 App ID（原厂 com.hyll.ghkc 已归属格航，不能建 profile）
+          plutil -replace CFBundleIdentifier -string com.kongche.ghkc "$APP/Info.plist"
+          plutil -p "$APP/Info.plist" | grep -E "CFBundleIdentifier|CFBundleExecutable|CFBundleShortVersionString|CFBundleVersion"
+          # App Store 收据签名残留会让自签包启动失败
+          rm -rf "$APP/SC_Info"
+          rm -rf "$APP/_CodeSignature"
+          cp ghkc/profile.mobileprovision "$APP/embedded.mobileprovision"
+          security cms -D -i ghkc/profile.mobileprovision > p.plist
+          /usr/libexec/PlistBuddy -c "Print :Entitlements" p.plist > ent.plist
+          /usr/libexec/PlistBuddy -c "Print :Entitlements" p.plist | head -40
+
+      - name: Codesign
+        run: |
+          set -e
+          security unlock-keychain -p kcpass build.keychain
+          codesign --force --timestamp=none --sign "Apple Distribution: han wei" \
+            --entitlements ent.plist "$APP"
+          codesign -dv --verbose=4 "$APP" 2>&1 | head -12
+          codesign --verify --deep --strict "$APP" && echo "VERIFY OK"
+
+      - name: Repack IPA
+        run: |
+          set -e
+          mkdir -p out
+          ditto -c -k --sequesterRsrc --keepParent work/Payload out/Payload.zip
+          # 用标准 ipa 结构：zip 根里就是 Payload
+          cd work && ditto -c -k --sequesterRsrc Payload ../out/GHKC-copy.ipa
+          ls -lh out/
+          unzip -l out/GHKC-copy.ipa | head -5
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ghkc-copy-ipa
+          path: out/GHKC-copy.ipa
+          retention-days: 14
