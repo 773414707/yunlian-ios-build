@@ -4688,11 +4688,26 @@ function esc(s) {
   function pushBtKey() {
     try {
       var m = wx.getStorageSync('kc_devmeta') || {};
-      var k = String(m.btkey || '').toUpperCase().replace(/[^0-9A-F]/g, '');
-      if (k.length < 32) return;
-      if (window.__kcBtKeyPushed === k) return;
-      window.__kcBtKeyPushed = k;
-      window.AndroidBle.call('setkey', { key: k }, '');
+      var own = String(m.btkey || '').toUpperCase().replace(/[^0-9A-F]/g, '');
+      // 服务器把 btkey 塞在哪个字段不确定，与其猜字段名，不如把本地缓存里所有 32 位 hex 都捞出来，
+      // 一股脑丢给原生，由 33 应答自己把对的那把挑出来。
+      var cands = [];
+      if (own.length >= 32) cands.push(own.slice(0, 32));
+      var seen = 0;
+      for (var i = 0; i < localStorage.length && seen < 40; i++) {
+        var lk = localStorage.key(i);
+        var lv = '';
+        try { lv = localStorage.getItem(lk) || ''; } catch (e) { continue; }
+        seen++;
+        var hit = lv.match(/[0-9A-Fa-f]{32}/g);
+        if (hit) for (var j = 0; j < hit.length; j++) cands.push(hit[j].toUpperCase());
+      }
+      cands = cands.filter(function (x, idx, arr) { return arr.indexOf(x) === idx; }).slice(0, 12);
+      if (!cands.length) return;
+      var sig = cands.join(',');
+      if (window.__kcBtKeyPushed === sig) return;
+      window.__kcBtKeyPushed = sig;
+      window.AndroidBle.call('setkeys', { keys: cands }, '');
     } catch (e) {}
   }
   window.pushBtKey = pushBtKey;
@@ -4706,9 +4721,18 @@ function esc(s) {
     try { tid = (api.curTid && api.curTid()) || ''; } catch (e) {}
     var body = {};
     if (tid) body.tid = tid;
+    function nl(t) { try { window.AndroidBle.call('nlog', { t: t }, ''); } catch (e) {} }
+    nl('点配对 → 303457 tid=' + tid + ' 云端下发');
     try {
-      api.call('303457', body, { timeout: 45000 }).catch(function () {});
-    } catch (e) {}
+      api.call('303457', body, { timeout: 45000 }).then(function (r) {
+        var sh = (r && r.sysHead) || {};
+        nl('303457 回：ret=' + (sh.ret_code || '') + ' msg=' + (sh.ret_msg || '') + ' body=' + JSON.stringify((r && r.body) || {}).slice(0, 120));
+      }).catch(function (e) {
+        nl('303457 发不出去：' + ((e && e.message) || e));
+      });
+    } catch (e) {
+      nl('303457 异常：' + e);
+    }
     // 本地蓝牙再补一帧 3F（原厂安卓 BleYZ01 的做法），两条通道并行，哪条先成就弹
     var st = {};
     try { st = ble.getState() || {}; } catch (e) {}

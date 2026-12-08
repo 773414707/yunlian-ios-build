@@ -174,6 +174,20 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             }
             ok(cb, ["key": k32])
 
+        case "setkeys":
+            // 网页把本地缓存里所有 32 位 hex 都捞过来：服务器把 btkey 塞在哪个字段没人知道，
+            // 与其猜字段名，不如全丢进来逐个试，由 33 应答自己把对的挑出来。
+            let list = (arg["keys"] as? [String] ?? []).map { k -> String in
+                String(k.uppercased().filter { "0123456789ABCDEF".contains($0) })
+            }.filter { $0.count >= 32 }.map { String($0.prefix(32)) }
+            yzExtraKeys = Array(list.prefix(12))
+            bleLog("候选钥匙 " + String(yzKeyCandidates.count) + " 把：" + yzKeyCandidates.map { String($0.prefix(4)) }.joined(separator: ","))
+            ok(cb, ["n": yzExtraKeys.count])
+
+        case "nlog":
+            bleLog("网页 " + (arg["t"] as? String ?? ""))
+            ok(cb, [:])
+
         case "pairnow":
             pairNow(cb)
 
@@ -666,30 +680,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         if (h.hasPrefix("FF11") || h.hasPrefix("FF12")), h.count >= 38 {
             let ty33 = String(h.dropFirst(4).prefix(2))
             if ty33 == "33", !yzHsDone {
-                let body = String(h.dropFirst(6).dropLast(2))
-                var pl: String? = nil
-                var usedKey = ""
-                for k in [yzKeyHex, yzMaskKeyHex] {
-                    if let d0 = aesECB(false, keyHex: k, dataHex: body), d0.count == 32 {
-                        pl = d0; usedKey = k; break
-                    }
-                }
-                if let pl = pl {
-                    yzRandKeyHex = pl.uppercased()
-                    yzHsDone = true
-                    // 哪把钥匙解开了就永久记成这台车的密钥，下次直接用
-                    UserDefaults.standard.set(usedKey, forKey: "kc_yz_key")
-                    pairSay("车机握手成功（密钥通了），现在发手机配对")
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-                        guard let s2 = self else { return }
-                        _ = s2.yzPhonePair()
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-                            self?.pushPkeCfg()
-                        }
-                    }
-                } else {
-                    pairSay("收到车机握手包但解不开（默认密钥不对）")
-                }
+                yzTryResolve33(h)
             }
         }
         // 3F 应答 = 车机确认“这台手机已配对，记到本地了”
@@ -1194,6 +1185,66 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     private var probedPairing = false
     private var readOnce = Set<String>()
     private var yzHsTried = 0
+    /// 网页丢过来的候选钥匙（服务器下发字段不确定，全捞过来逐个试）
+    private var yzExtraKeys: [String] = []
+    /// 每把钥匙上一次解出的明文，用来判断车机序号是不是连续
+    private var yzSeqByKey: [String: String] = [:]
+
+    /// 手里的候选钥匙：下发/缓存的 → 原厂内置 → 官方 mask → 网页捞来的
+    private var yzKeyCandidates: [String] {
+        var out: [String] = []
+        for k in [yzKeyHex, yzDefaultKeyHex, yzMaskKeyHex] + yzExtraKeys {
+            let c = String(k.uppercased().prefix(32))
+            if c.count == 32, !out.contains(c) { out.append(c) }
+        }
+        return out
+    }
+
+    /// 收到车机的 33 加密应答：几把候选钥匙逐个解，按“解出来像不像”打分挑最对的。
+    /// 关键在以前这里只要 AES 解出 16 字节就算成功 —— 任何 16 字节密文都能解出 16 字节，
+    /// 于是错钥匙也被当成对，拿一堆乱码当会话密钥去发 3F，车机解不开，配对框永远不弹。
+    private func yzTryResolve33(_ h: String) {
+        let body = String(h.dropFirst(6).dropLast(2))
+        let tail = String(h.suffix(2)).uppercased()
+        var bestKey = "", bestPl = "", bestScore = 0
+        var lines: [String] = []
+        for k in yzKeyCandidates {
+            guard let d0 = aesECB(false, keyHex: k, dataHex: body) else { continue }
+            let pl = d0.uppercased()
+            guard pl.count == 32 else { continue }
+            var s = 0
+            // ① 帧尾两位就是车机自己那轮的序号（原厂 msg.trsq 取的就是解密后首字节，两者一致最硬）
+            if String(pl.prefix(2)) == tail { s += 12 }
+            // ② 结构像原厂 msg：count=01 / idx=00 / len≤1E
+            let hd = String(pl.dropFirst(2).prefix(6))
+            if hd.hasPrefix("01"), String(hd.dropFirst(2).prefix(2)) == "00",
+               let n = Int(String(hd.dropFirst(4).prefix(2)), radix: 16), n <= 30 { s += 6 }
+            // ③ 同一把钥匙连着解出的序号是连着的（车机每 900ms 加一点）
+            if let last = yzSeqByKey[k], let a = Int(String(pl.prefix(2)), radix: 16),
+               let b = Int(String(last.prefix(2)), radix: 16), a != b, abs(a - b) <= 3 { s += 8 }
+            yzSeqByKey[k] = pl
+            lines.append(String(k.prefix(4)) + "→" + String(pl.prefix(4)) + "分" + String(s))
+            if s > bestScore { bestScore = s; bestKey = k; bestPl = pl }
+        }
+        bleLog("33 尾" + tail + " 试" + String(yzKeyCandidates.count) + "把：" + lines.joined(separator: " | "))
+        if bestScore >= 12 {
+            yzRandKeyHex = bestPl
+            yzHsDone = true
+            UserDefaults.standard.set(bestKey, forKey: "kc_yz_key")
+            bleLog("33 通了：钥匙" + String(bestKey.prefix(4)) + "… 会话密钥" + bestPl)
+            pairSay("车机握手成功（密钥通了），现在发手机配对")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                guard let s2 = self else { return }
+                _ = s2.yzPhonePair()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                    self?.pushPkeCfg()
+                }
+            }
+        } else {
+            bleLog("33 没解开：候选钥匙都对不上（最高" + String(bestScore) + "分）")
+            pairSay("收到车机握手包但解不开")
+        }
+    }
 
     /// 本车固定密钥：服务器下发过就用下发的（存 UserDefaults），没有就用原厂内置那把
     private var yzKeyHex: String {
@@ -1315,20 +1366,24 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         guard isConnected else { return }
         if yzHsDone { return }
         yzHsTried += 1
-        if yzHsTried > 25 {
-            pairSay("车机 25 次握手都没回包，收不到应答（通知没开或车机不理）")
+        if yzHsTried > 60 {
+            pairSay("车机 60 次握手都没回包，收不到应答（通知没开或车机不理）")
             return
         }
         pkeSeq = pkeSeq &+ 1
         let seqH = String(format: "%02X", pkeSeq)
         let t30 = pad30Hex("303030303030")
-        // 本车密钥可能不是内置那一把：前 12 次用下发/内置，第 13 次起换官方 mask 值再试
-        let keyHex = yzHsTried <= 12 ? yzKeyHex : yzMaskKeyHex
+        // 候选钥匙轮着用：一把不对也不会一直卡在同一把上，车机认得哪把就会回包
+        let cands = yzKeyCandidates
+        let keyHex = cands[(yzHsTried - 1) % max(cands.count, 1)]
         guard let enc = aesECB(true, keyHex: keyHex, dataHex: seqH + t30), enc.count == 32 else { return }
         let plain = "FF11" + "33" + seqH + t30
         let frame = "FF11" + "33" + enc + String(format: "%02X", yzSum(plain))
         let wrote = yzWriteRaw(frame)
-        if yzHsTried == 1 { pairSay(wrote ? "开始和车机握手（第 1 次）" : "握手帧没写出去：没找到车机写入通道") }
+        if yzHsTried == 1 {
+            pairSay(wrote ? "开始和车机握手（第 1 次）" : "握手帧没写出去：没找到车机写入通道")
+            bleLog("握手起点 key=" + String(keyHex.prefix(4)) + "… 候选" + String(cands.count) + "把")
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in self?.yzHandshakeTick() }
     }
 
