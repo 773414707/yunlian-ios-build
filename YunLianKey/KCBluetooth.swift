@@ -144,8 +144,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             guard let ch = charOf(p, serviceId, charId) else { fail(cb, "找不到这个通道"); return }
             let hex = (arg["hex"] as? String ?? "").filter { $0.isHexDigit }
             guard let data = Data(hexString: hex) else { fail(cb, "数据格式不对"); return }
-            let canResp = ch.properties.contains(.write)
-            let noResp = !canResp && ch.properties.contains(.writeWithoutResponse)
+            let noResp = ch.properties.contains(.writeWithoutResponse) || !ch.properties.contains(.write)
             writeQ.append((CBUUID(string: serviceId), CBUUID(string: charId), data, cb, noResp))
             pump()
 
@@ -499,8 +498,12 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             // 照安卓：断了就一直往连，永不收工（安卓那边是后台服务无限重连，所以重开蓝牙也能自己连回去）。
             // 以前这里 PKE 开着走 awayCheck，连不回来就彻底放弃，设备就从“我的设备”掉到“其他设备”，
             // 再也不回来 —— 用户看到的就是“一断开就没了”。
-            if true {
-                scheduleReconnect(peripheral.identifier.uuidString.uppercased(), 0)
+            let pid0 = peripheral.identifier.uuidString.uppercased()
+            if Date().timeIntervalSince(last33At) < 3.0 {
+                bleLog("发过 33 就被踢，5 秒后再回来")
+                scheduleReconnect(pid0, 5)
+            } else if true {
+                scheduleReconnect(pid0, 1)
             } else if reconnectTries < 3 {
                 reconnectTries += 1
                 let pid = peripheral.identifier.uuidString.uppercased()
@@ -1122,7 +1125,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         }
         let sum = UInt8(bytes.reduce(0) { ($0 + Int($1)) & 0xFF })
         bytes.append(sum)
-        let wt: CBCharacteristicWriteType = ch.properties.contains(.write) ? .withResponse : .withoutResponse
+        let wt: CBCharacteristicWriteType = ch.properties.contains(.writeWithoutResponse) ? .withoutResponse : .withResponse
         p.writeValue(Data(bytes), for: ch, type: wt)
         return nil
     }
@@ -1204,6 +1207,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     private var yzExtraKeys: [String] = []
     /// 每把钥匙上一次解出的明文，用来判断车机序号是不是连续
     private var yzSeqByKey: [String: String] = [:]
+    private var last33At = Date(timeIntervalSince1970: 0)
 
     /// 手里的候选钥匙：下发/缓存的 → 原厂内置 → 官方 mask → 网页捞来的
     private var yzKeyCandidates: [String] {
@@ -1330,8 +1334,8 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         }
         let bytes = hexBytes(hex)
         guard !bytes.isEmpty else { return false }
-        let wt: CBCharacteristicWriteType = ch.properties.contains(.write) ? .withResponse : .withoutResponse
-        bleLog("TX " + hex.uppercased() + " →" + shortId(ch.uuid))
+        let wt: CBCharacteristicWriteType = ch.properties.contains(.writeWithoutResponse) ? .withoutResponse : .withResponse
+        bleLog("TX " + hex.uppercased() + " →" + shortId(ch.uuid) + (wt == .withoutResponse ? " nore" : " resp"))
         p.writeValue(Data(bytes), for: ch, type: wt)
         return true
     }
@@ -1385,8 +1389,9 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         guard isConnected else { return }
         if yzHsDone { return }
         yzHsTried += 1
-        if yzHsTried > 60 {
-            pairSay("车机 60 次握手都没回包，收不到应答（通知没开或车机不理）")
+        if yzHsTried > 6 {
+            bleLog("握手套数用完（6 次），停下等重连")
+            pairSay("车机没回握手包，停下等重连")
             return
         }
         pkeSeq = pkeSeq &+ 1
@@ -1398,6 +1403,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         guard let enc = aesECB(true, keyHex: keyHex, dataHex: seqH + t30), enc.count == 32 else { return }
         let plain = "FF11" + "33" + seqH + t30
         let frame = "FF11" + "33" + enc + String(format: "%02X", yzSum(plain))
+        last33At = Date()
         let wrote = yzWriteRaw(frame)
         if yzHsTried == 1 {
             pairSay(wrote ? "开始和车机握手（第 1 次）" : "握手帧没写出去：没找到车机写入通道")
@@ -1414,7 +1420,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     /// PKE 帧也走同一条写队列：一次只挂一条，等写回调再发下一条，避免和网页指令抢 GATT 丢帧
     private func enqueuePke(_ bytes: [UInt8], _ ch: CBCharacteristic) {
         let svc = ch.service.map { full($0.uuid) } ?? ""
-        let noResp = !ch.properties.contains(.write)
+        let noResp = ch.properties.contains(.writeWithoutResponse) || !ch.properties.contains(.write)
         writeQ.append((CBUUID(string: svc), CBUUID(string: ch.uuid.uuidString), Data(bytes), "__pke", noResp))
         pump()
     }

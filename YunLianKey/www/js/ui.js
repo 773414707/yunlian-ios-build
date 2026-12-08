@@ -1969,6 +1969,7 @@ function esc(s) {
 
   function viewHome() {
     try { window.bleGuard(true); } catch (eGH) {}
+    setTimeout(function () { try { window.pullServerKeys(); } catch (e) {} }, 800);
     try { pullModelTag(); } catch (eP2) {}
     try { healPlateToCar(); } catch (ePl) {}
     try { healModelTag(); } catch (eH) {}
@@ -4711,6 +4712,32 @@ function esc(s) {
     } catch (e) {}
   }
   window.pushBtKey = pushBtKey;
+
+  /** 主动向服务器要一次设备列表，把里面所有 32 位 hex 都当候选钥匙推给原生。
+   *  只靠本地缓存不够 —— 服务器把 btkey 放哪个字段没人知道，这里连原文一起记进 ble.txt。 */
+  window.pullServerKeys = function () {
+    var tid = '';
+    try { tid = (api.curTid && api.curTid()) || ''; } catch (e) {}
+    function nl(t) { try { window.AndroidBle.call('nlog', { t: t }, ''); } catch (e) {} }
+    function pick(tag, txt) {
+      var hit = (String(txt || '').match(/[0-9A-Fa-f]{32}/g) || []).map(function (x) { return x.toUpperCase(); });
+      hit = hit.filter(function (x, i, a) { return a.indexOf(x) === i; });
+      nl(tag + ' 原文 ' + String(txt || '').slice(0, 280));
+      if (!hit.length) { nl(tag + ' 里没找到 32 位密钥'); return []; }
+      nl(tag + ' 捞出 ' + hit.length + ' 把：' + hit.map(function (x) { return x.slice(0, 4); }).join(','));
+      return hit;
+    }
+    var all = [];
+    try {
+      api.call('20101010', { tid: tid }, { timeout: 22000 }).then(function (r) {
+        all = all.concat(pick('20101010', JSON.stringify((r && r.body) || {})));
+        var uniq = all.filter(function (x, i, a) { return a.indexOf(x) === i; }).slice(0, 12);
+        if (!uniq.length) return;
+        window.__kcBtKeyPushed = uniq.join(',');
+        try { window.AndroidBle.call('setkeys', { keys: uniq }, ''); } catch (e) {}
+      }).catch(function (e) { nl('20101010 拉不到 ' + ((e && e.message) || e)); });
+    } catch (e) {}
+  };
 
   window.pairSilent = function () {
     pushBtKey();
