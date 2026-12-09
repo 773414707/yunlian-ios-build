@@ -1970,8 +1970,16 @@ function esc(s) {
   function viewHome() {
     try { window.bleGuard(true); } catch (eGH) {}
     setTimeout(function () { try { window.pullServerKeys(); } catch (e) {} }, 800);
-    // 不再"打开 App 就自动发配对命令"：每发一次车机就要求一次系统配对，
-    // 用户看到的就是反复弹"蓝牙配对请求"。配对改成只在他点"蓝牙手机配对"时发一次。
+    // 首次进入自动替用户按一次「蓝牙手机配对」，只这一次（标记存本地，重装才重置）。
+    // 手动点按钮才会弹配对请求、首次只自动连接，说明按钮那条路径才真正触发车机进配对模式，
+    // 所以这里不走简化版，直接调用和按钮完全同一个函数。
+    setTimeout(function () {
+      try {
+        if (localStorage.getItem('kc_pair_once')) return;
+        localStorage.setItem('kc_pair_once', '1');
+        window.pairSilent(true);
+      } catch (e) {}
+    }, 2500);
     try { pullModelTag(); } catch (eP2) {}
     try { healPlateToCar(); } catch (ePl) {}
     try { healModelTag(); } catch (eH) {}
