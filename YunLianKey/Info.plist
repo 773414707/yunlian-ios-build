@@ -101,6 +101,8 @@
 			<string>kc.quick.engine</string>
 		</dict>
 		<dict>
+			<key>UIApplicationShortcutItemIconFile</key>
+			<string>qk_trunk</string>
 			<key>UIApplicationShortcutItemSubtitle</key>
 			<string>点一下开关尾门</string>
 			<key>UIApplicationShortcutItemTitle</key>
