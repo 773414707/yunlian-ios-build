@@ -249,6 +249,8 @@ struct KCTrunkIntent: AppIntent {
             await KCWRun.trunk()
         } else {
             KCWArm.arm("trunk")
+            /* 第一下点完要立刻刷新界面，按钮才会亮起“再点一下开尾门”，否则用户以为没反应 */
+            WidgetCenter.shared.reloadAllTimelines()
         }
         return .result()
     }
@@ -267,6 +269,7 @@ struct KCEngineIntent: AppIntent {
             await KCWRun.engine()
         } else {
             KCWArm.arm(need)
+            WidgetCenter.shared.reloadAllTimelines()
         }
         return .result()
     }

@@ -11288,7 +11288,8 @@ function esc(s) {
   window.__kcLinkLost = function () {
     try {
       if (ble.markOff && ble.markOff()) {
-        try { wx.showToast({ title: '蓝牙已断开（手机蓝牙关了吗）', icon: 'none', duration: 2200 }); } catch (e) {}
+        /* 用户明确不要看到“蓝牙已断开”这类字样：静默把状态清掉，不弹提示 */
+        try { } catch (e) {}
         try { if (cur === 'home') viewHome(); } catch (e2) {}
       }
     } catch (e3) {}

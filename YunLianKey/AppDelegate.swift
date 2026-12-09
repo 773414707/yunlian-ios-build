@@ -73,6 +73,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     private func applyShortcut(_ item: UIApplicationShortcutItem) -> Bool {
         /* 老版本留下的“静默控车”标记清掉：不清的话冷启动会被 WebViewController 铺整屏黑、把网页藏起来 */
         UserDefaults.standard.removeObject(forKey: "kcQuickOnly")
+        /* 长按快捷一律“静默执行”：只闪一下“指令已发出，马上回到桌面”，约 3 秒自动退回桌面，
+           绝不把用户留在 App 里（这是用户明确要求的行为） */
+        UserDefaults.standard.set(true, forKey: "kcQuiet")
         let map = ["kc.quick.unlock": "cmd:unlock",
                    "kc.quick.lock": "cmd:lock",
                    "kc.quick.engine": "cmd:engineOn",
@@ -158,9 +161,33 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     /// iOS 长按菜单最多 4 项，所以开锁/上锁合成一项，按车当前状态自动变成该用的那个：
     /// 车锁着 → 显示「开锁」；车开着 → 显示「上锁」。另外三项固定为启动/寻车/尾门。
     func refreshQuickActions() {
-        // 开锁/上锁/启动/寻车 四项都用 Info.plist 里的静态项（图标是主页那套原厂图标），
-        // 系统上限就是 4 项，这里再塞动态项会把其中一个挤掉，所以动态项清空。
-        UIApplication.shared.shortcutItems = []
+        /* 系统长按菜单只认 4 项，而我们要放 5 个功能：开锁/上锁按车当前状态合成一条，
+           再固定带 启动、寻车、尾门。这样寻车和尾门就不会互相挤掉。 */
+        let grp = UserDefaults(suiteName: KCWidgetStore.group)
+        let locked = (grp?.object(forKey: "locked") as? Bool) ?? true
+        let lockItem = UIApplicationShortcutItem(
+            type: locked ? "kc.quick.unlock" : "kc.quick.lock",
+            localizedTitle: locked ? "开锁" : "上锁",
+            localizedSubtitle: locked ? "点一下直接开锁" : "点一下直接上锁",
+            icon: UIApplicationShortcutIcon(templateImageName: locked ? "qk_unlock" : "qk_lock"))
+        let engItem = UIApplicationShortcutItem(
+            type: "kc.quick.engine", localizedTitle: "启动",
+            localizedSubtitle: "远程启动车辆",
+            icon: UIApplicationShortcutIcon(templateImageName: "qk_start"))
+        let findItem = UIApplicationShortcutItem(
+            type: "kc.quick.find", localizedTitle: "寻车",
+            localizedSubtitle: "鸣笛闪灯找车",
+            icon: UIApplicationShortcutIcon(templateImageName: "qk_horn"))
+        let trunkItem = UIApplicationShortcutItem(
+            type: "kc.quick.trunk", localizedTitle: "尾门",
+            localizedSubtitle: "点一下开关尾门",
+            icon: UIApplicationShortcutIcon(templateImageName: "qk_trunk"))
+        UIApplication.shared.shortcutItems = [lockItem, engItem, findItem, trunkItem]
+    }
+
+    func applicationDidBecomeActive(_ application: UIApplication) {
+        /* 车锁了/开了以后菜单第一项要跟着变（开锁↔上锁），每次回到前台重算一次 */
+        refreshQuickActions()
     }
 
     func applicationWillEnterForeground(_ application: UIApplication) {
