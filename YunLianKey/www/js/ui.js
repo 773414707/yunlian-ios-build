@@ -11328,6 +11328,8 @@ function esc(s) {
         return true;
       }
       try { vibr(25); } catch (e0) {}
+      /* 尾门要按当前开合状态决定开还是关，不能固定只发“开”，否则开着的尾门再点等于没反应 */
+      if (k === 'trunk') { quickDoneSoon(400); try { doQuick('trunk'); } catch (eT) {} return true; }
       wx.showToast({ title: '正在' + QUICK_NM[k] + '…', icon: 'none', duration: 2500 });
       var st0 = {};
       try { st0 = api.getStatus() || {}; } catch (e1) {}
