@@ -127,6 +127,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                 if !KCBluetooth.shared.isConnected { KCBluetooth.shared.autoLinkLast(nil) }
             }
         }
+        /* 车锁了/开了以后长按菜单第一项要跟着变（开锁↔上锁），每次回到前台重算一次 */
+        refreshQuickActions()
         // 静默控车那一趟已经结束了：撤掉黑幕，App 正常可用
         if UserDefaults.standard.bool(forKey: "kcQuickDone"),
            UserDefaults.standard.bool(forKey: "kcQuickOnly") {
@@ -183,11 +185,6 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
             localizedSubtitle: "点一下开关尾门",
             icon: UIApplicationShortcutIcon(templateImageName: "qk_trunk"))
         UIApplication.shared.shortcutItems = [lockItem, engItem, findItem, trunkItem]
-    }
-
-    func applicationDidBecomeActive(_ application: UIApplication) {
-        /* 车锁了/开了以后菜单第一项要跟着变（开锁↔上锁），每次回到前台重算一次 */
-        refreshQuickActions()
     }
 
     func applicationWillEnterForeground(_ application: UIApplication) {
