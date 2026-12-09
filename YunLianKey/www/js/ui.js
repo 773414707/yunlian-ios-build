@@ -3902,6 +3902,7 @@ function esc(s) {
    *  冷启动时网页还没加载完，命令先排队，等首页就绪再执行，避免"第一下点没反应要再点一下"。 */
   var _wgQ = [];
   var _wgLast = { k: '', t: 0 };
+  var _wgWaitAt = 0;   /* 第一次因为“没就绪/命令锁”被挡住的时间，超过 3 秒就不再等，避免指令饿死在队列里 */
   function wgNorm(k) {
     if (k === 'start' || k === 'stop') return 'engine';
     if (k === 'winclose' || k === 'windowClose') return 'winclose';
@@ -3909,11 +3910,15 @@ function esc(s) {
   }
   function wgRun(k) {
     _wgLast.k = k; _wgLast.t = Date.now();
+    _wgWaitAt = 0;
     doQuick(k);
   }
   function wgFlush() {
     if (!_wgQ.length) return;
-    if (!window.__kcUiReady || busy) { setTimeout(wgFlush, 600); return; }
+    if (!window.__kcUiReady || busy) {
+      if (!_wgWaitAt) _wgWaitAt = Date.now();
+      if (Date.now() - _wgWaitAt < 3000) { setTimeout(wgFlush, 600); return; }
+    }
     var k = _wgQ.shift();
     wgRun(k);
     if (_wgQ.length) setTimeout(wgFlush, 1200);
@@ -3925,7 +3930,12 @@ function esc(s) {
       // 同一条命令 2 秒内只执行一次：连点两下 / 系统重投递都不该把启动、尾门这种切换类又切回去
       if (k === _wgLast.k && Date.now() - _wgLast.t < 2000) return 'dup';
       if (_wgQ.indexOf(k) >= 0) return 'ok';
-      if (!window.__kcUiReady || busy) { _wgQ.push(k); wgFlush(); return 'ok'; }
+      if (!window.__kcUiReady || busy) {
+        if (!_wgWaitAt) _wgWaitAt = Date.now();
+        if (Date.now() - _wgWaitAt < 3000) { _wgQ.push(k); wgFlush(); return 'ok'; }
+        /* 等了 3 秒页面还没就绪（冷启动停在登录页）或命令锁没释放：照样执行，宁可重试也不能装死 */
+        wx.showToast({ title: '正在执行，请稍等…', icon: 'none', duration: 2000 });
+      }
       wgRun(k);
       return 'ok';
     } catch (e) { return 'err'; }
@@ -11431,6 +11441,10 @@ function esc(s) {
   } else {
     go('login');
   }
+  /* 卡片/长按快捷的指令必须能跑：以前只有停在首页才置“就绪”，冷启动停在登录页时指令会一直卡在队列里，
+     表现就是“点了没反应”。这里页面一初始化完就置就绪，并把排队的指令补跑。 */
+  window.__kcUiReady = true;
+  setTimeout(function () { try { wgFlush(); } catch (e) {} }, 300);
 })();
 
 /* 兜底：长按/拖拽图片时不弹系统的拖拽影子（车模长按只用来调颜色） */

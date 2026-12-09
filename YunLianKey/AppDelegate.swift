@@ -71,6 +71,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     /// 快捷项 -> 网页路由。冷启动时网页还没好，先存待办，WebViewController 加载完再补跑。
     @discardableResult
     private func applyShortcut(_ item: UIApplicationShortcutItem) -> Bool {
+        /* 老版本留下的“静默控车”标记清掉：不清的话冷启动会被 WebViewController 铺整屏黑、把网页藏起来 */
+        UserDefaults.standard.removeObject(forKey: "kcQuickOnly")
         let map = ["kc.quick.unlock": "cmd:unlock",
                    "kc.quick.lock": "cmd:lock",
                    "kc.quick.engine": "cmd:engineOn",
@@ -89,18 +91,11 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                 NotificationCenter.default.post(name: .kcQuickRoute, object: route)
                 return true
             }
-            // 控车快捷项：由原生直接发请求，不加载网页、不显示任何页面，
-            // 请求一发出 0.3 秒就退回桌面（系统那一下拉起动画去不掉，这是 iOS 的硬限制）
-            let k = String(route.dropFirst(4))
-            coverWindow()
-            UserDefaults.standard.set(true, forKey: "kcQuickOnly")
-            bgQuick = UIApplication.shared.beginBackgroundTask(withName: "quickCmd") { [weak self] in
-                self?.endQuick()
-            }
-            KCNotify.shared.sendQuickCmd(k) { [weak self] in self?.endQuick() }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-                self?.leaveApp()
-            }
+            // 走网页执行：网页侧 control() 是双通道（蓝牙已连且握手过优先发本地 303 帧，失败自动转服务器），
+            // 而且会弹「发送中…／已发送／车机没回，稍后再点一次」的提示，点了能看见结果。
+            // 原生静默发云、0.3 秒立刻退回桌面的老做法已停用：失败时用户看不到任何反馈，实测就是“点了没反应”。
+            UserDefaults.standard.set(route, forKey: "kcPendingRoute")
+            NotificationCenter.default.post(name: .kcQuickRoute, object: route)
             return true
         }
         UserDefaults.standard.set(route, forKey: "kcPendingRoute")
