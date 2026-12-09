@@ -1248,6 +1248,12 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             let pl = d0.uppercased()
             guard pl.count == 32 else { continue }
             var s = 0
+            // ⑩ 最硬判据：原厂 getCmd 的校验 = 把「FF11/FF12 + type + 解密明文」逐字节求和取低 8 位，
+            //    必须等于帧尾那两位。钥匙对，这条一定成立；钥匙错，任何巧合都撞不上。
+            var chkOK = false
+            if yzSum("FF11" + "33" + pl) == UInt8(tail, radix: 16) ?? 0 { chkOK = true }
+            if yzSum("FF12" + "33" + pl) == UInt8(tail, radix: 16) ?? 0 { chkOK = true }
+            if chkOK { s += 100 }
             // ① 帧尾两位就是车机自己那轮的序号（原厂 msg.trsq 取的就是解密后首字节，两者一致最硬）
             if String(pl.prefix(2)) == tail { s += 12 }
             // ② 结构像原厂 msg：count=01 / idx=00 / len≤1E
@@ -1262,7 +1268,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             if s > bestScore { bestScore = s; bestKey = k; bestPl = pl }
         }
         bleLog("33 尾" + tail + " 试" + String(yzKeyCandidates.count) + "把：" + lines.joined(separator: " | "))
-        if bestScore >= 12 {
+        if bestScore >= 100 {
             yzRandKeyHex = bestPl
             yzHsDone = true
             UserDefaults.standard.set(bestKey, forKey: "kc_yz_key")
@@ -1276,7 +1282,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
                 }
             }
         } else {
-            bleLog("33 没解开：候选钥匙都对不上（最高" + String(bestScore) + "分）")
+            bleLog("33 没解开：候选钥匙都对不上（最高" + String(bestScore) + "分）" + (bestScore >= 12 ? "｜有疑似但校验不过" : ""))
             pairSay("收到车机握手包但解不开")
         }
     }

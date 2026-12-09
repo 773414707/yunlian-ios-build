@@ -4758,7 +4758,7 @@ function esc(s) {
         for (var i = 0; i < hit.length; i++) all.push(hit[i]);
       } else { nl(tag + ' 没有32位串'); }
     }
-    var codes = ['20101010', '20101107', '203100', '20101109'];
+    var codes = ['20101013', '20101010', '20101107', '203100', '20101109', '203105'];
     var i = 0;
     function next() {
       if (i >= codes.length) {
