@@ -443,9 +443,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         let pidKey = "kc_last_pair_pid"
         let lastPid = UserDefaults.standard.string(forKey: pidKey) ?? ""
         if !lastPid.isEmpty && lastPid != peripheral.identifier.uuidString.uppercased() {
-            bleLog("系统配对已更新：车机标识 " + String(lastPid.prefix(8)) + " → " + String(peripheral.identifier.uuidString.prefix(8)) + "，车机已记住这台手机")
-            pairSay("系统已配对，车机记住了这台手机")
-            yzHsDone = true          // 系统配对过了，不再用错钥匙去撞 33（一撞就被踢）
+            bleLog("车机临时地址变了（iOS 每次重连会随机化，不代表系统已配对）" + String(lastPid.prefix(8)) + " → " + String(peripheral.identifier.uuidString.prefix(8)))
         }
         UserDefaults.standard.set(peripheral.identifier.uuidString.uppercased(), forKey: pidKey)
         conn = peripheral
@@ -1273,13 +1271,11 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         if let t = UInt8(pl.prefix(2), radix: 16) { pkeSeq = t }
         UserDefaults.standard.set(yzKeyHex, forKey: "kc_yz_key")
         bleLog("33 通了：钥匙" + String(yzKeyHex.prefix(4)) + "… 会话密钥" + pl)
-        pairSay("车机握手成功（密钥通了），现在发手机配对")
+        pairSay("车机已连接，可以控车")
+        // 不再自动发配对帧（FF12 3F）：实测每发一次车机就断一次链，
+        // 安卓那边是"点配对才发"，原厂也不是每次开 App 都发。配对只在用户点按钮时发。
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-            guard let s2 = self, s2.isConnected else { return }
-            _ = s2.yzPhonePair()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-                self?.pushPkeCfg()
-            }
+            self?.pushPkeCfg()
         }
     }
 
