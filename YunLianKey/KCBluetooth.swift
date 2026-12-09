@@ -1245,49 +1245,39 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     private func yzTryResolve33(_ h: String) {
         let body = String(h.dropFirst(6).dropLast(2))
         let tail = String(h.suffix(2)).uppercased()
-        var bestKey = "", bestPl = "", bestScore = 0
-        var lines: [String] = []
+        // 照安卓 BleBridge（已经在这台车上跑通的那套）：只要是在我们发过 33 的 3 秒窗口内收到的应答，
+        // 就直接用服务器下发的 btkey 解，解出 32 个 hex 就是会话密钥 —— 不校验、不猜、不换钥匙。
+        // 原厂 parseMsgYZ 也不校验，我们之前那套"打分 + 校验和"是自己加的门槛，反而把真应答全挡掉了。
+        let recent = Date().timeIntervalSince(last33At) < 3.0
+        var diag: [String] = []
         for k in yzKeyCandidates {
-            guard let d0 = aesECB(false, keyHex: k, dataHex: body) else { continue }
+            guard k.count == 32, let d0 = aesECB(false, keyHex: k, dataHex: body) else { continue }
             let pl = d0.uppercased()
-            guard pl.count == 32 else { continue }
-            var s = 0
-            // ⑩ 最硬判据：原厂 getCmd 的校验 = 把「FF11/FF12 + type + 解密明文」逐字节求和取低 8 位，
-            //    必须等于帧尾那两位。钥匙对，这条一定成立；钥匙错，任何巧合都撞不上。
-            var chkOK = false
-            if yzSum("FF11" + "33" + pl) == UInt8(tail, radix: 16) ?? 0 { chkOK = true }
-            if yzSum("FF12" + "33" + pl) == UInt8(tail, radix: 16) ?? 0 { chkOK = true }
-            if chkOK { s += 100 }
-            // ① 帧尾两位就是车机自己那轮的序号（原厂 msg.trsq 取的就是解密后首字节，两者一致最硬）
-            if String(pl.prefix(2)) == tail { s += 12 }
-            // ② 结构像原厂 msg：count=01 / idx=00 / len≤1E
-            let hd = String(pl.dropFirst(2).prefix(6))
-            if hd.hasPrefix("01"), String(hd.dropFirst(2).prefix(2)) == "00",
-               let n = Int(String(hd.dropFirst(4).prefix(2)), radix: 16), n <= 30 { s += 6 }
-            // ③ 同一把钥匙连着解出的序号是连着的（车机每 900ms 加一点）
-            if let last = yzSeqByKey[k], let a = Int(String(pl.prefix(2)), radix: 16),
-               let b = Int(String(last.prefix(2)), radix: 16), a != b, abs(a - b) <= 3 { s += 8 }
-            yzSeqByKey[k] = pl
-            lines.append(String(k.prefix(4)) + "→" + String(pl.prefix(4)) + "分" + String(s))
-            if s > bestScore { bestScore = s; bestKey = k; bestPl = pl }
+            let chkOK = (yzSum("FF11" + "33" + pl) == UInt8(tail, radix: 16) ?? 0)
+            diag.append(String(k.prefix(4)) + "→" + String(pl.prefix(4)) + (chkOK ? "√" : ""))
         }
-        bleLog("33 尾" + tail + " 试" + String(yzKeyCandidates.count) + "把：" + lines.joined(separator: " | "))
-        if bestScore >= 100 {
-            yzRandKeyHex = bestPl
-            yzHsDone = true
-            UserDefaults.standard.set(bestKey, forKey: "kc_yz_key")
-            bleLog("33 通了：钥匙" + String(bestKey.prefix(4)) + "… 会话密钥" + bestPl)
-            pairSay("车机握手成功（密钥通了），现在发手机配对")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-                guard let s2 = self else { return }
-                _ = s2.yzPhonePair()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-                    self?.pushPkeCfg()
-                }
+        bleLog("33 尾" + tail + (recent ? " 窗口内" : " 窗口外") + " 试" + String(yzKeyCandidates.count) + "把：" + diag.joined(separator: " | "))
+        if yzHsDone {
+            bleLog("33 已握手，忽略")
+            return
+        }
+        guard recent, let d0 = aesECB(false, keyHex: yzKeyHex, dataHex: body) else {
+            bleLog("33 不用：不是我们发 33 后 3 秒内的应答")
+            return
+        }
+        let pl = d0.uppercased()
+        guard pl.count == 32 else { bleLog("33 解不出 32 位"); return }
+        yzRandKeyHex = pl
+        yzHsDone = true
+        UserDefaults.standard.set(yzKeyHex, forKey: "kc_yz_key")
+        bleLog("33 通了：钥匙" + String(yzKeyHex.prefix(4)) + "… 会话密钥" + pl)
+        pairSay("车机握手成功（密钥通了），现在发手机配对")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let s2 = self else { return }
+            _ = s2.yzPhonePair()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                self?.pushPkeCfg()
             }
-        } else {
-            bleLog("33 没解开：候选钥匙都对不上（最高" + String(bestScore) + "分）" + (bestScore >= 12 ? "｜有疑似但校验不过" : ""))
-            pairSay("收到车机握手包但解不开")
         }
     }
 
@@ -1424,8 +1414,8 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         }
         waitTicks = 0
         yzHsTried += 1
-        if yzHsTried > 2 {
-            bleLog("握手套数用完（2 次），停下等重连")
+        if yzHsTried > 6 {
+            bleLog("握手套数用完（6 次），停下等重连")
             pairSay("车机没回握手包，停下等重连")
             return
         }
