@@ -1269,10 +1269,12 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         guard pl.count == 32 else { bleLog("33 解不出 32 位"); return }
         yzRandKeyHex = pl
         yzHsDone = true
+        // 车机用 trsq 作为这次会话的序号基点：下一帧必须 = trsq + 1，否则被当成跨会话旧帧直接丢
+        if let t = UInt8(pl.prefix(2), radix: 16) { pkeSeq = t }
         UserDefaults.standard.set(yzKeyHex, forKey: "kc_yz_key")
         bleLog("33 通了：钥匙" + String(yzKeyHex.prefix(4)) + "… 会话密钥" + pl)
         pairSay("车机握手成功（密钥通了），现在发手机配对")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 8.0) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
             guard let s2 = self, s2.isConnected else { return }
             _ = s2.yzPhonePair()
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
