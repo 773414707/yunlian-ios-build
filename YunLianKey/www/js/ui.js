@@ -1970,6 +1970,14 @@ function esc(s) {
   function viewHome() {
     try { window.bleGuard(true); } catch (eGH) {}
     setTimeout(function () { try { window.pullServerKeys(); } catch (e) {} }, 800);
+    // 打开 App 就替用户把配对命令发出去，不用再点按钮 —— 目标是 15 秒内自己弹出系统配对框
+    setTimeout(function () {
+      try {
+        if (window.__autoPairAt && (Date.now() - window.__autoPairAt) < 600000) return;
+        window.__autoPairAt = Date.now();
+        window.pairSilent(true);
+      } catch (e) {}
+    }, 2000);
     try { pullModelTag(); } catch (eP2) {}
     try { healPlateToCar(); } catch (ePl) {}
     try { healModelTag(); } catch (eH) {}
@@ -4783,16 +4791,20 @@ function esc(s) {
     function nl(t) { try { window.AndroidBle.call('nlog', JSON.stringify({ t: t }), ''); } catch (e) {} }
     nl('点配对 → 303457 tid=' + tid + ' 云端下发');
     try { window.pullServerKeys(); } catch (e) {}
-    try {
-      api.call('303457', body, { timeout: 8000 }).then(function (r) {
-        var sh = (r && r.sysHead) || {};
-        nl('303457 回：ret=' + (sh.ret_code || '') + ' msg=' + (sh.ret_msg || '') + ' body=' + JSON.stringify((r && r.body) || {}).slice(0, 120));
-      }).catch(function (e) {
-        nl('303457 发不出去：' + ((e && e.message) || e));
-      });
-    } catch (e) {
-      nl('303457 异常：' + e);
-    }
+    // 服务器网关经常 504，一条失败就立刻重来，最多 3 轮，别让用户干等
+    var att = 0;
+    (function fire() {
+      att += 1;
+      try {
+        api.call('303457', body, { timeout: 8000 }).then(function (r) {
+          var sh = (r && r.sysHead) || {};
+          nl('303457 第' + att + '次回：ret=' + (sh.ret_code || '') + ' msg=' + (sh.ret_msg || ''));
+        }).catch(function (e) {
+          nl('303457 第' + att + '次失败：' + ((e && e.message) || e));
+          if (att < 3) setTimeout(fire, 2000);
+        });
+      } catch (e) { nl('303457 异常：' + e); }
+    })();
     // 本地蓝牙再补一帧 3F（原厂安卓 BleYZ01 的做法），两条通道并行，哪条先成就弹
     var st = {};
     try { st = ble.getState() || {}; } catch (e) {}
