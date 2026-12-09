@@ -537,7 +537,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     private func scheduleReconnect(_ pid: String, _ n: Int) {
         guard !manualClose else { return }
         if isConnected { return }
-        let delays: [Double] = [2, 30, 60]
+        let delays: [Double] = [1, 30, 60]
         let d = delays[min(n, delays.count - 1)]
         DispatchQueue.main.asyncAfter(deadline: .now() + d) { [weak self] in
             guard let s = self, !s.manualClose, !s.isConnected else { return }
@@ -880,6 +880,8 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     }
 
     private var pkeSeq: UInt8 = 0
+    /// 刚发过配对帧的时间点：这段窗口里断开就别等 30 秒，1 秒就重连
+    private var pairWindowAt: Date?
 
     // MARK: - 手机侧 PKE：原厂是车机自己判定，iOS 缺 39 信标帧，只能手机自己看远近
 
@@ -1396,6 +1398,16 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         bleLog("发帧 FF12" + type.uppercased() + " plain=" + plain + " sum=" + String(format: "%02X", sum))
         guard let enc = aesECB(true, keyHex: yzRandKeyHex, dataHex: seqH + t30), enc.count == 32 else { return false }
         let frame = "FF12" + type.uppercased() + enc + String(format: "%02X", sum)
+        pairWindowAt = Date()
+        if type.uppercased() == "3F" {
+            // 车机收到配对帧会进配对窗口并主动断链。等它慢慢断要 7 秒、再等 2 秒重连就晚了 18 秒，
+            // 窗口早关了。自己 0.6 秒断开、1 秒内重连，才能一次抓住这个窗口。
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                guard let s = self, let p = s.conn, s.isConnected else { return }
+                s.bleLog("配对帧已发，主动断开 1 秒后立刻重连（抓配对窗口）")
+                s.central?.cancelPeripheralConnection(p)
+            }
+        }
         return yzWriteRaw(frame)
     }
 
@@ -1403,6 +1415,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     /// 发出去车机才把这台手机记到它的本地，这就是“匹配过后保存到本地”那一步。
     @discardableResult
     func yzPhonePair() -> Bool {
+        defer { pairWindowAt = Date() }
         let ok = yzSendCmd("3F", "010000")
         pkeLog?(ok ? "已向车机发「手机配对」：车机正在把这台手机记到本地" : "配对帧没发出去（还没握手或没有写通道）")
         return ok
