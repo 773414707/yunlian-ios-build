@@ -34,6 +34,10 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
 
     private func ensureCentral() {
         guard central == nil else { return }
+        // 日志第一行先报版本：以后一看日志就知道跑的是哪一版，不会再拿旧包日志当新结果
+        let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        let b = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+        bleLog("=== App 启动 v" + v + " (" + b + ")")
         // 传恢复标识：系统因内存把 App 收走时，车机侧的蓝牙事件能把 App 唤回来接着连，
         // 用户不用打开 App 也能保持近场钥匙可用（willRestoreState 已实现，不会崩）。
         central = CBCentralManager(delegate: self, queue: .main, options: [
