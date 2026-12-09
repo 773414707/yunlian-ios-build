@@ -1272,8 +1272,8 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         UserDefaults.standard.set(yzKeyHex, forKey: "kc_yz_key")
         bleLog("33 通了：钥匙" + String(yzKeyHex.prefix(4)) + "… 会话密钥" + pl)
         pairSay("车机握手成功（密钥通了），现在发手机配对")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-            guard let s2 = self else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8.0) { [weak self] in
+            guard let s2 = self, s2.isConnected else { return }
             _ = s2.yzPhonePair()
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
                 self?.pushPkeCfg()
@@ -1368,7 +1368,9 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         let pre = useRand ? "FF12" : "FF11"
         guard let enc = aesECB(true, keyHex: keyHex, dataHex: seqH + t30), enc.count == 32 else { return false }
         let plain = pre + type.uppercased() + seqH + t30
-        let frame = pre + type.uppercased() + enc + String(format: "%02X", yzSum(plain))
+        let sum = yzSum(plain)
+        bleLog("发帧 " + pre + type.uppercased() + " seq=" + seqH + " plain=" + plain + " sum=" + String(format: "%02X", sum))
+        let frame = pre + type.uppercased() + enc + String(format: "%02X", sum)
         return yzWriteRaw(frame)
     }
 
@@ -1380,8 +1382,10 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         let seqH = String(format: "%02X", pkeSeq)
         let t30 = pad30Hex(payloadHex)
         let plain = "FF12" + type.uppercased() + seqH + t30
+        let sum = yzSum(plain)
+        bleLog("发帧 FF12" + type.uppercased() + " plain=" + plain + " sum=" + String(format: "%02X", sum))
         guard let enc = aesECB(true, keyHex: yzRandKeyHex, dataHex: seqH + t30), enc.count == 32 else { return false }
-        let frame = "FF12" + type.uppercased() + enc + String(format: "%02X", yzSum(plain))
+        let frame = "FF12" + type.uppercased() + enc + String(format: "%02X", sum)
         return yzWriteRaw(frame)
     }
 
