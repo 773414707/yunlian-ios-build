@@ -2768,7 +2768,9 @@ function esc(s) {
   }
 
   async function doQuick(k) {
-    if (busy) return;
+    /* 命令锁只防“连点打架”，不能变成死锁：超过 8 秒还没释放就强制放行，别让卡片/快捷点了没反应 */
+    if (busy && Date.now() - (window.__busyAt || 0) > 8000) busy = false;
+    if (busy) { wx.showToast({ title: '上一条指令还在执行，稍等再点', icon: 'none', duration: 2500 }); return; }
     var eng = (api.liveCar() || {}).eng === '1';
     // 车窗要按"开/关"选一下，不能固定只升窗；没启动发动机不给点
     if (k === 'window') {
@@ -2825,6 +2827,7 @@ function esc(s) {
       }
     }
     busy = true;
+    window.__busyAt = Date.now();
     try {
       wx.showLoading({ title: '发送中…', mask: true });
       var r = await sendCmd(bkey, nkey);
