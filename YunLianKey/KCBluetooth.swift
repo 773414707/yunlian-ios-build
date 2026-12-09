@@ -434,6 +434,16 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         bleLog("=== 连接上 " + peripheral.identifier.uuidString)
+        // iOS 只有在系统配对关系建立/重建之后才会给同一个车机换新标识。
+        // 标识一变 → 说明系统配对已经成了，车机已经把手机记进本地。
+        let pidKey = "kc_last_pair_pid"
+        let lastPid = UserDefaults.standard.string(forKey: pidKey) ?? ""
+        if !lastPid.isEmpty && lastPid != peripheral.identifier.uuidString.uppercased() {
+            bleLog("系统配对已更新：车机标识 " + String(lastPid.prefix(8)) + " → " + String(peripheral.identifier.uuidString.prefix(8)) + "，车机已记住这台手机")
+            pairSay("系统已配对，车机记住了这台手机")
+            yzHsDone = true          // 系统配对过了，不再用错钥匙去撞 33（一撞就被踢）
+        }
+        UserDefaults.standard.set(peripheral.identifier.uuidString.uppercased(), forKey: pidKey)
         conn = peripheral
         connId = peripheral.identifier.uuidString.uppercased()
         peripheral.delegate = self

@@ -4720,7 +4720,29 @@ function esc(s) {
     var all = [];
     function scan(tag, obj) {
       var txt = JSON.stringify(obj || {});
-      nl(tag + ' 原文 ' + txt.slice(0, 240));
+      nl(tag + ' 原文 ' + txt.slice(0, 3000));
+      // 把每个字段名逐个列出来：服务器到底有没有 btkey 这一项，一眼就能看到
+      (function walk(o, path, dep) {
+        if (!o || typeof o !== 'object' || dep > 3) return;
+        Object.keys(o).forEach(function (k) {
+          var v = o[k], p = path ? path + '.' + k : k;
+          if (v && typeof v === 'object') { walk(v, p, dep + 1); }
+          else {
+            var sv = String(v);
+            nl('字段 ' + p + ' = ' + sv.slice(0, 70) + (sv.length > 70 ? '(长' + sv.length + ')' : ''));
+            // base64 字段解成字节，长度 32/64 的当钥匙候选
+            if (sv.length >= 32 && /^[A-Za-z0-9+/=]+$/.test(sv)) {
+              try {
+                var raw = atob(sv.replace(/-/g, '+').replace(/_/g, '/'));
+                if (raw.length === 32 || raw.length === 64) {
+                  var hex = ''; for (var i = 0; i < raw.length; i++) hex += ('0' + raw.charCodeAt(i).toString(16)).slice(-2);
+                  nl('base64→hex ' + p + ' len' + raw.length + ' ' + hex.toUpperCase().slice(0, 20) + '…');
+                }
+              } catch (e) {}
+            }
+          }
+        });
+      })(obj || {}, '', 0);
       var hit = (txt.match(/[0-9A-Fa-f]{32}/g) || []).map(function (x) { return x.toUpperCase(); });
       hit = hit.filter(function (x, i, a) { return a.indexOf(x) === i; });
       if (hit.length) {
@@ -4762,7 +4784,7 @@ function esc(s) {
     nl('点配对 → 303457 tid=' + tid + ' 云端下发');
     try { window.pullServerKeys(); } catch (e) {}
     try {
-      api.call('303457', body, { timeout: 45000 }).then(function (r) {
+      api.call('303457', body, { timeout: 8000 }).then(function (r) {
         var sh = (r && r.sysHead) || {};
         nl('303457 回：ret=' + (sh.ret_code || '') + ' msg=' + (sh.ret_msg || '') + ' body=' + JSON.stringify((r && r.body) || {}).slice(0, 120));
       }).catch(function (e) {
