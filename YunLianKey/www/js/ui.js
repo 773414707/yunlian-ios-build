@@ -1970,14 +1970,8 @@ function esc(s) {
   function viewHome() {
     try { window.bleGuard(true); } catch (eGH) {}
     setTimeout(function () { try { window.pullServerKeys(); } catch (e) {} }, 800);
-    // 打开 App 就替用户把配对命令发出去，不用再点按钮 —— 目标是 15 秒内自己弹出系统配对框
-    setTimeout(function () {
-      try {
-        if (window.__autoPairAt && (Date.now() - window.__autoPairAt) < 600000) return;
-        window.__autoPairAt = Date.now();
-        window.pairSilent(true);
-      } catch (e) {}
-    }, 2000);
+    // 不再"打开 App 就自动发配对命令"：每发一次车机就要求一次系统配对，
+    // 用户看到的就是反复弹"蓝牙配对请求"。配对改成只在他点"蓝牙手机配对"时发一次。
     try { pullModelTag(); } catch (eP2) {}
     try { healPlateToCar(); } catch (ePl) {}
     try { healModelTag(); } catch (eH) {}
