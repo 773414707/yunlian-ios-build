@@ -1274,7 +1274,8 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         pairSay("车机已连接，可以控车")
         // 配对只做一次：第一次连上车机时自动发一次配对命令（车机据此让系统弹"想与你的 iPhone 配对"），
         // 弹过就把标记记死在手机里，以后开 App 只握手、不再发，也就不会再反复弹。
-        let askedKey = "kc_pair_asked_" + String(connId.prefix(8))
+        // 标记不能带车机地址：iOS 每次重连都会给车机换临时地址，带上就等于每次都当"第一次"，又会反复弹
+        let askedKey = "kc_pair_sent"
         if !UserDefaults.standard.bool(forKey: askedKey) {
             UserDefaults.standard.set(true, forKey: askedKey)
             bleLog("首次连上：自动发一次手机配对（只这一次）")
