@@ -1272,8 +1272,19 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         UserDefaults.standard.set(yzKeyHex, forKey: "kc_yz_key")
         bleLog("33 通了：钥匙" + String(yzKeyHex.prefix(4)) + "… 会话密钥" + pl)
         pairSay("车机已连接，可以控车")
-        // 不再自动发配对帧（FF12 3F）：实测每发一次车机就断一次链，
-        // 安卓那边是"点配对才发"，原厂也不是每次开 App 都发。配对只在用户点按钮时发。
+        // 配对只做一次：第一次连上车机时自动发一次配对命令（车机据此让系统弹"想与你的 iPhone 配对"），
+        // 弹过就把标记记死在手机里，以后开 App 只握手、不再发，也就不会再反复弹。
+        let askedKey = "kc_pair_asked_" + String(connId.prefix(8))
+        if !UserDefaults.standard.bool(forKey: askedKey) {
+            UserDefaults.standard.set(true, forKey: askedKey)
+            bleLog("首次连上：自动发一次手机配对（只这一次）")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                guard let s2 = self, s2.isConnected else { return }
+                _ = s2.yzPhonePair()
+            }
+        } else {
+            bleLog("已经配过对，这次不再发配对命令")
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
             self?.pushPkeCfg()
         }
