@@ -1973,12 +1973,18 @@ function esc(s) {
     // 首次进入自动替用户按一次「蓝牙手机配对」，只这一次（标记存本地，重装才重置）。
     // 手动点按钮才会弹配对请求、首次只自动连接，说明按钮那条路径才真正触发车机进配对模式，
     // 所以这里不走简化版，直接调用和按钮完全同一个函数。
+    // 原厂顺序：先连上、握手成功，才去触发配对。车还没连上就发配对帧等于空发，
+    // 所以这里等"已连接"再发，最多等 3 次；只在首次（本机没记录）发一次。
     setTimeout(function () {
-      try {
-        if (localStorage.getItem('kc_pair_once')) return;
-        localStorage.setItem('kc_pair_once', '1');
+      try { if (localStorage.getItem('kc_pair_once')) return; } catch (e0) {}
+      var tries = 0;
+      (function tryPair() {
+        var st = {};
+        try { st = ble.getState() || {}; } catch (e1) {}
+        if (!st.connected) { if (++tries <= 3) setTimeout(tryPair, 1500); return; }
+        try { localStorage.setItem('kc_pair_once', '1'); } catch (e2) {}
         window.pairSilent(true);
-      } catch (e) {}
+      })();
     }, 2500);
     try { pullModelTag(); } catch (eP2) {}
     try { healPlateToCar(); } catch (ePl) {}

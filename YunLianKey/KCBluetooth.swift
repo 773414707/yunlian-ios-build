@@ -471,13 +471,9 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         // 新链路：RSSI 窗口重新攒（安卓 pkeLinkAt = now; pkeWin.clear()）
         pkeWin.removeAll()
         pkeLinkAt = Date()
-        // 连上就当作“回到车边”：安卓就是连上马上解锁，这里补上
+        // 原厂 PKE 是车机自己按 RSSI 判定，App 只把参数下发下去，不主动发解锁。
+        // 之前"连上就开 PKE 感应、信号一达标就发开锁"，用户看到的就是"一进主页自己解锁"，这个已经去掉。
         let ud = UserDefaults.standard
-        if !pkeWatchOn, ud.string(forKey: "kc_pke") == "1" {
-            let un = ud.integer(forKey: "kc_pke_un")
-            let lk = ud.integer(forKey: "kc_pke_lk")
-            startPkeWatch(unlock: un == 0 ? 70 : un, lockLevel: lk == 0 ? 8 : lk)
-        }
         if UserDefaults.standard.string(forKey: "kc_pke") == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
                 guard let s = self, s.isConnected else { return }
