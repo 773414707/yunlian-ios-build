@@ -5681,7 +5681,6 @@ function esc(s) {
       '<div class="pk2-row" id="pkLog" style="margin-top:14px;background:#fff;border-radius:14px;padding:14px 16px">' +
         '<div class="pk2-ico">📄</div><div style="flex:1"><div class="pk2-t">蓝牙日志</div>' +
         '<div class="pk2-s">车控不灵时，把这个文件发给我看</div></div><div class="chev">›</div></div>' +
-      '<div class="dk-tip" id="pkSay" style="margin-top:12px"></div>' +
       '</div>';
 
     pk2UnDots(un); pk2SensDots(sens);

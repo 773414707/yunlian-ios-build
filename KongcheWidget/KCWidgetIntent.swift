@@ -139,7 +139,7 @@ enum KCWArm {
     static let window: Double = 3
     /// 视觉高亮窗口：只亮很短一下。iOS 小组件不能定时自刷新，
     /// 所以“红框消失”不靠等系统，而靠这次点击自己等完再强制重画一次（进程还活着，必执行）。
-    static let flashWindow: Double = 1.2
+    static let flashWindow: Double = 3
 
     static func armed(_ cmd: String) -> Bool {
         guard let d = KCWNet.ud() else { return false }
@@ -294,7 +294,7 @@ struct KCLockIntent: AppIntent {
     func perform() async throws -> some IntentResult {
         KCWArm.clear()
         KCWArm.flash("lock")
-        try? await Task.sleep(nanoseconds: 1_400_000_000)
+        try? await Task.sleep(nanoseconds: 3_300_000_000)
         KCWArm.clearFlash()
         WidgetCenter.shared.reloadAllTimelines()
         await KCWRun.lock()
@@ -318,7 +318,7 @@ struct KCTrunkIntent: AppIntent {
             WidgetCenter.shared.reloadAllTimelines()
             /* 3 秒内没点第二下：红框自动收回，不会一直亮着（后台延迟重画，不阻塞本次点击） */
             KCWArm.flash("trunk")
-            try? await Task.sleep(nanoseconds: 1_400_000_000)
+            try? await Task.sleep(nanoseconds: 3_300_000_000)
             KCWArm.clearFlash()
             WidgetCenter.shared.reloadAllTimelines()
         }
@@ -341,7 +341,7 @@ struct KCEngineIntent: AppIntent {
             KCWArm.arm(need)
             WidgetCenter.shared.reloadAllTimelines()
             KCWArm.flash(need)
-            try? await Task.sleep(nanoseconds: 1_400_000_000)
+            try? await Task.sleep(nanoseconds: 3_300_000_000)
             KCWArm.clearFlash()
             WidgetCenter.shared.reloadAllTimelines()
         }
