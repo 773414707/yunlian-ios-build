@@ -474,11 +474,11 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         // 原厂 PKE 是车机自己按 RSSI 判定，App 只把参数下发下去，不主动发解锁。
         // 之前"连上就开 PKE 感应、信号一达标就发开锁"，用户看到的就是"一进主页自己解锁"，这个已经去掉。
         let ud = UserDefaults.standard
-        if UserDefaults.standard.string(forKey: "kc_pke") == "1" {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
-                guard let s = self, s.isConnected else { return }
-                s.pushPkeCfg()
-            }
+        /* 连上就按“App 里当前的开关状态”把参数写进车机一次：
+           开 -> 写 btpke=1，关 -> 写 btpke=0。这样 App 上关掉以后，重连也不会被车机旧的“开”状态顶回来。 */
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+            guard let s = self, s.isConnected else { return }
+            s.pushPkeCfg()
         }
     }
 
@@ -1150,8 +1150,10 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     /// 车机里的“近场钥匙”要一直处于启用状态：靠近车机才认手机、手机消失车机才自己落锁。
     /// 安卓每次 pkeArm 都会写 303461；iOS 没有 303 驱动，只能把同一组参数用 FF00 11 写进去。
     func pushPkeCfg() {
-        guard UserDefaults.standard.string(forKey: "kc_pke") == "1" else { return }
+        /* 关掉开关时也必须下发！以前这里 guard kc_pke == "1" 直接 return，
+           结果用户在 App 里把无钥匙进入关掉，车机压根收不到“关闭”指令，照样靠近就解锁 —— 这就是开关点了没用的根因。 */
         let ud = UserDefaults.standard
+        let pkeOn = (ud.string(forKey: "kc_pke") == "1")
         let un = ud.integer(forKey: "kc_pke_un")
         let lk = ud.integer(forKey: "kc_pke_lk")
         let unV = UInt8(un == 0 ? 70 : un)
@@ -1159,12 +1161,14 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         // 照原厂原包日志（ble.log 23:01:21）抓到的真实帧：FF00 11 seq 01 00 50 08 00 00
         // = btpke=1 / btpkerate=0（0 表示“不动，车机自己保持 2”）/ rssi_unlock / rssi_lock / 两个钥匙位
         // 安卓 pkePush 发的就是 01 00 xx xx 00 00，这里逐字节照抄。
-        let payload: [UInt8] = [1, 0, unV, lkV, 0, 0]
+        // 第一个字节就是 btpke（开关），1=启用、0=彻底关闭无钥匙进入
+        let payload: [UInt8] = [pkeOn ? 1 : 0, 0, unV, lkV, 0, 0]
         if let e = sendPkeFrame(payload) {
             pkeLog?("无钥匙进入参数没写进车机：" + e)
             return
         }
-        pkeLog?("已把无钥匙进入参数写进车机（开 \(unV) / 关 \(lkV)），车机应保持启用")
+        pkeLog?(pkeOn ? "已把无钥匙进入参数写进车机（开 \(unV) / 关 \(lkV)），车机应保持启用"
+                     : "已把“关闭无钥匙进入”写进车机，靠近不会再自动开锁")
         // 主控接管：安卓这边根本没有“手机判距离”的逻辑，全靠车机模块。
         // iOS 从写下参数这一刻起也不再自己判远近，避免和车机抢着开锁/落锁（行驶中来回乱锁就是这么来的）。
         // 只有车机回读确认（收到 11/10 应答）才算接管，写成功不算

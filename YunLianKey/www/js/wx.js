@@ -514,6 +514,28 @@
   };
 
   window.wx = wx;
+  /* ===== 全局提示闸门 =====
+     用户要求：页面上不要出现"已连接/已断开/正在连接/保存成功"这类状态和操作提示，
+     只在 App 内真正点动作、动作结束后给一句结果：执行完成 / 执行失败。
+     这里统一拦截所有旧的 showToast：状态类、成功类一律静默；只放行校验/失败类（否则按钮点了没反应更糟）。 */
+  var __KEEP_RE = /失败|错误|请先|请选择|请填|不能|不支持|超时|异常|格式|输入|无效|拒绝|没有/;
+  var __DROP_RE = /成功|完成|已保存|已应用|已切换|已连接|已断开|正在|连接|蓝牙|信号|握手|扫描|读取|同步|更新|设置/;
+  var __toast0 = wx.showToast;
+  wx.showToast = function (o) {
+    var t = (o && (o.title || '')) + '';
+    if (t === '执行完成' || t === '执行失败') {
+      try { o.icon = 'none'; o.duration = 900; } catch (e) {}
+      return __toast0.call(wx, o);
+    }
+    if (__KEEP_RE.test(t) && !__DROP_RE.test(t)) return __toast0.call(wx, o);
+    try { if (o && o.success) o.success({}); if (o && o.complete) o.complete({}); } catch (e) {}
+    return;
+  };
+  /* App 内动作结束统一结果提示：ok=true -> 执行完成，false -> 执行失败 */
+  window.KCResult = function (ok) {
+    try { wx.showToast({ title: ok ? '执行完成' : '执行失败', icon: 'none', duration: 900 }); } catch (e) {}
+  };
+
   window.__hex2ab = hex2ab;
   window.__ab2hex = ab2hex;
 })();

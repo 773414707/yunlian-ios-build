@@ -145,6 +145,27 @@ enum KCWArm {
         return Date().timeIntervalSince1970 - at <= window
     }
 
+    /// 点击闪光：一按下就让卡片上这个按钮亮一下（3 秒），给用户“点到了”的反馈。
+    /// 和 arm（防误触待确认，10 秒）分开存，避免一次点击被误当成要再点第二下。
+    static func flash(_ cmd: String) {
+        guard let d = KCWNet.ud() else { return }
+        let now = Date().timeIntervalSince1970
+        d.set(cmd, forKey: "flashCmd")
+        d.set(now, forKey: "flashAt")
+        d.set(now, forKey: "tapAt")
+        if #available(iOSApplicationExtension 14.0, *) {
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+    }
+
+    static func flashing(_ cmd: String) -> Bool {
+        guard let d = KCWNet.ud() else { return false }
+        let c = d.string(forKey: "flashCmd") ?? ""
+        let at = d.double(forKey: "flashAt")
+        guard c == cmd, at > 0 else { return false }
+        return Date().timeIntervalSince1970 - at <= 3
+    }
+
     /// 点亮待确认：只写状态 + 重画卡片，不发任何控车指令
     static func arm(_ cmd: String) {
         guard let d = KCWNet.ud() else { return }
@@ -220,6 +241,7 @@ struct KCUnlockIntent: AppIntent {
     init() {}
     func perform() async throws -> some IntentResult {
         KCWArm.clear()
+        KCWArm.flash("unlock")     /* 按下立刻亮一下，按钮不再是“点了没反应” */
         await KCWRun.unlock()
         return .result()
     }
@@ -232,6 +254,7 @@ struct KCLockIntent: AppIntent {
     init() {}
     func perform() async throws -> some IntentResult {
         KCWArm.clear()
+        KCWArm.flash("lock")
         await KCWRun.lock()
         return .result()
     }

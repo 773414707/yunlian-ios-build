@@ -5649,7 +5649,7 @@ function esc(s) {
       PK2_CSS +
       '<div class="nav nav-c"><button class="back" onclick="UI.back()">‹</button><div class="nav-tc">蓝牙设置</div></div>' +
       '<div class="pk2-hero">' +
-        '<div class="pk2-htop"><span class="pk2-dot" id="pkDot"></span><span id="pkConn">正在检查车机…</span></div>' +
+        '<div class="pk2-htop"><span class="pk2-dot" id="pkDot"></span><span id="pkConn"></span></div>' +
         '<div class="pk2-hmain" id="pkSig">' + (sig ? (parseInt(sig, 10) + ' dBm') : '还没读到') + '</div>' +
         '<div class="pk2-hsub" id="pkSigSub">' + (sig ? '当前信号强度' : '点下面的按钮读一次') + '</div>' +
         '<button class="pk2-hbtn" id="pkQ">读取信号值</button>' +
@@ -5702,12 +5702,9 @@ function esc(s) {
       var stc = {}; try { stc = ble.getState() || {}; } catch (e) {}
       var c = !!(stc.connected || stc.conn);
       var nm = stc.name || stc.deviceId || stc.mac || '';
-      if (c) {
-        el.textContent = (nm ? nm + ' · ' : '') + '车机已连接';
-      } else {
-        if (dot) dot.className = 'pk2-dot off';
-        el.textContent = '车机还没连上（设置只存手机）';
-      }
+      /* 用户要求：页面不显示“车机已连接/还没连上”这类状态文字，这里一律留空，只用小圆点颜色表示 */
+      if (!c && dot) dot.className = 'pk2-dot off';
+      el.textContent = '';
     }, 300);
 
     var sayEl = document.getElementById('pkSay');
@@ -5716,10 +5713,10 @@ function esc(s) {
       if (typeof e === 'string') return e;
       return e.errMsg || e.message || e.msg || '通道没连上';
     }
+    /* 用户要求：保存下方的提示文字一律不显示（包括“正在下发…/已发到车机…”） */
     function say(t, bad) {
       if (!sayEl) return;
-      sayEl.textContent = t;
-      sayEl.style.color = bad ? '#c0392b' : '#2e7d4f';
+      sayEl.textContent = '';
     }
 
     document.getElementById('pkSw').addEventListener('change', function () {
@@ -5828,11 +5825,9 @@ function esc(s) {
       say('正在下发：开锁信号强度 ' + unV + '、关锁灵敏度 ' + sensV + '…');
       pkePush().then(function (r2) {
         cfgSet('kc_pke_dev', '1');
-        var na = !!(r2 && r2.ack === false);
-        say('已发到车机：开锁信号强度 ' + unV + '，关锁灵敏度 ' + sensV +
-            (na ? '（车机没回确认，有的固件静默执行）' : ''));
+        try { window.KCResult && window.KCResult(true); } catch (e9) {}
       }).catch(function (e4) {
-        say('没发到车机（' + msgOf(e4) + '），已只存手机本地', true);
+        try { window.KCResult && window.KCResult(false); } catch (e9) {}
       });
     }
 
@@ -11331,7 +11326,6 @@ function esc(s) {
       try { vibr(25); } catch (e0) {}
       /* 尾门要按当前开合状态决定开还是关，不能固定只发“开”，否则开着的尾门再点等于没反应 */
       if (k === 'trunk') { quickDoneSoon(400); try { doQuick('trunk'); } catch (eT) {} return true; }
-      wx.showToast({ title: '正在' + QUICK_NM[k] + '…', icon: 'none', duration: 2500 });
       var st0 = {};
       try { st0 = api.getStatus() || {}; } catch (e1) {}
       var tid0 = (st0 && st0.data && st0.data.tid) ? String(st0.data.tid) : '';
@@ -11339,10 +11333,11 @@ function esc(s) {
       quickDoneSoon(500);
       pre.then(function () { return api.control(k); }).then(function (res) {
         var ok = !!(res && (res.ok || (res.sysHead && res.sysHead.status === 'S')));
-        wx.showToast({ title: ok ? (QUICK_OK[k] || '已发送') : '车机没回，稍后再点一次', icon: 'none', duration: 2800 });
+        /* App 内动作结束只给一句结果 */
+        try { window.KCResult && window.KCResult(ok); } catch (e8) {}
       }).catch(function (e) {
         var m = String((e && (e.message || e.errMsg || e.msg)) || '');
-        wx.showToast({ title: '没发出去' + (m ? '：' + m : '，网络忙'), icon: 'none', duration: 3500 });
+        try { window.KCResult && window.KCResult(false); } catch (e8) {}
       });
       return true;
     }

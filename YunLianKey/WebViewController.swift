@@ -96,11 +96,11 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         let quiet = UserDefaults.standard.bool(forKey: "kcQuiet")
         UserDefaults.standard.removeObject(forKey: "kcQuiet")
         if quiet {
-            showQuietOverlay(quietTitle(r))
-            // 兜底：网页万一没回调，3 秒后也自己退回桌面，绝不把用户卡在这一屏
+            /* 用户要求：长按快捷点一下，不弹任何界面、不显示任何文字提示，发完直接回桌面。
+               所以这里不再铺那层“正在开锁…”的黑幕，指令交给网页在后台发，App 立刻退出前台。 */
             let t = DispatchWorkItem { [weak self] in self?.leaveQuiet() }
             quietTimer = t
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0, execute: t)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: t)
         }
         let safe = r.replacingOccurrences(of: "'", with: "")
         let js = "window.__kcQuick && window.__kcQuick('" + safe + "')"

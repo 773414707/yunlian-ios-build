@@ -315,6 +315,12 @@ struct CardView: View {
     private var statusColor: Color { car.armedTip != nil ? armColor : stateColor }
 
     /// 哪个按钮处于"等你点第二下"的状态
+    /// 刚按下（3 秒内）就点亮这个按钮，作为点击视觉反馈
+    private func isFlash(_ cmd: String) -> Bool {
+        if #available(iOSApplicationExtension 14.0, *) { return KCWArm.flashing(cmd) }
+        return false
+    }
+
     private func isArmed(_ cmd: String) -> Bool {
         guard car.armedTip != nil else { return false }
         switch cmd {
@@ -488,7 +494,7 @@ struct CardView: View {
     @ViewBuilder
     private func iconButton(_ img: String, _ cmd: String) -> some View {
         if #available(iOS 17.0, *) {
-            let art = iconArt(img).modifier(ArmMark(on: isArmed(cmd), color: armColor))
+            let art = iconArt(img).modifier(ArmMark(on: isArmed(cmd) || isFlash(cmd), color: armColor))
             switch cmd {
             case "unlock":
                 Button(intent: KCUnlockIntent()) { art }.buttonStyle(.plain)
@@ -515,7 +521,7 @@ struct CardView: View {
     @ViewBuilder
     private func textButton(_ title: String, _ cmd: String) -> some View {
         if #available(iOS 17.0, *) {
-            let art = textArt(title).modifier(ArmMark(on: isArmed(cmd), color: armColor))
+            let art = textArt(title).modifier(ArmMark(on: isArmed(cmd) || isFlash(cmd), color: armColor))
             switch cmd {
             case "unlock":
                 Button(intent: KCUnlockIntent()) { art }.buttonStyle(.plain)

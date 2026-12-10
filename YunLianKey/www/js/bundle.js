@@ -4141,6 +4141,10 @@ async function pkeArm(cfg) {
     rssi_unlock: c.rssi_unlock, rssi_lock: c.rssi_lock,
     key_303130: c.key_303130, key_powdey: c.key_powdey
   });
+  /* 用户反馈：点保存/开 PKE 时车辆会跟着解锁一下。
+     根因就是下面这三帧信标（303112 锁 / 303117 解锁 / 303119 摇一摇），车机收到“解锁”那帧会真的执行开锁。
+     原厂是为了登记“钥匙在场”，但我们这边车机已经认钥匙，不需要这几帧，默认不再发，避免误动作。 */
+  if (window.KC_PKE_BEACON === true) {
   const codes = ['303112', '303117', '303119'];   // 锁 / 解锁 / 摇一摇 的信标帧
   for (let i = 0; i < codes.length; i++) {
     let r = null;
@@ -4153,6 +4157,7 @@ async function pkeArm(cfg) {
       await sleep(1000);
       try { await window.__yzWrite(f); } catch (e) {}
     }
+  }
   }
   pke.on = true; pke.cfg = c; pke.at = Date.now();
   return { ok: true, cfg: c };
