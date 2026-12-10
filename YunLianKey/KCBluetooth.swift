@@ -1029,7 +1029,17 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     /// 「蓝牙手机配对」手动入口：先保证 33 密钥通道通了，再发 3F 让车机自己发起系统配对。
     /// 原厂 303457 就是 getCmd("3F","010000", btencode=true)；车机收到后会主动发配对请求，
     /// iPhone 这时才弹「蓝牙配对请求 —— 88880157 想与你的 iPhone 配对」，配完就进系统「我的设备」。
+    /// 上一次发「手机配对」3F 的时间。网页侧会反复调 pairnow（进首页、状态变化都调），
+    /// 一次能连发 9 条 3F，车机就反复进配对、反复动作，所以这里兜一层 60 秒。
+    private var lastPair3FAt = Date(timeIntervalSince1970: 0)
+
     func pairNow(_ cb: String) {
+        let pairGap = Date().timeIntervalSince(lastPair3FAt)
+        if pairGap < 60 {
+            ok(cb, ["sent": false, "skip": true])
+            return
+        }
+        lastPair3FAt = Date()
         if !isConnected {
             pairSay("还没连上车机，先连上再配对")
             ok(cb, ["sent": false, "err": "还没连上车机"])
@@ -1099,6 +1109,10 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             }
             return
         }
+        /* App 正开着（用户在看界面）时手机侧不插手：原厂是车机自己判定，
+           手机再判一份就是两套来回抢——开锁、上锁、开锁地反复。
+           熄屏/后台时手机才补判，这时候才真正需要“走远上锁”。 */
+        if UIApplication.shared.applicationState == .active { return }
         pkePausedLogged = false
         pkeWin.append(rssi)
         while pkeWin.count > 5 { pkeWin.removeFirst() }
@@ -1400,15 +1414,10 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         guard let enc = aesECB(true, keyHex: yzRandKeyHex, dataHex: seqH + t30), enc.count == 32 else { return false }
         let frame = "FF12" + type.uppercased() + enc + String(format: "%02X", sum)
         pairWindowAt = Date()
-        if type.uppercased() == "3F" {
-            // 车机收到配对帧会进配对窗口并主动断链。等它慢慢断要 7 秒、再等 2 秒重连就晚了 18 秒，
-            // 窗口早关了。自己 0.6 秒断开、1 秒内重连，才能一次抓住这个窗口。
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-                guard let s = self, let p = s.conn, s.isConnected else { return }
-                s.bleLog("配对帧已发，主动断开 1 秒后立刻重连（抓配对窗口）")
-                s.central?.cancelPeripheralConnection(p)
-            }
-        }
+        /* 发完 3F 不再自己断链。以前这里 0.6 秒主动 cancelPeripheralConnection，
+           断→自动重连→重连后又发 3F→再断，一直循环；每发一帧车机就进一次配对/钥匙流程，
+           用户看到的就是"连接之后来回自动锁车解锁"，日志里还是一片重连和 33 失败。
+           原厂就是保持这条链不断，等系统弹配对框。 */
         return yzWriteRaw(frame)
     }
 
