@@ -135,7 +135,7 @@ enum KCWNet {
 /// 安卓窗口是启动 3 秒 / 尾门 5 秒；iOS 每次点按钮都要冷启一次扩展、比安卓慢，
 /// 窗口收紧就会出现"第二下又被当成第一下"，所以统一放宽到 10 秒。
 enum KCWArm {
-    static let window: Double = 10
+    static let window: Double = 3
 
     static func armed(_ cmd: String) -> Bool {
         guard let d = KCWNet.ud() else { return false }
@@ -243,6 +243,14 @@ struct KCUnlockIntent: AppIntent {
         KCWArm.clear()
         KCWArm.flash("unlock")     /* 按下立刻亮一下，按钮不再是“点了没反应” */
         await KCWRun.unlock()
+        /* 3 秒后自动重画，把这次高亮收回去，不会一直挂在按钮上。
+           用后台任务延迟，绝不让这次点击本身被卡住 3 秒（否则连点第二下要等）。 */
+        Task.detached {
+            try? await Task.sleep(nanoseconds: 3_100_000_000)
+            if #available(iOSApplicationExtension 14.0, *) {
+                await MainActor.run { WidgetCenter.shared.reloadAllTimelines() }
+            }
+        }
         return .result()
     }
 }
@@ -256,6 +264,12 @@ struct KCLockIntent: AppIntent {
         KCWArm.clear()
         KCWArm.flash("lock")
         await KCWRun.lock()
+        Task.detached {
+            try? await Task.sleep(nanoseconds: 3_100_000_000)
+            if #available(iOSApplicationExtension 14.0, *) {
+                await MainActor.run { WidgetCenter.shared.reloadAllTimelines() }
+            }
+        }
         return .result()
     }
 }
@@ -274,6 +288,13 @@ struct KCTrunkIntent: AppIntent {
             KCWArm.arm("trunk")
             /* 第一下点完要立刻刷新界面，按钮才会亮起“再点一下开尾门”，否则用户以为没反应 */
             WidgetCenter.shared.reloadAllTimelines()
+            /* 3 秒内没点第二下：红框自动收回，不会一直亮着（后台延迟重画，不阻塞本次点击） */
+            Task.detached {
+                try? await Task.sleep(nanoseconds: 3_100_000_000)
+                if #available(iOSApplicationExtension 14.0, *) {
+                    await MainActor.run { WidgetCenter.shared.reloadAllTimelines() }
+                }
+            }
         }
         return .result()
     }
@@ -293,6 +314,12 @@ struct KCEngineIntent: AppIntent {
         } else {
             KCWArm.arm(need)
             WidgetCenter.shared.reloadAllTimelines()
+            Task.detached {
+                try? await Task.sleep(nanoseconds: 3_100_000_000)
+                if #available(iOSApplicationExtension 14.0, *) {
+                    await MainActor.run { WidgetCenter.shared.reloadAllTimelines() }
+                }
+            }
         }
         return .result()
     }

@@ -7,12 +7,19 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        // 通知授权在网页里点「去打开」时才申请；这里先把委托挂上
+        UNUserNotificationCenter.current().delegate = KCNotify.shared
+        /* 长按桌面图标的快捷项：用户要求“点一下静默执行，直接留在桌面，不许进 App”。
+           这里在还没建界面的最早期把指令原生发出去，然后立刻退到后台 —— 屏幕上不会出现 App 页面。 */
+        if let item = launchOptions?[.shortcutItem] as? UIApplicationShortcutItem,
+           applyShortcutSilent(item) {
+            refreshQuickActions()
+            return true
+        }
         let window = UIWindow(frame: UIScreen.main.bounds)
         window.rootViewController = WebViewController()
         window.makeKeyAndVisible()
         self.window = window
-        // 通知授权在网页里点「去打开」时才申请；这里只把委托挂上，保证前台也能弹横幅
-        UNUserNotificationCenter.current().delegate = KCNotify.shared
         // 关键：从小组件按钮冷启动时，深链是从 launchOptions 里递进来的，不会走 application(_:open:)，
         // 以前就漏在这里，表现为「第一下点没反应、再点一下才行」。
         if let url = launchOptions?[.url] as? URL {
@@ -65,7 +72,32 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      performActionFor shortcutItem: UIApplicationShortcutItem,
                      completionHandler: @escaping (Bool) -> Void) {
+        /* App 在后台时点长按快捷：同样静默直发 + 马上退回桌面，不给用户看到任何界面 */
+        if applyShortcutSilent(shortcutItem) { completionHandler(true); return }
         completionHandler(applyShortcut(shortcutItem))
+    }
+
+    /// 静默执行快捷项：原生直接调后台（不经过网页、不建界面），发完自己退到后台。
+    /// 只有从没登录过、连票据都没有时才返回 false，交回网页去引导登录。
+    @discardableResult
+    private func applyShortcutSilent(_ item: UIApplicationShortcutItem) -> Bool {
+        let map = ["kc.quick.unlock": "unlock", "kc.quick.lock": "lock",
+                   "kc.quick.engine": "engineOn", "kc.quick.find": "find",
+                   "kc.quick.trunk": "trunk"]
+        guard let key = map[item.type] else { return false }
+        let grp = UserDefaults(suiteName: KCWidgetStore.group)
+        var ssk = UserDefaults.standard.string(forKey: "kcSsk") ?? ""
+        if ssk.isEmpty { ssk = grp?.string(forKey: "ssk") ?? "" }
+        var tid = UserDefaults.standard.string(forKey: "kcTid") ?? ""
+        if tid.isEmpty { tid = grp?.string(forKey: "tid") ?? "" }
+        guard !ssk.isEmpty, !tid.isEmpty else { return false }
+        bgQuick = UIApplication.shared.beginBackgroundTask(withName: "kcQuickSilent") { }
+        KCNotify.shared.sendQuickCmd(key) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self?.leaveApp() }
+        }
+        // 兜底：网络再慢也不能把用户留在 App 里
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.leaveApp() }
+        return true
     }
 
     /// 快捷项 -> 网页路由。冷启动时网页还没好，先存待办，WebViewController 加载完再补跑。
