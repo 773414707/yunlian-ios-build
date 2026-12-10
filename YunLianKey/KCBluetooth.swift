@@ -543,7 +543,13 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     private func scheduleReconnect(_ pid: String, _ n: Int) {
         guard !manualClose else { return }
         if isConnected { return }
-        let delays: [Double] = [1, 30, 60]
+        /* 原厂是“连一次就稳住”，断了由用户点一下再连；以前这里无限往后排，
+           一晚能刷上百条断连记录、日志完全没法看。现在给到 5 次就收工。 */
+        if n > 5 {
+            bleLog("自动重连已到 5 次，先停下；下次打开 App 或手动点连接会重新开始")
+            return
+        }
+        let delays: [Double] = [1, 5, 15, 30, 60]
         let d = delays[min(n, delays.count - 1)]
         DispatchQueue.main.asyncAfter(deadline: .now() + d) { [weak self] in
             guard let s = self, !s.manualClose, !s.isConnected else { return }

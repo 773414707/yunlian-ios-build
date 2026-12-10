@@ -443,14 +443,13 @@ struct CardView: View {
             .frame(maxHeight: .infinity)
             .padding(.top, 2)
 
-            HStack(spacing: 0) {
-                iconButton(icons.0, "unlock")
-                DashedDivider(skin: skin)
-                iconButton(icons.1, "lock")
-                DashedDivider(skin: skin)
-                iconButton(icons.2, "trunk")
-                DashedDivider(skin: skin)
-                iconButton(icons.3, car.evOn ? "stop" : "start")
+            /* 按钮按安卓卡片做：一排圆角文字块（开锁/上锁/尾门/启动），不再用图标+虚线，
+               也不再有任何红框或选中态——点下去只有系统自己的按下反馈。 */
+            HStack(spacing: 6) {
+                textBlock("开锁", "unlock")
+                textBlock("上锁", "lock")
+                textBlock("尾门", "trunk")
+                textBlock(car.evOn ? "熄火" : "启动", "start")
             }
             .frame(height: 34)
             .padding(.top, 2)
@@ -563,6 +562,30 @@ struct CardView: View {
             }
         } else {
             Link(destination: link(cmd)) { textArt(title) }
+        }
+    }
+
+    /// 安卓卡片同款按钮块：圆角 10、浅蓝底、蓝字 12sp，内边距上下 8
+    @ViewBuilder
+    private func textBlock(_ title: String, _ cmd: String) -> some View {
+        let art = Text(title)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundColor(Color(red: 0.18, green: 0.42, blue: 0.85))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color(red: 0.85, green: 0.90, blue: 0.98))
+            )
+            .contentShape(Rectangle())
+        if #available(iOS 17.0, *) {
+            switch cmd {
+            case "unlock": Button(intent: KCUnlockIntent()) { art }.buttonStyle(.plain)
+            case "lock": Button(intent: KCLockIntent()) { art }.buttonStyle(.plain)
+            case "trunk": Button(intent: KCTrunkIntent()) { art }.buttonStyle(.plain)
+            default: Button(intent: KCEngineIntent()) { art }.buttonStyle(.plain)
+            }
+        } else {
+            Link(destination: link(cmd)) { art }
         }
     }
 

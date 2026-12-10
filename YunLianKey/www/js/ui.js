@@ -1975,17 +1975,11 @@ function esc(s) {
     // 所以这里不走简化版，直接调用和按钮完全同一个函数。
     // 原厂顺序：先连上、握手成功，才去触发配对。车还没连上就发配对帧等于空发，
     // 所以这里等"已连接"再发，最多等 3 次；只在首次（本机没记录）发一次。
-    setTimeout(function () {
-      try { if (localStorage.getItem('kc_pair_once')) return; } catch (e0) {}
-      var tries = 0;
-      (function tryPair() {
-        var st = {};
-        try { st = ble.getState() || {}; } catch (e1) {}
-        if (!st.connected) { if (++tries <= 3) setTimeout(tryPair, 1500); return; }
-        try { localStorage.setItem('kc_pair_once', '1'); } catch (e2) {}
-        window.pairSilent(true);
-      })();
-    }, 2500);
+    /* 原厂：进 App 只做“自动连接”这一步，配对必须由用户点「蓝牙手机配对」才发。
+       以前这里等连上就自动发一条配对帧 3F，车机收到就会进配对/钥匙流程并断链，
+       于是“打开 App → 自动连 → 发 3F → 车机动作/断链 → 重连 → 再发”，来回折腾。
+       iPhone 上配对框弹不弹跟这条自动帧也没关系（手动点按钮才真正有用），所以这里彻底不发。 */
+    try { localStorage.removeItem('kc_pair_once'); } catch (eP0) {}
     try { pullModelTag(); } catch (eP2) {}
     try { healPlateToCar(); } catch (ePl) {}
     try { healModelTag(); } catch (eH) {}
