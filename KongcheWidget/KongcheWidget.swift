@@ -29,9 +29,11 @@ struct CarData {
     var armAt: Double = 0
 
     /// 待确认态：安卓点第一下会把这句橙色提示顶到状态行上，第二下才真发
+    /// 注意窗口必须和 KCWArm.window 用同一个值：这里以前硬编码 10 秒，
+    /// 所以即使别处改成 3 秒，这句“再点一下启动车辆”和红框仍然挂 10 秒不消失 —— 这就是一直红的根因。
     var armedTip: String? {
         guard !armCmd.isEmpty, armAt > 0 else { return nil }
-        guard Date().timeIntervalSince1970 - armAt <= 10 else { return nil }
+        guard Date().timeIntervalSince1970 - armAt <= KCWArm.window else { return nil }
         switch armCmd {
         case "trunk": return "再点一下开尾门"
         case "stop": return "再点一下熄火"
@@ -215,18 +217,23 @@ struct Provider: TimelineProvider {
                 await KCWNet.refreshStatus(timeout: 6)
             }
             let entry = Entry(date: Date(), car: loadCarData())
-            let next: Date
+            /* 和安卓一样“到点自己消失”：这里交给系统按时间切换两个状态去画，
+               而不是只等一次 reload —— 小组件改本地状态不会自己刷新，多给一条到点的画面才稳。 */
+            var entries: [Entry] = [entry]
+            var next: Date
             if armed {
-                // 待确认窗口（3 秒）结束后再刷一次，让红框自己消失，不会一直亮着
-                next = Date(timeIntervalSince1970: armAt + win + 0.3)
+                let exp = armAt + win + 0.2
+                entries.append(Entry(date: Date(timeIntervalSince1970: exp), car: entry.car))
+                next = Date(timeIntervalSince1970: exp)
             } else if flashing {
-                // 普通点击的高亮：同样 3 秒后重画一次把它收回去
-                next = Date(timeIntervalSince1970: flashAt + win + 0.3)
+                let exp = flashAt + win + 0.2
+                entries.append(Entry(date: Date(timeIntervalSince1970: exp), car: entry.car))
+                next = Date(timeIntervalSince1970: exp)
             } else {
                 next = Calendar.current.date(byAdding: .minute, value: 5, to: Date())
                     ?? Date().addingTimeInterval(300)
             }
-            completion(Timeline(entries: [entry], policy: .after(next)))
+            completion(Timeline(entries: entries, policy: .after(next)))
         }
     }
 }

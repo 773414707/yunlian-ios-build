@@ -266,9 +266,10 @@ struct KCUnlockIntent: AppIntent {
         KCWArm.flash("unlock")     /* 按下立刻亮一下，按钮不再是“点了没反应” */
         /* 3 秒计时和发指令同时跑：这样高亮是从“点击那一刻”开始算 3 秒，
            不会因为网络慢拖成十几秒都还红着。 */
-        let clearTask = Task { await KCWArm.holdAndClear("unlock") }
+        /* 3 秒收红由时间线兜底（卡片自己到点换画面），这里后台清状态即可，
+           绝不让这次点击被卡住，连点第二下不用等。 */
+        Task.detached { await KCWArm.holdAndClear("unlock") }
         await KCWRun.unlock()
-        await clearTask.value
         return .result()
     }
 }
@@ -281,9 +282,8 @@ struct KCLockIntent: AppIntent {
     func perform() async throws -> some IntentResult {
         KCWArm.clear()
         KCWArm.flash("lock")
-        let clearTask = Task { await KCWArm.holdAndClear("lock") }
+        Task.detached { await KCWArm.holdAndClear("lock") }
         await KCWRun.lock()
-        await clearTask.value
         return .result()
     }
 }
@@ -303,7 +303,7 @@ struct KCTrunkIntent: AppIntent {
             /* 第一下点完要立刻刷新界面，按钮才会亮起“再点一下开尾门”，否则用户以为没反应 */
             WidgetCenter.shared.reloadAllTimelines()
             /* 3 秒内没点第二下：红框自动收回，不会一直亮着（后台延迟重画，不阻塞本次点击） */
-            await KCWArm.holdAndClear((KCWNet.ud()?.string(forKey: "armCmd")) ?? "trunk")
+            Task.detached { await KCWArm.holdAndClear("trunk") }
         }
         return .result()
     }
@@ -323,7 +323,7 @@ struct KCEngineIntent: AppIntent {
         } else {
             KCWArm.arm(need)
             WidgetCenter.shared.reloadAllTimelines()
-            await KCWArm.holdAndClear((KCWNet.ud()?.string(forKey: "armCmd")) ?? "start")
+            Task.detached { await KCWArm.holdAndClear(need) }
         }
         return .result()
     }
