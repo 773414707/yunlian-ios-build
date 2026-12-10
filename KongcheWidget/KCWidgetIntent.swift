@@ -178,6 +178,28 @@ enum KCWArm {
         }
     }
 
+    /// 3 秒后把自己这一笔“高亮/待确认”清掉，并主动请求系统重画卡片。
+    /// iOS 小组件不会因为改了本地状态就自己刷新，必须调 reloadTimelines，否则红框会一直挂着。
+    static func holdAndClear(_ cmd: String) async {
+        guard let d = KCWNet.ud() else { return }
+        let armBase = d.double(forKey: "armAt")
+        let flashBase = d.double(forKey: "flashAt")
+        try? await Task.sleep(nanoseconds: 3_200_000_000)
+        // 只清自己那一笔：如果这中间用户又点了第二下（值变了），就别把新状态抹掉
+        if d.double(forKey: "armAt") == armBase, (d.string(forKey: "armCmd") ?? "") == cmd {
+            d.set("", forKey: "armCmd")
+            d.set(0.0, forKey: "armAt")
+        }
+        if d.double(forKey: "flashAt") == flashBase, (d.string(forKey: "flashCmd") ?? "") == cmd {
+            d.set("", forKey: "flashCmd")
+            d.set(0.0, forKey: "flashAt")
+        }
+        d.set(Date().timeIntervalSince1970, forKey: "tapAt")
+        if #available(iOSApplicationExtension 14.0, *) {
+            WidgetCenter.shared.reloadTimelines(ofKind: "KongcheWidget")
+        }
+    }
+
     static func clear() {
         guard let d = KCWNet.ud() else { return }
         d.set("", forKey: "armCmd")
@@ -242,15 +264,11 @@ struct KCUnlockIntent: AppIntent {
     func perform() async throws -> some IntentResult {
         KCWArm.clear()
         KCWArm.flash("unlock")     /* 按下立刻亮一下，按钮不再是“点了没反应” */
+        /* 3 秒计时和发指令同时跑：这样高亮是从“点击那一刻”开始算 3 秒，
+           不会因为网络慢拖成十几秒都还红着。 */
+        let clearTask = Task { await KCWArm.holdAndClear("unlock") }
         await KCWRun.unlock()
-        /* 3 秒后自动重画，把这次高亮收回去，不会一直挂在按钮上。
-           用后台任务延迟，绝不让这次点击本身被卡住 3 秒（否则连点第二下要等）。 */
-        Task.detached {
-            try? await Task.sleep(nanoseconds: 3_100_000_000)
-            if #available(iOSApplicationExtension 14.0, *) {
-                await MainActor.run { WidgetCenter.shared.reloadAllTimelines() }
-            }
-        }
+        await clearTask.value
         return .result()
     }
 }
@@ -263,13 +281,9 @@ struct KCLockIntent: AppIntent {
     func perform() async throws -> some IntentResult {
         KCWArm.clear()
         KCWArm.flash("lock")
+        let clearTask = Task { await KCWArm.holdAndClear("lock") }
         await KCWRun.lock()
-        Task.detached {
-            try? await Task.sleep(nanoseconds: 3_100_000_000)
-            if #available(iOSApplicationExtension 14.0, *) {
-                await MainActor.run { WidgetCenter.shared.reloadAllTimelines() }
-            }
-        }
+        await clearTask.value
         return .result()
     }
 }
@@ -289,12 +303,7 @@ struct KCTrunkIntent: AppIntent {
             /* 第一下点完要立刻刷新界面，按钮才会亮起“再点一下开尾门”，否则用户以为没反应 */
             WidgetCenter.shared.reloadAllTimelines()
             /* 3 秒内没点第二下：红框自动收回，不会一直亮着（后台延迟重画，不阻塞本次点击） */
-            Task.detached {
-                try? await Task.sleep(nanoseconds: 3_100_000_000)
-                if #available(iOSApplicationExtension 14.0, *) {
-                    await MainActor.run { WidgetCenter.shared.reloadAllTimelines() }
-                }
-            }
+            await KCWArm.holdAndClear((KCWNet.ud()?.string(forKey: "armCmd")) ?? "trunk")
         }
         return .result()
     }
@@ -314,12 +323,7 @@ struct KCEngineIntent: AppIntent {
         } else {
             KCWArm.arm(need)
             WidgetCenter.shared.reloadAllTimelines()
-            Task.detached {
-                try? await Task.sleep(nanoseconds: 3_100_000_000)
-                if #available(iOSApplicationExtension 14.0, *) {
-                    await MainActor.run { WidgetCenter.shared.reloadAllTimelines() }
-                }
-            }
+            await KCWArm.holdAndClear((KCWNet.ud()?.string(forKey: "armCmd")) ?? "start")
         }
         return .result()
     }
