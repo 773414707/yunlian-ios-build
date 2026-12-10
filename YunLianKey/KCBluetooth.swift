@@ -302,6 +302,11 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         connId = ""
         writingNow = false
         writeQ.removeAll()
+        /* 断开即复位握手状态：以前不断开清，重连后 yzHsDone 还是 true 就跳过握手直接发执行帧，
+           车机解密失败立刻再踢一次 —— 日志里“连上 3 秒就被断”的连环就是这么来的。 */
+        yzHsDone = false
+        yzHsTried = 0
+        waitTicks = 0
     }
 
     private func share(_ text: String, subject: String) {
@@ -503,6 +508,11 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         if conn?.identifier == peripheral.identifier { conn = nil; connId = "" }
         writingNow = false
         writeQ.removeAll()
+        /* 断开即复位握手状态：以前不断开清，重连后 yzHsDone 还是 true 就跳过握手直接发执行帧，
+           车机解密失败立刻再踢一次 —— 日志里“连上 3 秒就被断”的连环就是这么来的。 */
+        yzHsDone = false
+        yzHsTried = 0
+        waitTicks = 0
         // 意外断开分两种走法：
         // 1）PKE 开着 → 断开本身就是“人走远”的信号（这条在锁屏/后台也会被系统唤醒），
         //    立刻尝试连回来确认；连得回来且信号弱就落锁，连不回来就是真走了。
@@ -514,7 +524,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             let pid0 = peripheral.identifier.uuidString.uppercased()
             if Date().timeIntervalSince(last33At) < 3.0 {
                 bleLog("发过 33 就被踢：车机解密失败直接断链，30 秒后再试")
-                scheduleReconnect(pid0, 0)
+                scheduleReconnect(pid0, 1)
             } else if true {
                 scheduleReconnect(pid0, 1)
             } else if reconnectTries < 3 {
@@ -1424,7 +1434,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         guard isConnected else { return }
         if yzHsDone { return }
         // 写通道还没就绪先别发，也不耗次数 —— 日志里 36 次"TX失败 没有写通道"全是硬发撞出来的
-        if writableChar == nil {
+        if conn == nil || writableChar(conn!) == nil {
             waitTicks += 1
             if waitTicks > 60 { bleLog("等写通道超时（18秒），停下"); return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.yzHandshakeTick() }
@@ -1432,8 +1442,8 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         }
         waitTicks = 0
         yzHsTried += 1
-        if yzHsTried > 6 {
-            bleLog("握手套数用完（6 次），停下等重连")
+        if yzHsTried > 25 {
+            bleLog("握手套数用完（25 次），停下等重连")
             pairSay("车机没回握手包，停下等重连")
             return
         }

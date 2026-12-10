@@ -4744,8 +4744,14 @@ function esc(s) {
 
   /** 一次把所有可能带密钥的接口都拉一遍，把里面 32 位 hex 全当候选钥匙推给原生。
    *  服务器把 btkey 放哪个字段没人知道 —— 干脆每个接口的原文都记进 ble.txt，一个一个看。 */
-  window.pullServerKeys = function () {
-    function nl(t) { try { window.AndroidBle.call('nlog', JSON.stringify({ t: t }), ''); } catch (e) {} }
+  window.pullServerKeys = function (force) {
+    /* 节流：进首页会被反复调用（状态一变就重画），不挡住就是每 2 秒把 6 个接口全拉一遍，
+       日志被刷爆、服务器也被白打。60 秒内只跑一次，需要时传 true 强制。 */
+    var _now = Date.now();
+    if (!force && window.__kcPkAt && _now - window.__kcPkAt < 60000) return;
+    window.__kcPkAt = _now;
+    var DBG = (window.__kcKeyDbg === true);
+    function nl(t) { if (!DBG) return; try { window.AndroidBle.call('nlog', JSON.stringify({ t: t }), ''); } catch (e) {} }
     var all = [];
     function scan(tag, obj) {
       var txt = JSON.stringify(obj || {});
@@ -4784,6 +4790,7 @@ function esc(s) {
     function next() {
       if (i >= codes.length) {
         var uniq = all.filter(function (x, idx, a) { return a.indexOf(x) === idx; }).slice(0, 12);
+        try { window.AndroidBle.call('nlog', JSON.stringify({ t: '钥匙册 ' + uniq.length + ' 把' + (uniq.length ? '：' + uniq.map(function (x) { return x.slice(0, 4); }).join(',') : '') }), ''); } catch (eK) {}
         nl('钥匙册 ' + uniq.length + ' 把' + (uniq.length ? '：' + uniq.map(function (x) { return x.slice(0, 4); }).join(',') : ''));
         if (uniq.length) {
           window.__kcBtKeyPushed = uniq.join(',');

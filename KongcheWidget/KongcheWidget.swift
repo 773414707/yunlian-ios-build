@@ -32,6 +32,10 @@ struct CarData {
     /// 注意窗口必须和 KCWArm.window 用同一个值：这里以前硬编码 10 秒，
     /// 所以即使别处改成 3 秒，这句“再点一下启动车辆”和红框仍然挂 10 秒不消失 —— 这就是一直红的根因。
     var armedTip: String? {
+        /* 卡片上不再画「再点一下…」这种常驻提示：iOS 小组件没法保证到点重画，
+           一旦画上去就会残留（用户看到的就是红框和文字一直挂着）。
+           防误触的二次确认逻辑还在（3 秒内点第二下才执行），只是不在卡片上停留显示。 */
+        return nil
         guard !armCmd.isEmpty, armAt > 0 else { return nil }
         guard Date().timeIntervalSince1970 - armAt <= KCWArm.flashWindow else { return nil }
         switch armCmd {
@@ -342,7 +346,7 @@ struct CardView: View {
     /// 哪个按钮处于"等你点第二下"的状态
     /// 刚按下（3 秒内）就点亮这个按钮，作为点击视觉反馈
     private func isFlash(_ cmd: String) -> Bool {
-        if #available(iOSApplicationExtension 14.0, *) { return KCWArm.flashing(cmd) }
+        /* 同上：卡片不显示常驻高亮/红框，点下去的反馈交给系统按钮本身的按下效果 */
         return false
     }
 
