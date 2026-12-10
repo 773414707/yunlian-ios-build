@@ -665,7 +665,7 @@ struct KongcheWidget: Widget {
         StaticConfiguration(kind: kind, provider: Provider()) { entry in
             CardView(entry: entry)
         }
-        .configurationDisplayName("云联数字钥匙")
+        .configurationDisplayName("智谷车联")
         .description("与安卓完全一致：车牌、续航、电压、车况与一键控车")
         .supportedFamilies([.systemSmall, .systemMedium])
     }
