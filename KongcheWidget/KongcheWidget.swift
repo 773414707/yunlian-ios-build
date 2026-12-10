@@ -33,7 +33,7 @@ struct CarData {
     /// 所以即使别处改成 3 秒，这句“再点一下启动车辆”和红框仍然挂 10 秒不消失 —— 这就是一直红的根因。
     var armedTip: String? {
         guard !armCmd.isEmpty, armAt > 0 else { return nil }
-        guard Date().timeIntervalSince1970 - armAt <= KCWArm.window else { return nil }
+        guard Date().timeIntervalSince1970 - armAt <= KCWArm.flashWindow else { return nil }
         switch armCmd {
         case "trunk": return "再点一下开尾门"
         case "stop": return "再点一下熄火"
@@ -93,8 +93,18 @@ func loadCarData() -> CarData {
     else { d.carMode = 1 }
     d.everSynced = ud.object(forKey: "locked") != nil || ud.object(forKey: "range") != nil
         || ud.object(forKey: "volt") != nil
-    d.armCmd = ud.string(forKey: "armCmd") ?? ""
-    d.armAt = ud.double(forKey: "armAt")
+    /* 卡片上的红框和“再点一下…”提示，只看“刚按下”这一笔（flash），窗口很短。
+       逻辑上的待确认（3 秒内点第二下执行）另存在 armCmd，卡片不展示它 ——
+       这样红框由这次点击自己收回，不会因为 iOS 不能自刷新而一直挂着。 */
+    let fc = ud.string(forKey: "flashCmd") ?? ""
+    let fa = ud.double(forKey: "flashAt")
+    if !fc.isEmpty, fa > 0 {
+        d.armCmd = fc
+        d.armAt = fa
+    } else {
+        d.armCmd = ""
+        d.armAt = 0
+    }
     return d
 }
 

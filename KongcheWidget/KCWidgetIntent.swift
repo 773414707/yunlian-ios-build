@@ -135,7 +135,11 @@ enum KCWNet {
 /// 安卓窗口是启动 3 秒 / 尾门 5 秒；iOS 每次点按钮都要冷启一次扩展、比安卓慢，
 /// 窗口收紧就会出现"第二下又被当成第一下"，所以统一放宽到 10 秒。
 enum KCWArm {
+    /// 逻辑待确认窗口：3 秒内点第二下才真执行（跟安卓一致）
     static let window: Double = 3
+    /// 视觉高亮窗口：只亮很短一下。iOS 小组件不能定时自刷新，
+    /// 所以“红框消失”不靠等系统，而靠这次点击自己等完再强制重画一次（进程还活着，必执行）。
+    static let flashWindow: Double = 1.2
 
     static func armed(_ cmd: String) -> Bool {
         guard let d = KCWNet.ud() else { return false }
@@ -163,7 +167,7 @@ enum KCWArm {
         let c = d.string(forKey: "flashCmd") ?? ""
         let at = d.double(forKey: "flashAt")
         guard c == cmd, at > 0 else { return false }
-        return Date().timeIntervalSince1970 - at <= 3
+        return Date().timeIntervalSince1970 - at <= flashWindow
     }
 
     /// 点亮待确认：只写状态 + 重画卡片，不发任何控车指令
@@ -176,6 +180,14 @@ enum KCWArm {
         if #available(iOSApplicationExtension 14.0, *) {
             WidgetCenter.shared.reloadAllTimelines()
         }
+    }
+
+    /// 只清视觉高亮（不动待确认逻辑），配合随后的 reload 让红框立刻收回
+    static func clearFlash() {
+        guard let d = KCWNet.ud() else { return }
+        d.set("", forKey: "flashCmd")
+        d.set(0.0, forKey: "flashAt")
+        d.set(Date().timeIntervalSince1970, forKey: "tapAt")
     }
 
     /// 3 秒后把自己这一笔“高亮/待确认”清掉，并主动请求系统重画卡片。
@@ -282,7 +294,9 @@ struct KCLockIntent: AppIntent {
     func perform() async throws -> some IntentResult {
         KCWArm.clear()
         KCWArm.flash("lock")
-        Task.detached { await KCWArm.holdAndClear("lock") }
+        try? await Task.sleep(nanoseconds: 1_400_000_000)
+        KCWArm.clearFlash()
+        WidgetCenter.shared.reloadAllTimelines()
         await KCWRun.lock()
         return .result()
     }
@@ -303,7 +317,10 @@ struct KCTrunkIntent: AppIntent {
             /* 第一下点完要立刻刷新界面，按钮才会亮起“再点一下开尾门”，否则用户以为没反应 */
             WidgetCenter.shared.reloadAllTimelines()
             /* 3 秒内没点第二下：红框自动收回，不会一直亮着（后台延迟重画，不阻塞本次点击） */
-            Task.detached { await KCWArm.holdAndClear("trunk") }
+            KCWArm.flash("trunk")
+            try? await Task.sleep(nanoseconds: 1_400_000_000)
+            KCWArm.clearFlash()
+            WidgetCenter.shared.reloadAllTimelines()
         }
         return .result()
     }
@@ -323,7 +340,10 @@ struct KCEngineIntent: AppIntent {
         } else {
             KCWArm.arm(need)
             WidgetCenter.shared.reloadAllTimelines()
-            Task.detached { await KCWArm.holdAndClear(need) }
+            KCWArm.flash(need)
+            try? await Task.sleep(nanoseconds: 1_400_000_000)
+            KCWArm.clearFlash()
+            WidgetCenter.shared.reloadAllTimelines()
         }
         return .result()
     }

@@ -93,10 +93,12 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         guard !ssk.isEmpty, !tid.isEmpty else { return false }
         bgQuick = UIApplication.shared.beginBackgroundTask(withName: "kcQuickSilent") { }
         KCNotify.shared.sendQuickCmd(key) { [weak self] in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self?.leaveApp() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self?.leaveApp() }
         }
-        // 兜底：网络再慢也不能把用户留在 App 里（给请求留 2.5 秒，免得慢网时指令还没发出就被杀掉）
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in self?.leaveApp() }
+        /* 兜底：网络再慢也不能把用户晾在 App 里。
+           这段时间屏幕上就是启动画面（黑的），用户会觉得"进了个黑屏"，
+           所以压到 0.7 秒，尽量一闪就回到桌面。 */
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in self?.leaveApp() }
         return true
     }
 
