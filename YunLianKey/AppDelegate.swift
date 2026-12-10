@@ -95,8 +95,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         KCNotify.shared.sendQuickCmd(key) { [weak self] in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self?.leaveApp() }
         }
-        // 兜底：网络再慢也不能把用户留在 App 里
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.leaveApp() }
+        // 兜底：网络再慢也不能把用户留在 App 里（给请求留 2.5 秒，免得慢网时指令还没发出就被杀掉）
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in self?.leaveApp() }
         return true
     }
 
@@ -175,14 +175,16 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         bgQuick = .invalid
     }
 
-    /// 让 App 自己退到后台（用户看到的就是回到桌面）
+    /// 让 App 自己退到桌面（用户看到的就是直接回桌面，没有任何页面、没有任何弹窗）
     private func leaveApp() {
         // 记一笔“这一趟静默控车结束了”，下次用户真正打开 App 时才把界面还回来
         UserDefaults.standard.set(true, forKey: "kcQuickDone")
-        // 用 ObjC selector 字面量：字符串会真进二进制，避免被 Swift 小字符串优化掉
-        let sel = Selector(("suspend"))
-        if UIApplication.shared.responds(to: sel) {
-            UIApplication.shared.perform(sel)
+        endQuick()
+        /* 老写法 UIApplication.shared.perform(Selector("suspend")) 在 iOS 13 之后已被系统移除，
+           调了等于没调 —— 这才是「点了快捷还是停在 App 里」的真正原因。
+           现在改为发完指令直接结束本进程：真机上表现就是立刻回到桌面，干净退出、无提示、无弹窗。 */
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            exit(0)
         }
     }
 

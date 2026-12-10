@@ -201,7 +201,12 @@ struct Provider: TimelineProvider {
             let armAt = ud?.double(forKey: "armAt") ?? 0
             let tapAt = ud?.double(forKey: "tapAt") ?? 0
             let armCmd = ud?.string(forKey: "armCmd") ?? ""
-            let armed = !armCmd.isEmpty && armAt > 0 && now - armAt <= 10
+            /* 按下高亮（开锁/锁车）单独存一套，窗口同样是 3 秒；
+               以前这里只认 armAt，普通点击的高亮算不出过点，卡片就一直是红的 —— 高亮不消失的根因。 */
+            let flashAt = ud?.double(forKey: "flashAt") ?? 0
+            let win = KCWArm.window
+            let armed = !armCmd.isEmpty && armAt > 0 && now - armAt <= win
+            let flashing = flashAt > 0 && now - flashAt <= win
             let justTapped = tapAt > 0 && now - tapAt <= 20
             // 刚换过车模：立刻按本地状态画，别在网络上等 6 秒，否则看着像"没换"
             let photoAt = ud?.double(forKey: "carPhotoAt") ?? 0
@@ -212,8 +217,11 @@ struct Provider: TimelineProvider {
             let entry = Entry(date: Date(), car: loadCarData())
             let next: Date
             if armed {
-                // 待确认窗口结束后再刷一次，让橙色提示自己消失
-                next = Date(timeIntervalSince1970: armAt + 11)
+                // 待确认窗口（3 秒）结束后再刷一次，让红框自己消失，不会一直亮着
+                next = Date(timeIntervalSince1970: armAt + win + 0.3)
+            } else if flashing {
+                // 普通点击的高亮：同样 3 秒后重画一次把它收回去
+                next = Date(timeIntervalSince1970: flashAt + win + 0.3)
             } else {
                 next = Calendar.current.date(byAdding: .minute, value: 5, to: Date())
                     ?? Date().addingTimeInterval(300)
