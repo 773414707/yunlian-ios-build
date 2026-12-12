@@ -28,6 +28,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         content.add(self, name: "kcNotify")
         content.add(self, name: "kcBle")
         content.add(self, name: "kcUi")
+        content.add(self, name: "kcAvatar")   // 头像上传：网页里 fetch 会被跨域挡，走原生 multipart
         // 通知桥 + 蓝牙桥：网页里的 KCNotify / AndroidBle 在文档开始就挂上，避免页面判断成「没有能力」
         content.addUserScript(WKUserScript(source: WebViewController.kcNotifyJS + "\n" + WebViewController.kcBleJS + "\n" + WebViewController.androidUiJS,
                                            injectionTime: .atDocumentStart,
@@ -388,6 +389,44 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     })();
     """
 
+
+    /// 头像上传：把网页压好的 160×160 JPEG(base64) 用 multipart 传到免费图床，
+    /// 只把 7~8 位图片 id 回调给网页（车辆备注位只有 52 个字符，存不下整条网址）。
+    private func uploadAvatar(b64: String, cb: String) {
+        guard let data = Data(base64Encoded: b64, options: .ignoreUnknownCharacters) else {
+            webView.evaluateJavaScript("window.__avatarUp&&window.__avatarUp(\(jsLiteral(cb)),0,\"\",\"\")", completionHandler: nil)
+            return
+        }
+        let boundary = "----kcav\(Int(Date().timeIntervalSince1970 * 1000))"
+        var body = Data()
+        func add(_ s: String) { if let d = s.data(using: .utf8) { body.append(d) } }
+        add("--\(boundary)\r\nContent-Disposition: form-data; name=\"key\"\r\n\r\n6d207e02198a847aa98d0a2a901485a5\r\n")
+        add("--\(boundary)\r\nContent-Disposition: form-data; name=\"format\"\r\n\r\njson\r\n")
+        add("--\(boundary)\r\nContent-Disposition: form-data; name=\"source\"; filename=\"av.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n")
+        body.append(data)
+        add("\r\n--\(boundary)--\r\n")
+
+        var req = URLRequest(url: URL(string: "https://freeimage.host/api/1/upload")!)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 60
+        req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        req.setValue("kongche-app", forHTTPHeaderField: "User-Agent")
+        req.httpBody = body
+
+        weak var weakSelf = self
+        URLSession.shared.dataTask(with: req) { d, _, _ in
+            var id = "", url = ""
+            if let d = d,
+               let obj = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
+               let img = obj["image"] as? [String: Any] {
+                id = (img["id_encoded"] as? String) ?? ""
+                url = (img["url"] as? String) ?? ""
+            }
+            let js = "window.__avatarUp&&window.__avatarUp(\(weakSelf?.jsLiteral(cb) ?? "\"\""),\(id.isEmpty ? 0 : 1),\(weakSelf?.jsLiteral(id) ?? "\"\""),\(weakSelf?.jsLiteral(url) ?? "\"\""))"
+            DispatchQueue.main.async { weakSelf?.webView.evaluateJavaScript(js, completionHandler: nil) }
+        }.resume()
+    }
+
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage) {
         if message.name == "kcNotify" {
@@ -399,6 +438,14 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
                 KCBluetooth.shared.handle(action: body["action"] as? String ?? "",
                                           argJSON: body["arg"] as? String ?? "{}",
                                           cb: body["cb"] as? String ?? "")
+            }
+            return
+        }
+        if message.name == "kcAvatar" {
+            if let body = message.body as? [String: Any],
+               let b64 = body["b64"] as? String,
+               let cb = body["cb"] as? String {
+                uploadAvatar(b64: b64, cb: cb)
             }
             return
         }

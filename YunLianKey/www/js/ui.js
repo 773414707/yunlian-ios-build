@@ -3,7 +3,7 @@
   'use strict';
   var api = window.api, ble = window.ble;
   var root = document.getElementById('root');
-  var APP_VER = '1.0.1427';   // 三端统一版本号：发版时同步改这里
+  var APP_VER = '1.0.1506';   // 三端统一版本号：发版时同步改这里
   var cur = '';
   // 页面导航栈：返回键/侧滑一律回上一级，不再一律跳首页
   var navStack = [];
@@ -207,6 +207,74 @@
     });
   }
 
+  /* ---- 头像上云：图传到免费图床，备注位存 7~8 位图片 id，换手机换账号都能带出来 ---- */
+  var avWait = {};
+  window.__avatarUp = function (cb, ok, id, url) {
+    var f = avWait[cb];
+    try { delete avWait[cb]; } catch (e) {}
+    if (f) f(!!ok, id || '', url || '');
+  };
+  /** 把本地头像压到 160×160 再上传，成功拿 id 写进车辆备注位 */
+  function avatarUpload(done) {
+    var src = avatarSrc();
+    if (!src) { if (done) done(false, ''); return; }
+    var img = new Image();
+    img.onload = function () {
+      var b64 = '';
+      try {
+        var S = 160, c = document.createElement('canvas');
+        c.width = S; c.height = S;
+        var ctx = c.getContext('2d');
+        var m = Math.min(img.width, img.height);
+        ctx.drawImage(img, (img.width - m) / 2, (img.height - m) / 2, m, m, 0, 0, S, S);
+        b64 = c.toDataURL('image/jpeg', 0.7).split(',')[1] || '';
+      } catch (e) {}
+      var H = (window.webkit && window.webkit.messageHandlers) ? window.webkit.messageHandlers.kcAvatar : null;
+      if (!b64 || !H) { if (done) done(false, ''); return; }
+      var cb = 'av' + Date.now() + Math.floor(Math.random() * 1000);
+      avWait[cb] = function (ok, id) {
+        if (!ok || !id) { if (done) done(false, ''); return; }
+        try {
+          api.avatarPush(id).then(function (r) {
+            if (done) done(!!(r && r.ok), id, (r && r.msg) || '');
+          }).catch(function () { if (done) done(false, id, '备注写入失败'); });
+        } catch (e2) { if (done) done(false, id, '备注写入失败'); }
+      };
+      try { H.postMessage({ b64: b64, cb: cb }); } catch (e3) { if (done) done(false, ''); }
+    };
+    img.onerror = function () { if (done) done(false, ''); };
+    img.src = src;
+  }
+
+  /** 头像对所有账号通用：存一份全局的，同时写进账号本里每个账号，切换账号也能带出来 */
+  function avatarSyncAll() {
+    var src = avatarSrc();
+    if (!src) return;
+    try {
+      var b = acctBook();
+      Object.keys(b).forEach(function (n) { b[n] = b[n] || {}; b[n].av = src; });
+      wx.setStorageSync('kc_accounts', b);
+    } catch (e) {}
+  }
+  /** 本机没有头像时，从账号本里挑一个恢复（换账号后头像不会变成默认的“我”） */
+  function avatarRestore() {
+    try {
+      if (avatarSrc()) return;
+      var b = acctBook(), hit = '';
+      Object.keys(b).forEach(function (n) { if (!hit && b[n] && b[n].av) hit = b[n].av; });
+      if (hit) { localStorage.setItem('kc_avatar', hit); return; }
+    } catch (e) {}
+    // 本机没有：从车辆备注位里的图片 id 拉回来（换手机、重装也能恢复）
+    try {
+      api.avatarPull().then(function (r) {
+        if (!r || !r.url || avatarSrc()) return;
+        try { localStorage.setItem('kc_avatar', r.url); } catch (e1) {}
+        try { avatarSyncAll(); } catch (e2) {}
+        try { if (cur === 'account') viewAccount(); else renderCurrent(); } catch (e3) {}
+      }).catch(function () {});
+    } catch (e) {}
+  }
+
   function avatarSrc() {
     try { return localStorage.getItem('kc_avatar') || ''; } catch (e) { return ''; }
   }
@@ -247,8 +315,14 @@
       if (!f) { if (inp.parentNode) inp.parentNode.removeChild(inp); return; }
       readAndShrink(f, function (url) {
         try { localStorage.setItem('kc_avatar', url); } catch (e) {}
+        try { avatarSyncAll(); } catch (eA) {}
         if (inp.parentNode) inp.parentNode.removeChild(inp);
         if (after) after();
+        // 顺手传到服务器（备注位存图片 id），失败也不影响本机显示
+        avatarUpload(function (ok, id, msg) {
+          if (ok) { wx.showToast({ title: '头像已同步到服务器', icon: 'none', duration: 1800 }); }
+          else { wx.showToast({ title: msg ? ('已存本机 · ' + msg) : '已存本机（服务器同步失败）', icon: 'none', duration: 2200 }); }
+        });
       });
     });
     inp.click();
@@ -2523,6 +2597,8 @@ function esc(s) {
     }).then(function () {
       wx.hideLoading();
       try { api.fetchStatus(true).catch(function () {}); } catch (e) {}
+      try { avatarRestore(); } catch (eAV2) {}
+      try { avatarSyncAll(); } catch (eAV3) {}
       wx.showToast({ title: '已切到 ' + a.name, icon: 'success' });
       setTimeout(function () { go('home'); }, 300);
     }).catch(function () {
@@ -7801,52 +7877,135 @@ function esc(s) {
     } catch (e) {}
   };
 
+  /** 选圆环显示哪一项：默认最紧急（剩余百分比最小，超期的排最前） */
+  var _mtSel = '';
+  function mtPickk(o, mile) {
+    var best = '', bestS = 1e9;
+    MT_ITEMS.forEach(function (it) {
+      var x = o[it.k] || {};
+      var g = (x.g > 0) ? Number(x.g) : it.g;
+      var l = (x.l === 0 || x.l) ? Number(x.l) : null;
+      var score = 999;
+      if (mile && l !== null) {
+        var used = Math.max(0, mile - l);
+        score = used >= g ? -1 : Math.max(0, 100 - used / g * 100);
+      }
+      if (score < bestS) { bestS = score; best = it.k; }
+    });
+    return best;
+  }
+  /** 单项状态：剩余百分比 / 还能跑多少 / 是否超期 */
+  function mtOne(k, o, mile) {
+    var it = null;
+    for (var i = 0; i < MT_ITEMS.length; i++) if (MT_ITEMS[i].k === k) it = MT_ITEMS[i];
+    var x = o[k] || {};
+    var g = (x.g > 0) ? Number(x.g) : (it ? it.g : 10000);
+    var l = (x.l === 0 || x.l) ? Number(x.l) : null;
+    var out = { g: g, l: l, left: null, used: null, over: false, near: false, t: it ? it.t : '' };
+    if (mile && l !== null) {
+      out.used = Math.max(0, mile - l);
+      out.left = Math.max(0, 100 - out.used / g * 100);
+      out.over = out.used >= g;
+      out.near = !out.over && out.used >= g * 0.9;
+    }
+    return out;
+  }
+
   function viewMaint() {
     var d = (api.getStatus().data) || {};
     var live = api.liveCar() || {};
     var mile = mileOf(d, live);
     if (mile) mtInit(mile);
-    var o = mtData(), due = 0;
-    var blocks = MT_ITEMS.map(function (it) {
-      var x = o[it.k] || {};
-      var g = (x.g > 0) ? Number(x.g) : it.g;
-      var l = (x.l === 0 || x.l) ? Number(x.l) : null;
-      var used = (mile && l !== null) ? Math.max(0, mile - l) : null;
-      var left = used === null ? null : Math.max(0, 100 - used / g * 100);   // 剩余百分比：越用越小
-      var og = used !== null && used >= g;                                    // 已经超了
-      var due1 = used !== null && used >= g * 0.9;                            // 只剩 10%：该保养
-      if (due1) due++;
-      var ptxt = used === null ? '先填上次里程'
-               : (og ? '已超' + kmTxt(used - g) + 'km · 该换了'
-                     : '剩' + Math.round(left) + '% · 还能跑' + kmTxt(g - used) + 'km');
-      return '<div class="mt-er" data-k="' + it.k + '">' +
-        '<div class="mt-et"><span class="mt-eh">' + it.t + '</span>' +
-        '<span class="mt-res' + (og ? ' og' : (due1 ? ' near' : '')) + '">' + ptxt + '</span></div>' +
-        '<div class="mt-b' + (og ? ' ogbg' : '') + '"><i' + (og ? ' class="og"' : (due1 ? ' class="near"' : '')) + ' style="width:' + (left === null || left <= 0 ? 0 : left.toFixed(1)) + '%"></i></div>' +
-        '<div class="mt-ef">' +
-          '<div class="mt-ef1"><span>上次</span><input class="mt-in" type="number" inputmode="numeric" data-k="' + it.k + '" data-f="l" value="' + (l === null ? '' : l) + '"><em>km</em></div>' +
-          '<div class="mt-ef1"><span>下次</span><input class="mt-in" type="number" inputmode="numeric" data-k="' + it.k + '" data-f="n" value="' + (l === null ? '' : (l + g)) + '"><em>km</em></div>' +
+    var o = mtData();
+    if (!_mtSel) _mtSel = mtPickk(o, mile);
+    var R = 50, C = 2 * Math.PI * R;
+
+    /** 顶部整块（总里程 + 圆环 + 说明）整体重画：改完数据连大百分比一起变 */
+    function heroHtml() {
+      var st = mtOne(_mtSel, mtData(), mile);
+      var dn = 0;
+      MT_ITEMS.forEach(function (it) { var s2 = mtOne(it.k, mtData(), mile); if (s2.over || s2.near) dn++; });
+      var left = (st.left === null ? 0 : st.left);
+      var off = (C * (1 - left / 100)).toFixed(1);
+      return '<div class="mt2-h-top"><span>总里程 ' + (mile ? kmTxt(mile) + ' km' : '未上报') + '</span>' +
+          '<span class="' + (dn > 0 ? 'mt-due' : 'ok') + '">' + (dn > 0 ? dn + ' 项该保养' : (mile ? '都还正常' : '等车机上报')) + '</span></div>' +
+        '<div class="mt2-ring" id="mtRing">' +
+          '<svg class="mt2-svg" viewBox="0 0 120 120">' +
+            '<defs>' +
+              '<linearGradient id="mtg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3b8cff"/><stop offset="1" stop-color="#38e1ff"/></linearGradient>' +
+              '<linearGradient id="mtgo" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff6a3d"/><stop offset="1" stop-color="#ffb36b"/></linearGradient>' +
+            '</defs>' +
+            '<circle cx="60" cy="60" r="' + R + '" class="mt2-track"/>' +
+            '<circle cx="60" cy="60" r="' + R + '" class="mt2-arc' + (st.over ? ' og' : '') + '" transform="rotate(-90 60 60)" ' +
+              'stroke-dasharray="' + C.toFixed(1) + '" stroke-dashoffset="' + off + '"/>' +
+          '</svg>' +
+          '<div class="mt2-ring-c"><b>' + (st.left === null ? '--' : Math.round(st.left) + '%') + '</b>' +
+            '<em>' + st.t + ' · 最紧急</em></div>' +
         '</div>' +
-        '<div class="mt-per" data-k="' + it.k + '">每 ' + kmTxt(g) + ' km 换一次</div>' +
+        '<div class="mt2-h-sub">' + mtHintOf(st) + '</div>';
+    }
+
+    function mtHintOf(st) {
+      if (st.left === null) return '填上次换的时候仪表上的总里程，百分比自己算';
+      if (st.over) return '已超 ' + kmTxt(st.used - st.g) + ' km · 该换了';
+      return '还能跑 ' + kmTxt(st.g - st.used) + ' km · 每 ' + kmTxt(st.g) + ' km 换一次';
+    }
+
+    var blocks = MT_ITEMS.map(function (it) {
+      var st = mtOne(it.k, o, mile);
+      var on = st.left === null ? '' : (st.over ? ' og' : (st.near ? ' near' : ''));
+      var vtxt = st.left === null ? '待填' : (st.over ? '超' + kmTxt(st.used - st.g) : Math.round(st.left) + '%');
+      var nxt = st.l === null ? '下次里程未设' : ('下次 ' + kmTxt(st.l + st.g) + ' km');
+      return '<div class="mt2-row" data-k="' + it.k + '">' +
+        '<div class="mt2-r1"><span class="mt2-n">' + it.t + '</span>' +
+          '<span class="mt2-v' + on + '">' + vtxt + '</span></div>' +
+        '<div class="mt2-bar"><i class="' + (st.over ? 'og' : (st.near ? 'near' : '')) + '" style="width:' +
+          (st.left === null || st.left <= 0 ? 0 : st.left.toFixed(1)) + '%"></i></div>' +
+        '<div class="mt2-r3"><span class="mt2-next">' + nxt + '</span>' +
+          '<span>每 ' + kmTxt(st.g) + ' km 换一次</span></div>' +
+        '<div class="mt2-edit">' +
+          '<div class="mt-ef1"><span>上次</span><input class="mt-in mt2-in" type="number" inputmode="numeric" data-k="' + it.k + '" data-f="l" value="' + (st.l === null ? '' : st.l) + '"><em>km</em></div>' +
+          '<div class="mt-ef1"><span>下次</span><input class="mt-in mt2-in" type="number" inputmode="numeric" data-k="' + it.k + '" data-f="n" value="' + (st.l === null ? '' : (st.l + st.g)) + '"><em>km</em></div>' +
+        '</div>' +
       '</div>';
     }).join('');
+
     root.innerHTML = '<div class="page"><div class="safe-top"></div>' + topbar('保养进度', '') +
-      '<div class="set-card" style="margin-top:12px;padding:14px 16px">' +
-        '<div style="display:flex;align-items:center;justify-content:space-between">' +
-          '<div style="font-size:13px;color:#5b6a80">总里程 ' + (mile ? kmTxt(mile) + ' km' : '未上报') + '</div>' +
-          (due > 0 ? '<div class="mt-due" id="mtDue" style="font-size:13px">' + due + ' 项该保养</div>'
-                   : '<div id="mtDue" style="font-size:13px;color:#28a05c">' + (mile ? '都还正常' : '等车机上报') + '</div>') +
-        '</div>' +
-        '<div style="font-size:12.5px;line-height:1.75;color:#93a1b7;margin-top:7px">「上次」填上次换的时候仪表上的总里程，「下次」直接填你想开到多少公里再换（比如 160000），程序自己算出这段还剩多少。百分比从 100% 往下走，剩到 10% 就发提醒。</div>' +
-      '</div>' +
-      '<div class="set-card" style="margin-top:12px;padding:0 16px">' + blocks + '</div>' +
+      '<div class="mt2-hero" id="mtHero">' + heroHtml() + '</div>' +
+      '<div class="mt2-list">' + blocks + '</div>' +
+      '<div class="mt2-tip">点任意一项改上次/下次里程；点圆环可切换看哪一项。</div>' +
       '<button class="big-btn" id="mtNow" style="margin-top:16px">全部以上次=当前总里程重置</button>' +
       '<div style="height:24px"></div></div>';
     try { syncMT(true); } catch (e) {}
 
+    function heroRepaint() {
+      var h = root.querySelector('#mtHero');
+      if (h) h.innerHTML = heroHtml();
+    }
+    /** 就地更新一行（不整页重绘，滚动和焦点都不动） */
+    function paintRow(k) {
+      var o1 = mtData();
+      var st = mtOne(k, o1, mile);
+      var row = root.querySelector('.mt2-row[data-k="' + k + '"]');
+      if (!row) return;
+      var v = row.querySelector('.mt2-v');
+      var bar = row.querySelector('.mt2-bar i');
+      var nxt = row.querySelector('.mt2-next');
+      var left = (st.left === null ? 0 : st.left);
+      if (v) {
+        v.className = 'mt2-v' + (st.over ? ' og' : (st.near ? ' near' : ''));
+        v.textContent = st.left === null ? '待填' : (st.over ? '超' + kmTxt(st.used - st.g) : Math.round(st.left) + '%');
+      }
+      if (bar) {
+        bar.className = st.over ? 'og' : (st.near ? 'near' : '');
+        bar.style.width = (left <= 0 ? 0 : left.toFixed(1)) + '%';
+      }
+      if (nxt) nxt.textContent = st.l === null ? '下次里程未设' : ('下次 ' + kmTxt(st.l + st.g) + ' km');
+    }
+
     function apply1(k) {
-      var lEl = root.querySelector('.mt-in[data-k="' + k + '"][data-f="l"]');
-      var nEl = root.querySelector('.mt-in[data-k="' + k + '"][data-f="n"]');
+      var lEl = root.querySelector('.mt2-in[data-k="' + k + '"][data-f="l"]');
+      var nEl = root.querySelector('.mt2-in[data-k="' + k + '"][data-f="n"]');
       var it = null;
       for (var i = 0; i < MT_ITEMS.length; i++) if (MT_ITEMS[i].k === k) it = MT_ITEMS[i];
       var raw = mtData()[k] || {};
@@ -7854,46 +8013,62 @@ function esc(s) {
       var l = parseInt(lEl ? lEl.value : '', 10);
       if (isNaN(l) || l < 0) l = null;
       var n = parseInt(nEl ? nEl.value : '', 10);
-      if (l !== null && !isNaN(n) && n > l + 500) g = n - l;   // 直接填“下次多少公里”，这段周期跟着变
+      if (l !== null && !isNaN(n) && n > l + 500) g = n - l;   // 直接填"下次多少公里"，周期跟着变
       mtSave(k, l, g);
       if (lEl && l === null) lEl.value = '';
       if (nEl) nEl.value = (l === null) ? '' : (l + g);
-      var per = root.querySelector('.mt-per[data-k="' + k + '"]');
-      if (per) per.textContent = '每 ' + kmTxt(g) + ' km 换一次';
+      if (!_mtSel) _mtSel = k;
+      _mtSel = k;                       // 改哪一项，圆环就跟着显示哪一项
+      paintRow(k);
+      heroRepaint();                    // 顶部百分比/环/说明一起重算
       try { syncMT(true); } catch (e) {}
-      // 就地更新这一行，不整页重绘（不然滚到顶、焦点也丢）
-      var blk = root.querySelector('.mt-er[data-k="' + k + '"]');
-      var m2 = mileOf((api.getStatus().data) || {}, api.liveCar() || {});
-      if (blk && m2) {
-        var used2 = (l === null) ? null : Math.max(0, m2 - l);
-        var left2 = used2 === null ? null : Math.max(0, 100 - used2 / g * 100);
-        var og = used2 !== null && used2 >= g;
-        var due1 = used2 !== null && used2 >= g * 0.9;
-        var bar = blk.querySelector('.mt-b i');
-        var bas = blk.querySelector('.mt-b');
-        var pt = blk.querySelector('.mt-res');
-        if (bar) { bar.style.width = (left2 === null || left2 <= 0 ? 0 : left2.toFixed(1)) + '%'; bar.className = og ? 'og' : (due1 ? 'near' : ''); }
-        if (bas) bas.className = 'mt-b' + (og ? ' ogbg' : '');
-        if (pt) {
-          pt.className = 'mt-res' + (og ? ' og' : (due1 ? ' near' : ''));
-          pt.innerHTML = used2 === null ? '先填上次里程'
-            : (og ? '已超' + kmTxt(used2 - g) + 'km · 该换了'
-                  : '剩' + Math.round(left2) + '% · 还能跑' + kmTxt(g - used2) + 'km');
-        }
-        var n3 = root.querySelectorAll('.mt-res.og, .mt-res.near').length;
-        var lbl = document.getElementById('mtDue');
-        if (lbl) {
-          if (n3 > 0) { lbl.className = 'mt-due'; lbl.style.color = '#e5484d'; lbl.textContent = n3 + ' 项该保养'; }
-          else { lbl.className = ''; lbl.style.color = '#28a05c'; lbl.textContent = '都还正常'; }
-        }
-      }
     }
-    var ins = root.querySelectorAll('.mt-in');
+
+    // change + blur 都兜住，安卓输入法有时不发 change
+    var ins = root.querySelectorAll('.mt2-in');
     for (var i = 0; i < ins.length; i++) {
-      ins[i].addEventListener('change', function () {
-        apply1(this.getAttribute('data-k'));
+      ins[i].addEventListener('change', function () { apply1(this.getAttribute('data-k')); });
+      ins[i].addEventListener('blur', function () {
+        var k0 = this.getAttribute('data-k');
+        var l0 = root.querySelector('.mt2-in[data-k="' + k0 + '"][data-f="l"]');
+        var n0 = root.querySelector('.mt2-in[data-k="' + k0 + '"][data-f="n"]');
+        if (l0 && l0.value !== String((mtData()[k0] || {}).l === undefined ? '' : (mtData()[k0] || {}).l)) apply1(k0);
+        else if (n0) {
+          var cur2 = mtData()[k0] || {};
+          var gg = (cur2.g > 0) ? Number(cur2.g) : 10000;
+          var wantN = (cur2.l === 0 || cur2.l) ? (Number(cur2.l) + gg) : null;
+          if (wantN !== null && n0.value !== String(wantN)) apply1(k0);
+        }
       });
     }
+    // 点行：展开这一项的输入，同时圆环切到它
+    Array.prototype.forEach.call(root.querySelectorAll('.mt2-row'), function (row) {
+      row.addEventListener('click', function (ev) {
+        if (ev.target && ev.target.tagName === 'INPUT') return;
+        var k = row.getAttribute('data-k');
+        var wasOpen = row.classList.contains('open');
+        Array.prototype.forEach.call(root.querySelectorAll('.mt2-row.open'), function (r2) { r2.classList.remove('open'); });
+        if (!wasOpen) row.classList.add('open');
+        _mtSel = k;
+        heroRepaint();
+      });
+    });
+    // 点圆环：按顺序切换看哪一项
+    root.addEventListener('click', function (ev) {
+      var t = ev.target;
+      var inRing = false;
+      while (t && t !== root) {
+        if (t.id === 'mtRing') { inRing = true; break; }
+        t = t.parentNode;
+      }
+      if (!inRing) return;
+      var idx = -1;
+      for (var j = 0; j < MT_ITEMS.length; j++) if (MT_ITEMS[j].k === _mtSel) idx = j;
+      _mtSel = MT_ITEMS[(idx + 1) % MT_ITEMS.length].k;
+      heroRepaint();
+      var row2 = root.querySelector('.mt2-row[data-k="' + _mtSel + '"]');
+      if (row2) row2.classList.add('open');
+    });
     var nowB = document.getElementById('mtNow');
     if (nowB) nowB.addEventListener('click', function () {
       var m = mileOf((api.getStatus().data) || {}, api.liveCar() || {});
@@ -7906,6 +8081,7 @@ function esc(s) {
       mtSaveAll(o2);
       try { syncMT(true); } catch (e) {}
       try { wx.showToast({ title: '已按 ' + kmTxt(m) + ' km 重置', icon: 'none' }); } catch (e) {}
+      _mtSel = '';
       viewMaint();
     });
   }
@@ -8070,7 +8246,7 @@ function esc(s) {
     root.innerHTML = '<div class="page"><div class="safe-top"></div>' +
       topbar('车辆设置', '') +
       '<div style="font-size:12px;color:#93a1b7;margin:10px 2px 0">设置车辆的实用功能，以满足您的个性化需求</div>' +
-      (engOn ? '' : '<div class="vs-off">车辆未启动，这些设置暂时改不了 — 先在首页点「启动」</div>') +
+
       '<div class="rows" style="margin-top:12px" id="vsetList">' +
       VSET_ITEMS.map(function (it) {
         return '<label class="swrow"><img src="images/icons/' + it.i + '">' +
@@ -8855,6 +9031,17 @@ function esc(s) {
     });
     return out;
   }
+  /** 备注位只有 52 个字符：超了优先保头像键 A，再挤 WASH/MODEL/YEAR */
+  function uiRemarkCap(tag) {
+    var m = String(tag || '').match(/^#KC\{([^}]*)\}$/);
+    if (!m) return tag;
+    var parts = m[1] ? m[1].split(',') : [];
+    function build() { return '#KC{' + parts.join(',') + '}'; }
+    function del(k) { parts = parts.filter(function (x) { return x.indexOf(k + ':') !== 0; }); }
+    if (build().length <= 52) return build();
+    ['WASH', 'MODEL', 'YEAR'].forEach(function (k) { if (build().length > 52) del(k); });
+    return build();
+  }
   function kcMetaMerge(oldNote, kv) {
     var obj = {};
     var m = String(oldNote || '').match(/#KC\{([^}]*)\}/);
@@ -8865,7 +9052,7 @@ function esc(s) {
       });
     }
     Object.keys(kv || {}).forEach(function (k) { if (kv[k]) obj[k] = String(kv[k]); });
-    var tag = '#KC{' + Object.keys(obj).map(function (k) { return k + ':' + obj[k]; }).join(',') + '}';
+    var tag = uiRemarkCap('#KC{' + Object.keys(obj).map(function (k) { return k + ':' + obj[k]; }).join(',') + '}');
     var base = String(oldNote || '');
     if (m) return base.replace(/#KC\{[^}]*\}/, tag);
     return base ? (base + ' ' + tag) : tag;
@@ -11041,6 +11228,8 @@ function esc(s) {
 
   function go(v, opts) {
     menuUnlocked = false;
+    // 进首页前把头像补齐：换账号后头像不会变回默认的“我”
+    if (v === 'home') { try { avatarRestore(); } catch (eAV) {} }
     // 车主专属页：车辆位置 / 亲情钥匙 / 智能服务会员，副账号一律不给进
     if ((v === 'map' || v === 'family' || v === 'recharge' || v === 'carinfo' || v === 'carmanage' || v === 'maint') && isSub()) {
       wx.showToast({ title: '没有权限：该功能仅车主账号可用', icon: 'none', duration: 2200 });

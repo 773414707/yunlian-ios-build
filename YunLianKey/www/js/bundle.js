@@ -841,6 +841,69 @@ function savePlate(plate, tid) {
 }
 
 
+
+/** 头像上云：图片传到免费图床，备注位只存 7~8 位图片 id（后台备注实测只能存 52 个字符，
+ *  超了会被截断，所以 id 比整条网址省空间）。换手机/换账号登录同一台车，从备注位读回来即可。 */
+const AV_HOST = 'https://iili.io/';
+function avUrlOf(id) { return id ? (AV_HOST + String(id).replace(/[^A-Za-z0-9._-]/g, '') + '.jpg') : ''; }
+
+/** 备注位总长卡在 52 个字符以内：头像键 A 最要紧，超长先挤 WASH（洗车标记，默认关），再挤 MODEL、YEAR */
+function remarkCap(tag) {
+  var m = String(tag || '').match(/^#KC\{([^}]*)\}$/);
+  if (!m) return tag;
+  var parts = m[1] ? m[1].split(',') : [];
+  function build() { return '#KC{' + parts.join(',') + '}'; }
+  function del(k) { parts = parts.filter(function (x) { return x.indexOf(k + ':') !== 0; }); }
+  if (build().length <= 52) return build();
+  ['WASH', 'MODEL', 'YEAR'].forEach(function (k) { if (build().length > 52) del(k); });
+  return build();
+}
+
+/** 把头像 id 写进车辆备注位，写完回读核对 */
+function avatarPush(id) {
+  var t = curTid();
+  if (!t) return Promise.resolve({ ok: false, msg: '还没有车辆 tid' });
+  if (!id) return Promise.resolve({ ok: false, msg: '没有图片 id' });
+  return call('20101107', { tid: t }, { timeout: 8000 }).then(function (r) {
+    var rk = (r && r.ok && r.body && r.body.remark) || '';
+    var obj = {};
+    var m = String(rk).match(/#KC\{([^}]*)\}/);
+    if (m) m[1].split(',').forEach(function (x) {
+      var q = x.indexOf(':');
+      if (q > 0) obj[x.slice(0, q).trim()] = x.slice(q + 1).trim();
+    });
+    obj.A = String(id);
+    var order = ['LPN', 'MODEL', 'YEAR', 'WASH', 'A'];
+    var keys = order.filter(function (k) { return obj[k]; })
+      .concat(Object.keys(obj).filter(function (k) { return order.indexOf(k) < 0; }));
+    var tag = remarkCap('#KC{' + keys.map(function (k) { return k + ':' + obj[k]; }).join(',') + '}');
+    return call('103012', { tid: t, remark: tag }, { timeout: 12000 }).then(function (r2) {
+      if (!(r2 && r2.ok)) return { ok: false, msg: '平台拒绝' };
+      return call('20101107', { tid: t }, { timeout: 8000 }).then(function (r3) {
+        var back = String(((r3 && r3.body && r3.body.remark) || ''));
+        var good = back.indexOf('A:' + id) >= 0;
+        return { ok: good, msg: good ? '' : '备注位被截断' };
+      }).catch(function () { return { ok: true, msg: '' }; });
+    });
+  }).catch(function (e) { return { ok: false, msg: (e && e.message) || '网络异常' }; });
+}
+
+/** 从车辆备注位取头像 id / 图片网址 */
+function avatarPull() {
+  var t = curTid();
+  if (!t) return Promise.resolve({ id: '', url: '' });
+  return call('20101107', { tid: t }, { timeout: 8000 }).then(function (r) {
+    var rk = (r && r.ok && r.body && r.body.remark) || '';
+    var m = String(rk).match(/#KC\{([^}]*)\}/);
+    var id = '';
+    if (m) m[1].split(',').forEach(function (x) {
+      var q = x.indexOf(':');
+      if (q > 0 && x.slice(0, q).trim() === 'A') id = x.slice(q + 1).trim();
+    });
+    return { id: id, url: avUrlOf(id) };
+  }).catch(function () { return { id: '', url: '' }; });
+}
+
 /** 合并 #KC 备注（车牌优先放在最前，平台有长度上限） */
 function mergeKcRemark(rk, patch) {
   var obj = {};
@@ -852,10 +915,10 @@ function mergeKcRemark(rk, patch) {
     });
   } catch (e) {}
   for (var k in patch) { if (patch[k]) obj[k] = patch[k]; }
-  if (!obj.WASH) obj.WASH = '0';
+  if (!obj.WASH && !obj.A) obj.WASH = '0';
   var order = ['LPN', 'MODEL', 'YEAR', 'VIN', 'WASH'];
   var keys = order.filter(function (k) { return obj[k]; }).concat(Object.keys(obj).filter(function (k) { return order.indexOf(k) < 0; }));
-  return '#KC{' + keys.map(function (k) { return k + ':' + obj[k]; }).join(',') + '}';
+  return remarkCap('#KC{' + keys.map(function (k) { return k + ':' + obj[k]; }).join(',') + '}');
 }
 
 
@@ -2873,6 +2936,7 @@ module.exports = {
   sendSmsCode,
   resetPwd,
   savePlate,
+  avatarPush, avatarPull, avUrlOf,
   queuePlate, retryPlatePending, probeRange,
   onKicked,
   isKicked,
