@@ -2,8 +2,31 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-  <title>云联数字钥匙</title>
+  <meta name="viewport" content="width=412,user-scalable=no,viewport-fit=cover">
+  <title>智谷车联</title>
+  <script>
+  /* 外壳模式：被格航控车一类原生壳加载时，壳会在地址后面拼 &dis=..&ssk=..&uid=..&tid=..
+     这里把这几个参数接住，界面和取数就跟着壳的渠道/登录态走，不另起一套账号。 */
+  (function () {
+    try {
+      var q = {}, s = String(location.search || '').replace(/^[?&]+/, ''), arr = s ? s.split('&') : [];
+      for (var i = 0; i < arr.length; i++) {
+        var kv = arr[i]; if (!kv) continue;
+        var j = kv.indexOf('='); if (j < 0) continue;
+        q[decodeURIComponent(kv.slice(0, j))] = decodeURIComponent(kv.slice(j + 1));
+      }
+      if (!q.dis) return;
+      var host = q.host || 'https://www.topm2m.net';
+      window.__GH = {
+        dis: q.dis,
+        ssk: q.ssk || '',
+        uid: q.uid || '',
+        tid: q.tid || '',
+        base: host + '/mobih5/' + q.dis + '/do'
+      };
+    } catch (e) {}
+  })();
+  </script>
   <link rel="stylesheet" href="vendor/leaflet.css">
   <link rel="stylesheet" href="css/app.css">
 </head>
@@ -20,5 +43,6 @@
   <script src="js/agree.js"></script>
   <script src="js/bundle.js"></script>
   <script src="js/ui.js"></script>
+  <script src="js/ghdiag.js"></script>
 </body>
 </html>
