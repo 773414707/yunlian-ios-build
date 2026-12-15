@@ -116,7 +116,8 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
             fmt.dateFormat = "HH:mm"
             let now = Date()
             for it in arr {
-                let on = (it["on"] as? Bool) ?? ((it["on"] as? Int) ?? 0) == 1
+                let onNum = (it["on"] as? NSNumber)?.intValue ?? 0
+                let on = (onNum == 1)
                 let hh = (it["hh"] as? Int) ?? Int((it["time"] as? String)?.prefix(2) ?? "") ?? -1
                 let mm = (it["mm"] as? Int) ?? 0
                 if !on || hh < 0 { continue }
