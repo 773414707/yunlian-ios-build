@@ -45,8 +45,21 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
         case "pickCarFile": pickCarFile()
         case "pickCarPhoto": pickCarPhoto()
         case "clearCarPhoto": KCWidgetStore.clearCarPhoto()
+        // ---- 1.0.1760：对齐安卓 NotifyBridge 的其余入口 ----
+        case "setWash":     setWash(a)
+        case "setHbBit":    setHbBit(a)
+        case "diag":        d.set(a, forKey: "kcNotifyDiag")
+        case "alertClear":  AlertStore.clear()
+        case "tripClear":   d.set("[]", forKey: "kcTrip")
+        case "setTimers":   setTimers(a)
+        case "timerTest":   d.set(Date().timeIntervalSince1970, forKey: "kcTimerTestAt")
         default: break
         }
+        pushState()
+    }
+
+    /// 供外部（页面加载完）主动推一次状态给网页
+    func syncToWeb() {
         pushState()
     }
 
@@ -56,10 +69,69 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
         let perm = d.bool(forKey: "kcPermOn")
         let js = "window.__kcSet && window.__kcSet('state','\(running ? "on" : "off")');" +
                  "window.__kcSet && window.__kcSet('perm', \(perm ? "true" : "false"));" +
-                 "window.__kcSet && window.__kcSet('stable', \(d.bool(forKey: "kcStable") ? "true" : "false"));"
+                 "window.__kcSet && window.__kcSet('stable', \(d.bool(forKey: "kcStable") ? "true" : "false"));" +
+                 "window.__kcSet && window.__kcSet('alerts', \(jsString(AlertStore.json())));" +
+                 "window.__kcSet && window.__kcSet('timers', \(jsString(d.string(forKey: "kcTimers") ?? "[]")));" +
+                 "window.__kcSet && window.__kcSet('timerNext', \(jsString(d.string(forKey: "kcTimerNext") ?? "")));" +
+                 "window.__kcSet && window.__kcSet('timerLast', \(jsString(d.string(forKey: "kcTimerLast") ?? "")));" +
+                 "window.__kcSet && window.__kcSet('diagInfo', \(jsString(d.string(forKey: "kcNotifyDiag") ?? "")));" +
+                 "window.__kcSet && window.__kcSet('trip', \(jsString(d.string(forKey: "kcTrip") ?? "[]")));"
         DispatchQueue.main.async { [weak self] in
             self?.webView?.evaluateJavaScript(js, completionHandler: nil)
         }
+    }
+
+    // MARK: - 1.0.1760 新增：洗车/心跳位/定时（与安卓 NotifyBridge 同名同参）
+
+    private func jsString(_ s: String) -> String {
+        if let data = try? JSONSerialization.data(withJSONObject: [s], options: []),
+           let out = String(data: data, encoding: .utf8) {
+            return String(out.dropFirst().dropLast())
+        }
+        return "\"\""
+    }
+
+    /// arg 形如 "1|1765..." -> on / 时间戳
+    private func setWash(_ a: String) {
+        let parts = a.split(separator: "|")
+        let on = parts.count > 0 && parts[0] == "1"
+        let ts = parts.count > 1 ? (Double(parts[1]) ?? 0) : 0
+        d.set(on, forKey: "kcWashOn")
+        d.set(ts, forKey: "kcWashAt")
+    }
+
+    /// arg 形如 "字节位|位号"：心跳位标记，仅本地留存，供诊断显示
+    private func setHbBit(_ a: String) {
+        d.set(a, forKey: "kcHbBit")
+    }
+
+    /// 定时预约：iOS 不申请后台常驻，执行交给云端预约，这里只留存展示用的那条记录
+    private func setTimers(_ a: String) {
+        d.set(a, forKey: "kcTimers")
+        var next = ""
+        var last = ""
+        if let data = a.data(using: .utf8),
+           let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+            let fmt = DateFormatter()
+            fmt.dateFormat = "HH:mm"
+            let now = Date()
+            for it in arr {
+                let on = (it["on"] as? Bool) ?? ((it["on"] as? Int) ?? 0) == 1
+                let hh = (it["hh"] as? Int) ?? Int((it["time"] as? String)?.prefix(2) ?? "") ?? -1
+                let mm = (it["mm"] as? Int) ?? 0
+                if !on || hh < 0 { continue }
+                var comp = Calendar.current.dateComponents([.year, .month, .day], from: now)
+                comp.hour = hh
+                comp.minute = mm
+                comp.second = 0
+                if let t = Calendar.current.date(from: comp) {
+                    let txt = fmt.string(from: t)
+                    if t > now { if next.isEmpty { next = txt } } else if last.isEmpty { last = txt }
+                }
+            }
+        }
+        d.set(next, forKey: "kcTimerNext")
+        d.set(last, forKey: "kcTimerLast")
     }
 
     // MARK: - 自定义车模（从相册选一张图给桌面卡片用）
@@ -185,12 +257,15 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
     // MARK: - 发通知
 
     private func fire(_ title: String, _ body: String) {
+        // 1.0.1760：每发一条通知同时落一条提醒记录，网页「提醒记录」页才和安卓一样有内容
+        AlertStore.append(title: title, text: body)
         let c = UNMutableNotificationContent()
         c.title = title
         c.body = body
         c.sound = .default
         let req = UNNotificationRequest(identifier: "kc-" + UUID().uuidString, content: c, trigger: nil)
         UNUserNotificationCenter.current().add(req, withCompletionHandler: nil)
+        pushState()
     }
 
     func test() {
@@ -600,5 +675,41 @@ extension KCNotify: PHPickerViewControllerDelegate {
     private func storeCarImage(_ img: UIImage) {
         let ok = KCWidgetStore.saveCarPhoto(img) && KCWidgetStore.hasCarPhoto()
         backToJS("try{window.__wgPhotoBack&&window.__wgPhotoBack(\(ok ? 1 : 0));}catch(e){}")
+    }
+}
+
+// MARK: - 1.0.1760 提醒记录（对齐安卓 AlertLog 的用途）
+
+/// 本地留存车辆提醒，最多 500 条；网页「提醒记录」页读 KCNotify.alertJson(limit)
+enum AlertStore {
+    private static let key = "kcAlertLog"
+
+    static func load() -> [[String: Any]] {
+        guard let str = UserDefaults.standard.string(forKey: key),
+              let data = str.data(using: .utf8),
+              let arr = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return [] }
+        return arr
+    }
+
+    /// 字段与安卓 AlertLog 保持一致：t 毫秒时间戳、ti 标题、tx 正文，外层包一层 rows
+    static func json() -> String {
+        let wrap: [String: Any] = ["rows": load()]
+        if let data = try? JSONSerialization.data(withJSONObject: wrap, options: []),
+           let s = String(data: data, encoding: .utf8) { return s }
+        return "{\"rows\":[]}"
+    }
+
+    static func append(title: String, text: String) {
+        var arr = load()
+        arr.insert(["t": Int(Date().timeIntervalSince1970 * 1000), "ti": title, "tx": text], at: 0)
+        if arr.count > 300 { arr = Array(arr.prefix(300)) }
+        if let data = try? JSONSerialization.data(withJSONObject: arr, options: []),
+           let s = String(data: data, encoding: .utf8) {
+            UserDefaults.standard.set(s, forKey: key)
+        }
+    }
+
+    static func clear() {
+        UserDefaults.standard.set("[]", forKey: key)
     }
 }

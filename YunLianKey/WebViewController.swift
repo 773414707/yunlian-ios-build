@@ -29,7 +29,9 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         content.add(self, name: "kcBle")
         content.add(self, name: "kcUi")
         // 通知桥 + 蓝牙桥：网页里的 KCNotify / AndroidBle 在文档开始就挂上，避免页面判断成「没有能力」
-        content.addUserScript(WKUserScript(source: WebViewController.kcNotifyJS + "\n" + WebViewController.kcBleJS + "\n" + WebViewController.androidUiJS,
+        let appVer = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0.1760"
+        content.addUserScript(WKUserScript(source: "window.__kcAppVer='" + appVer + "';\n"
+                                           + WebViewController.kcNotifyJS + "\n" + WebViewController.kcBleJS + "\n" + WebViewController.androidUiJS,
                                            injectionTime: .atDocumentStart,
                                            forMainFrameOnly: true))
         config.userContentController = content
@@ -52,6 +54,10 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
                                                name: .kcQuickRoute, object: nil)
         loadIndex()
         KCNotify.shared.attach(webView)
+        // 1.0.1760：页面起来后把提醒记录 / 定时状态推给网页，别等用户点进去才有数据
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+            KCNotify.shared.syncToWeb()
+        }
         KCBluetooth.shared.attach(webView)
 
         // 从长按快捷项控车冷启动：整屏纯黑、网页先藏起来，用户看不见任何界面，0.3 秒就回桌面
@@ -269,7 +275,24 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         pickCarFile: function(){ post('pickCarFile'); },
         pickCarPhoto: function(){ post('pickCarPhoto'); },
         clearCarPhoto: function(){ post('clearCarPhoto'); },
-        hasCarPhoto: function(){ return !!st.carPhoto; }
+        hasCarPhoto: function(){ return !!st.carPhoto; },
+        // ---- 1.0.1760：对齐安卓 NotifyBridge，补齐网页会调到的其余入口 ----
+        // 读类接口走本地缓存（同步返回），写类接口转原生后由原生回推缓存
+        setWash: function(on, ts){ post('setWash', String(on) + '|' + String(ts)); },
+        diag: function(j){ post('diag', j); },
+        diagInfo: function(){ return st.diagInfo || ''; },
+        alertJson: function(limit){ return st.alerts || '{"rows":[]}'; },
+        alertClear: function(){ post('alertClear'); },
+        tripJson: function(){ return st.trip || '{"rows":[]}'; },
+        tripClear: function(){ post('tripClear'); },
+        getTimers: function(){ return st.timers || '[]'; },
+        setTimers: function(j){ post('setTimers', j); },
+        getTimerNext: function(){ return st.timerNext || ''; },
+        getTimerLast: function(){ return st.timerLast || ''; },
+        exactAlarmOk: function(){ return true; },
+        askExactAlarm: function(){ },
+        timerTest: function(i){ post('timerTest', String(i)); },
+        setHbBit: function(b, bit){ post('setHbBit', String(b) + '|' + String(bit)); }
       };
     })();
     """
@@ -291,7 +314,12 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
               cb: String(cb || '')
             });
           } catch (e) {}
-        }
+        },
+        // 1.0.1760：安卓 BleBridge 的快捷方法，这里给出同签名实现，避免网页判断成"没有该能力"
+        linkInfo: function(){ return '{"ok":true,"platform":"ios","bonded":0}'; },
+        live: function(){ return '{}'; },
+        quickTry: function(){ },
+        uiLog: function(){ }
       };
     })();
     """
@@ -314,8 +342,25 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         openBlue: function(){ post('openBlue'); },
         pinWidget: function(k){ post('pinWidget', k); },
         pkeReport: function(s){ post('pkeReport', s); },
-        diagUpdate: function(s){ post('diag', s); }
+        diagUpdate: function(s){ post('diag', s); },
+        // 1.0.1760：对齐安卓 EngineUi，缺的入口给安全默认值（网页按"不支持"分支走，不再报 undefined）
+        skin: function(v){ post('skin', v); },
+        appVer: function(){ return window.__kcAppVer || '1.0.1760'; },
+        checkUpdate: function(){ post('checkUpdate'); },
+        safeLock: function(){ return false; },
+        hideNative: function(){ },
+        openNative: function(){ },
+        nativeWasOn: function(){ return 0; }
       };
+      // 生物识别桥：iOS 侧尚未接 Face ID，明确告诉网页不可用
+      if (!window.AndroidBio) {
+        window.AndroidBio = {
+          available: function(){ return false; },
+          verify: function(){
+            try { window.webkit.messageHandlers.kcUi.postMessage({ m:'bioVerify', a:'' }); } catch(e){}
+          }
+        };
+      }
       // 每 3 秒把链路握手状态报给原生，PKE 页日志里能看到到底有没有握手
       setInterval(function(){
         try{
@@ -491,6 +536,19 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
                                       preferredStyle: .alert)
             a.addAction(UIAlertAction(title: "知道了", style: .default, handler: nil))
             present(a, animated: true, completion: nil)
+        case "skin":
+            // iOS 不分皮肤，网页按默认皮肤渲染即可
+            break
+        case "checkUpdate":
+            // iOS 只能走 App Store 更新，这里给一句明确提示，不做静默下载
+            let a2 = UIAlertController(title: "更新",
+                                       message: "苹果版通过 App Store 更新，商店里显示「更新」时点一下就行。",
+                                       preferredStyle: .alert)
+            a2.addAction(UIAlertAction(title: "知道了", style: .default, handler: nil))
+            present(a2, animated: true, completion: nil)
+        case "bioVerify":
+            // 未接 Face ID，直接告诉网页验证没通过，别卡在等待
+            webView.evaluateJavaScript("window.__bioDone&&window.__bioDone(false,'ios')", completionHandler: nil)
         case "diag":
             KCBluetooth.shared.lastDiag = body["a"] as? String ?? ""
         case "pkeReport":
