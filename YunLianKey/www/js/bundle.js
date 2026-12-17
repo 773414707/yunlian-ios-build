@@ -1132,8 +1132,38 @@ function getDevMeta() {
   try { return wx.getStorageSync(KEY_DEVMETA) || null; } catch (e) { return null; }
 }
 
+/* 1.0.1771：通讯录/输入法带出来的号码常带空格、横杠、+86、全角数字（如 "138 8559 2314"），
+   后台按字面匹配账号，带这些字符就查不到人，报 SC0006 用户名错误。
+   统一在提交前只留数字，再去掉国家码 86。 */
+function normPhone(v) {
+  let s = String(v == null ? '' : v);
+  s = s.replace(/[０-９]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 65248); });
+  s = s.replace(/[^0-9]/g, '');
+  if (s.length === 13 && s.slice(0, 2) === '86') s = s.slice(2);
+  if (s.length === 14 && s.slice(0, 3) === '086') s = s.slice(3);
+  return s;
+}
+
+/* 1.0.1772：查一个手机号在后台开没开账号。
+   拿空密码去试探，不改任何东西：后台对已存在的号回 SC0007（密码错），
+   对不存在的号回 SC0006（用户名错误），正好能分辨。
+   网络不通时按"存在"处理，绝不因为网络抖就拦住用户。 */
+function probeUser(u) {
+  const nm = normPhone(u);
+  if (!nm) return Promise.resolve({ exists: false, code: 'EMPTY', msg: '号码是空的' });
+  return call(CONFIG.loginCode, { name: nm, paswd: '' }, { timeout: 10000 })
+    .then(function (r) {
+      const c = String((r && r.sysHead && r.sysHead.ret_code) || '');
+      if (c === '000000' || c === 'SC0007') return { exists: true, code: c, phone: nm };
+      if (c === 'SC0006') return { exists: false, code: c, phone: nm, msg: '这个手机号还没开通账号' };
+      return { exists: true, code: c || 'UNKNOWN', phone: nm };
+    })
+    .catch(function () { return { exists: true, code: 'NET', phone: nm }; });
+}
+
 function loginRaw(name, pwdToSend) {
-  return call(CONFIG.loginCode, { name: name, paswd: pwdToSend });
+  const nm = normPhone(name) || String(name == null ? '' : name).trim();
+  return call(CONFIG.loginCode, { name: nm, paswd: pwdToSend });
 }
 
 function login(name, paswd, remember) {
@@ -1779,6 +1809,15 @@ function fetchStatus(preferTid) {
     const prevS = (getStatus().data) || {};
     if (!s.range && prevS.range) s.range = prevS.range;
     if (prevS.rangeProbe) s.rangeProbe = prevS.rangeProbe;
+    /* 1.0.1777：这里每次都用新对象覆盖状态，把 203100 取回来的续航真值（rangeVal/rangeAt）
+       一起冲掉了 —— 界面只好退回去读旧的 s.range，于是就变成“只有退出重进才更新”。
+       现在把车机真值、车况、extra 一并带过来。 */
+    if (prevS.rangeVal) { s.rangeVal = prevS.rangeVal; s.rangeAt = prevS.rangeAt; }
+    if (prevS.extra) s.extra = prevS.extra;
+    if (prevS.extraLog) s.extraLog = prevS.extraLog;
+    if (prevS.airAt) s.airAt = prevS.airAt;
+    if (prevS.state) s.state = prevS.state;
+    if (prevS.keepMileage && !s.keepMileage) s.keepMileage = prevS.keepMileage;
     const meta = getDevMeta();
     if (meta && meta.aircond && (!(dev.lloc && dev.lloc.aircond))) {
       s.aircond = s.aircond || meta.aircond;
@@ -2133,7 +2172,11 @@ function fetchExtras(only) {
         if (r && r.body && typeof r.body === 'object') {
           extra = Object.assign({}, extra, r.body);
           st.extra = extra;
-          if (code === '203100') st.airAt = Date.now();   // 记下这条 aircond 的取样时间
+          if (code === '203100') { st.airAt = Date.now();
+            // 1.0.1765：记下续航(car mil_left)的取样时间，界面据此判断数据是否新鲜
+            var _ml = (r.body && r.body.mil_left) !== undefined ? r.body.mil_left : null;
+            if (_ml !== null && Number(_ml) > 0) { st.rangeVal = Math.round(Number(_ml)); st.rangeAt = Date.now(); }
+          }
           saveStatus(st);
           try {
             const t = JSON.stringify(r.body);
@@ -2181,6 +2224,15 @@ function refreshDevRaw(tid) {
     if (prev.state) s.state = prev.state;
     if (!s.range && prev.range) s.range = prev.range;
     if (prev.rangeProbe) s.rangeProbe = prev.rangeProbe;
+    /* 1.0.1778：这里同样用新对象整份覆盖状态。getCarState() 的最后一步就是调它，
+       而 203100 的续航真值（rangeVal/rangeAt）刚好在前一步刚写进去 —— 结果被这一下冲掉，
+       界面永远读不到新续航，只能读旧缓存，所以“退出重进也不行”。
+       现在把车机真值与 extra 一并带过来。 */
+    if (prev.rangeVal) { s.rangeVal = prev.rangeVal; s.rangeAt = prev.rangeAt; }
+    if (prev.extra) s.extra = prev.extra;
+    if (prev.extraLog) s.extraLog = prev.extraLog;
+    if (prev.airAt) s.airAt = prev.airAt;
+    if (prev.keepMileage && !s.keepMileage) s.keepMileage = prev.keepMileage;
     saveStatus(s);
     return s;
   }).catch(function (e) {
@@ -2207,7 +2259,12 @@ function getCarState() {
         const lc = liveCar();
         const need = ['range', 'locked', 'window', 'doorLF', 'doorRF', 'doorLB', 'doorRB'];
         const still = need.filter(function (k) { return lc[k] === undefined; });
-        if (!still.length) return null;
+        /* 1.0.1765：以前只要本地存过一次续航(lc.range 有值)，这里就认为“数据齐了”直接返回，
+           203100 从此再也不请求 —— 续航就永久停在第一次拿到的那个数上，跟仪表越差越远。
+           现在续航单独判新鲜度：超过 60 秒没重新取过，就照样去查一次车况。 */
+        const _rAt = Number(s.rangeAt || 0) || 0;
+        const rangeStale = !_rAt || (Date.now() - _rAt) > 60 * 1000;
+        if (!still.length && !rangeStale) return null;
         return sleep(1500).then(function () { return refreshDevRaw(tid); });
       })
       .then(function () { return fetchExtras(); })
@@ -2567,13 +2624,14 @@ function addAuth(opt) {
   const pwd = o.pwd ? String(o.pwd) : '';
   // 登录时密码按 SHA1 大写发送（见 login()），授权设的密码必须同一规则，否则对方登不上
   const pwdSend = pwd ? sha1(pwd).toUpperCase() : '';
+  const usrN = normPhone(o.usr) || (o.usr || '');
   const body = {
     tid: tid,
     term_id: tid,
     authmode: 'shareusr',
-    auth_usr: o.usr || '',
-    lname: o.usr || '',
-    auth_lname: o.name || o.usr || '',
+    auth_usr: usrN,
+    lname: usrN,
+    auth_lname: o.name || usrN,
     // 权限位：lock(1)+start(2)+bt(4)+gps(8) 全给
     grp: '15',
     auth_role: '15',
@@ -3399,6 +3457,8 @@ function haversine(a, b) {
 
 module.exports = {
   CONFIG,
+  normPhone,
+  probeUser,
   loadStorage,
   saveSession,
   accountList,
@@ -3422,6 +3482,22 @@ module.exports = {
   markWxBound,
   devList,
   mapDevice,
+  /* 1.0.1779：只做“催车机上报车况 + 重取列表”这一件事，自带超时。
+     首页单独一条车道调它，跟 getCarState 互不牵连 —— 门/锁/窗状态不会再因为
+     某一次请求卡住而永久停在旧值。 */
+  wakeCarState(tid) {
+    const t = tid || curTid();
+    if (!t) return Promise.resolve(null);
+    const wait = function (ms) {
+      return new Promise(function (res) { setTimeout(function () { res(null); }, ms); });
+    };
+    return Promise.race([
+      call('203180', { tid: t }, { timeout: 10000 }),
+      wait(12000)
+    ]).then(function (r) {
+      return wait(1200).then(function () { return refreshDevRaw(t); }).then(function () { return r; });
+    }).catch(function () { return null; });
+  },
   getDrivers(tid) {
     return call('20101106', { tid: tid || session.tid || '' });
   },

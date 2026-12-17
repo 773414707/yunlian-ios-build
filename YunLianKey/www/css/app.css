@@ -202,6 +202,13 @@ body.noscroll { overflow: hidden; position: fixed; top: 0; left: 0; width: 100%;
   opacity: 0; transition: opacity .25s ease; pointer-events: none;
 }
 .carstack .lig.on { opacity: 1; }
+/* 1.0.1761：启动亮灯 —— 发动机着车时前后灯带一点外发光，并轻微呼吸，像真的亮着 */
+.carstack .lig.eng { filter: drop-shadow(0 0 5px rgba(120,180,255,.95)) drop-shadow(0 0 14px rgba(40,110,255,.55)); }
+.carstack .lig.eng.on { animation: ligBreath 3.2s ease-in-out infinite; }
+/* 1.0.1764：前后灯拆两张图层，前灯冰蓝白、尾灯红光，光晕各算各的 */
+.carstack .lig.engr { filter: drop-shadow(0 0 5px rgba(255,120,90,.9)) drop-shadow(0 0 13px rgba(255,60,40,.5)); }
+.carstack .lig.engr.on { animation: ligBreath 3.2s ease-in-out infinite; }
+@keyframes ligBreath { 0%, 100% { opacity: 1; } 50% { opacity: .78; } }
 
 .ctags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .ctag {
@@ -2676,3 +2683,20 @@ body[data-t="night"] #hGrid .hm-card .hm-bt, body[data-t="blue"] #hGrid .hm-card
 /* 1.0.1721：快捷控制按真实状态标红（解锁/已锁/尾门开/已启动/有窗开） */
 /* 1.0.1725：按用户要求，只有图标变色，下面的文字保持原样（颜色、粗细都不动） */
 .quick.st img { filter: brightness(0) saturate(100%) invert(25%) sepia(96%) saturate(3600%) hue-rotate(350deg) brightness(93%) contrast(95%); }
+
+/* 1.0.1788：提醒记录 / 行程账本按天折叠（点日期展开，今天默认开） */
+.dy-g { margin-bottom: 2px; }
+.dy-h { display: flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; }
+.dy-h .dy-n { flex: none; }
+.dy-h .dy-c { font-size: 11.5px; color: #8a97a8; font-weight: 400; }
+.dy-h .dy-a { margin-left: auto; font-style: normal; font-size: 12px; color: #8a97a8; transition: transform .18s; }
+.dy-g.closed .dy-a { transform: rotate(-90deg); }
+.dy-g.closed .dy-b { display: none; }
+.dy-g.closed .dy-h { opacity: .92; }
+
+/* 1.0.1788：状态通知每项的重复间隔小标签 */
+.nt-row .t { display: flex; flex-direction: column; }
+.nt-rep { margin-top: 3px; font-size: 11.5px; color: #2f7cf6; font-weight: 400; }
+
+/* 1.0.1789：行程行里的“路线 ›”入口 */
+.trip-r .tk-go { margin-top: 6px; color: #2f7cf6; border-color: #d7e5ff; background: #f2f7ff; }

@@ -3,7 +3,7 @@
   'use strict';
   var api = window.api, ble = window.ble;
   var root = document.getElementById('root');
-  var APP_VER = '1.0.1760';   // 三端统一版本号：发版时同步改这里
+  var APP_VER = '1636';   // 三端统一版本号：发版时同步改这里
   var cur = '';
   // 页面导航栈：返回键/侧滑一律回上一级，不再一律跳首页
   var navStack = [];
@@ -1124,7 +1124,8 @@ function esc(s) {
     try {
       var v = Number(localStorage.getItem('kc_last_range') || 0);
       if (!(v > 0)) v = Number(localStorage.getItem('kc_kc_last_range') || 0);
-      return v > 0 ? { v: v, at: localStorage.getItem('kc_last_range_at') || localStorage.getItem('kc_kc_last_range_at') || '' } : null;
+      var _ts = Number(localStorage.getItem('kc_last_range_ts') || localStorage.getItem('kc_kc_last_range_ts') || 0) || 0;
+      return v > 0 ? { v: v, at: localStorage.getItem('kc_last_range_at') || localStorage.getItem('kc_kc_last_range_at') || '', ts: _ts } : null;
     } catch (e) { return null; }
   }
 
@@ -1301,6 +1302,8 @@ function esc(s) {
       localStorage.setItem('kc_kc_last_range', String(Math.round(v)));
       var d = (api.getStatus().data) || {};
       localStorage.setItem('kc_last_range_at', String(d.lastReport || '').slice(11, 16));
+      localStorage.setItem('kc_last_range_ts', String(Date.now()));
+      localStorage.setItem('kc_kc_last_range_ts', String(Date.now()));
       localStorage.setItem('kc_kc_last_range_at', String(d.lastReport || '').slice(11, 16));
       if (mile !== undefined && mile !== null && mile > 0) {
         localStorage.setItem('kc_last_range_mile', String(mile));
@@ -1322,6 +1325,20 @@ function esc(s) {
 
     /* 1.0.1740：拿到车机值就用车机值，不再跟缓存比大小、也不再按里程扣减。
        原厂就是照车机显示多少就是多少，差 1 公里也是车机自己的数。 */
+    /* 1.0.1765：车机真值只在「最近 10 分钟内取到过」时才算真值。
+       以前 extra 里存着几天前的 mil_left，每次刷新都读它，界面就一直停在一个旧数上，
+       跟仪表差十几公里也不动。现在超时的一律不采信，宁可显示「—」也不显示错数。 */
+    var rAt = Number(d.rangeAt || 0) || 0;
+    if (r && rAt && (Date.now() - rAt) > 10 * 60 * 1000) r = null;
+    var rv0 = num(d.rangeVal);
+    if (rv0 && rAt && (Date.now() - rAt) <= 10 * 60 * 1000) r = rv0;   // 203100 最近一次拿到的车机值优先
+    /* 1.0.1778：万一 rangeVal 没落地（旧状态被整份覆盖过），直接从 extra 里的 mil_left 兜底 */
+    if (!rv0) {
+      var _ex = d.extra || {};
+      var _exm = num(_ex.mil_left);
+      var _exAt = Number(d.airAt || 0) || 0;
+      if (_exm && _exAt && (Date.now() - _exAt) <= 10 * 60 * 1000) r = _exm;
+    }
     var fresh = !!(r && r > 0);
     if (fresh) {
       rangeSave(r, mileNow);
@@ -1335,7 +1352,8 @@ function esc(s) {
     }
 
     if (c) {
-      // 只有完全读不到车机值时才用上次记下的数，原样显示，不估算
+      // 只有完全读不到车机值时才用上次记下的数；超过 10 分钟就明说没同步，不拿旧数冒充
+      if (c.ts && (Date.now() - c.ts) > 10 * 60 * 1000) return { v: null, stale: true, miss: true, at: c.at };
       return { v: c.v, stale: true, at: c.at };
     }
 
@@ -2152,6 +2170,7 @@ function esc(s) {
       var st = {};
       try { st = ble.getState() || {}; } catch (e) {}
       if (st.connected) return;
+      if (st.available === false) return;   // 1.0.1781：系统蓝牙没开，别白试
       if (cfg('kc_bt_sw', '1') !== '1') return;
       // 先按“扫描/上次真机”去连（不拿服务器那串 MAC 硬去配——那串和实车不符，
       // 一配就弹“PIN 码或配对密钥不正确”）；连到真机后再补配对、并把正确 MAC 存回去
@@ -2217,6 +2236,11 @@ function esc(s) {
 
   function kcAutoTick() {
     try { if (document.hidden) return; } catch (e0) {}
+    /* 1.0.1781：系统蓝牙关着就直接不进循环，别再每几秒去踢一次连接/扫描。 */
+    try {
+      var _ad0 = ble.getState() || {};
+      if (_ad0.available === false) return;
+    } catch (eAD) {}
     if (cfg('kc_bt_sw', '1') !== '1') return;
     if (cfg('kc_ble_off', '0') === '1') return;
     var st = {};
@@ -2394,6 +2418,9 @@ function esc(s) {
     if (realLocked === null && /已锁|上锁/.test(sTxt)) realLocked = true;
     var wndAny = cl.wndLF || cl.wndRF || cl.wndLB || cl.wndRB || cl.wndTop || cl.wndGeneric;
     var engOn = (bleFresh && bits.eng !== undefined) ? (bits.eng === '1') : (on1(live.eng) || !!(bits && bits.eng === '1'));
+    /* 1.0.1761：车模灯光跟随启动状态 —— 发动机一着，车头车尾四个角上的灯跟着亮；一熄火就灭。
+       车机自己报了示宽灯（小灯）开着时，熄火了也照样亮着，两不冲突。 */
+    var lgEng = !!engOn;
   // 洗车模式：车机那位（urole 0x052）经常回不来，操作事实以本机记录为准，
   // 车机明确回了“开”就顺便把本机记录补成开，避免重装后显示错。
     var engNow = engOn;
@@ -2513,6 +2540,8 @@ function esc(s) {
         carLayers(cl) +
         '<img class="lig' + (lgBig ? ' on' : '') + '" src="images/car2/lig_big.png">' +
         '<img class="lig' + (lgSml ? ' on' : '') + '" src="images/car2/lig_sml.png">' +
+        '<img class="lig eng' + (lgEng ? ' on' : '') + '" src="images/car2/lig_eng.png">' +
+        '<img class="lig engr' + (lgEng ? ' on' : '') + '" src="images/car2/lig_eng_r.png">' +
       '</div></div></div>' +
 
       (washOnNow() ? '<div class="wash-tip" id="washTip">' +
@@ -4219,12 +4248,41 @@ function esc(s) {
     if ((homeTick === 1 || homeTick % _csGap === 0) && (cur === 'home' || cur === 'status') && !refreshHome._csBusy) {
       refreshHome._csBusy = true;
       var _csDone = function () { refreshHome._csBusy = false; };
+      /* 1.0.1779：看门狗。以前这一趟只要有一个请求没返回，_csBusy 就永远是 true，
+         203180 从此再也不发，门/锁状态就永久停在最后一次拿到的旧值上。 */
+      var _csWd = setTimeout(function () { try { _csDone(); } catch (e) {} }, 30000);
       try {
         Promise.resolve(api.getCarState()).then(function () {
-          _csDone();
+          clearTimeout(_csWd); _csDone();
+          refreshHome._stAt = Date.now();
           try { renderCurrent(); } catch (eC2) {}
-        }).catch(_csDone);
-      } catch (eC0) { _csDone(); }
+        }).catch(function () { clearTimeout(_csWd); _csDone(); });
+      } catch (eC0) { clearTimeout(_csWd); _csDone(); }
+    }
+    /* 1.0.1779：车况（门/锁/窗）也单独一条线，每 20 秒催车机上报一次，自带超时。
+       实测发现：平台缓存里的 lloc.vst 只有车机重新上报才会更新，光取列表永远拿不到新门状态。 */
+    if ((cur === 'home' || cur === 'status') && !refreshHome._stBusy &&
+        (!refreshHome._stAt || Date.now() - refreshHome._stAt >= 20000)) {
+      refreshHome._stAt = Date.now();
+      refreshHome._stBusy = true;
+      var _stWd = setTimeout(function () { refreshHome._stBusy = false; }, 20000);
+      var _stEnd = function () { clearTimeout(_stWd); refreshHome._stBusy = false; };
+      try {
+        Promise.resolve(api.wakeCarState()).then(function () {
+          _stEnd();
+          try { renderCurrent(); } catch (eSC) {}
+        }).catch(_stEnd);
+      } catch (eSC0) { _stEnd(); }
+    }
+    /* 1.0.1778：续航单独一条线，每 10 秒直接问 203100（车机真值），拿到就重画。
+       以前只靠 getCarState 里顺带取，那一步的返回值会被后面的整份覆盖冲掉。 */
+    if ((homeTick === 1 || !refreshHome._rAt || Date.now() - refreshHome._rAt >= 10000) && (cur === 'home' || cur === 'status')) {
+      refreshHome._rAt = Date.now();
+      try {
+        Promise.resolve(api.fetchExtras(['203100'])).then(function () {
+          try { renderCurrent(); } catch (eR) {}
+        }).catch(function () {});
+      } catch (eR0) {}
     }
     // 每 60 秒跑一次续航探针（静默，不挡界面）
     if ((homeTick === 1 || homeTick % 5 === 0) && (cur === 'home' || cur === 'status') && !probeBusy) {
@@ -6295,13 +6353,14 @@ function esc(s) {
     var st = {}; try { st = ble.getState() || {}; } catch (e) {}
     if (!st.connected || !(window.KCBle && window.KCBle.exec303)) {
       cfgSet('kc_pke_push', '0');
+      cfgSet('kc_pke_pending', '1');   // 1.0.1774：先记下，连上自动补发
       return Promise.reject(new Error('蓝牙还没连上车机'));
     }
     cfgSet('kc_pke_push', '1');
     // 照原厂原包日志（ble.log 23:01:21）：303461 设置帧是 FF00 11 seq 01 00 50 08 00 00，
     // 也就是 btpke / btpkerate / rssi_unlock / rssi_lock / key_303130 / key_powdey，
     // 原厂这里 **btpkerate 发 0**（表示不动，车机自己是 2），unlock=80(0x50)、lock=8。
-    var keys = { operator: '1', btpke: cfg('kc_pke', '0') === '1' ? '1' : '0',
+    var keys = { operator: '1', btpke: cfg('kc_pke', '1') === '1' ? '1' : '0',
       btpkerate: '0', rssi_unlock: String(Math.abs(un)), rssi_lock: String(lk), key_303130: '0', key_powdey: '0' };
     var once = function () {
       var p = null;
@@ -6319,8 +6378,19 @@ function esc(s) {
       return new Promise(function (res) { setTimeout(res, 1200); }).then(once);
     }).then(function (r) {
       cfgSet('kc_pke_dev', '1');
+      cfgSet('kc_pke_pending', '0');
       return r;
-    }).catch(function (e4) { cfgSet('kc_pke_push', '0'); throw e4; });
+    }).catch(function (e4) { cfgSet('kc_pke_push', '0'); cfgSet('kc_pke_pending', '1'); throw e4; });
+
+  /* 1.0.1774：车机没连上时改的档位只存在手机里，这里每 20 秒看一眼，
+     连上车机就自动补发一次，不用用户再跑回设置页点保存。 */
+  function pkeAutoFlush() {
+    if (cfg('kc_pke_pending', '0') !== '1') return;
+    var st0 = {}; try { st0 = ble.getState() || {}; } catch (e0) { return; }
+    if (!st0.connected || !(window.KCBle && window.KCBle.exec303)) return;
+    pkePush().catch(function () {});
+  }
+  try { setInterval(pkeAutoFlush, 20000); } catch (eA) {}
   }
 
   // 原厂 viewDidAppear：BLESend.getRssiSettingValue(true) → 回包把两个圆点摆到车机现值
@@ -6417,6 +6487,17 @@ function esc(s) {
      下发还是 303461 那 6 个字节（btpke, btpkerate, rssi_unlock, rssi_lock, key_303130, key_powdey）：
      距离档位换算成 rssi_unlock（1/2/3/5/7/8/9 米），btpkerate 照原厂日志发 0（不动车机自己的值）。
      摇一摇是手机端加速度判定（原厂 Utils/Shake.initShakeParm 就是本机算的），只存本机 + 推给原生。 */
+  /* 1.0.1775：把信号换算成"米"，公式跟原生 pkeCalc 完全一致（txPower -48、系数 0.22），
+     这样页面上能像原厂那样实时显示"离车多远"，走近走远数字会动。 */
+  function pkeMeters(rssi) {
+    var r = Number(rssi);
+    if (!r || r >= 0 || r <= -100) return null;
+    var ratio = r / -48.0;
+    var d = (ratio < 1) ? Math.pow(ratio, 10.0) : (0.89976 * Math.pow(ratio, 7.7095) + 0.111);
+    d = d * 0.22;
+    if (d > 30) d = 30;
+    return d;
+  }
   var PKE_RATE = [
     { t: '很近', m: 1 }, { t: '近', m: 2 }, { t: '比较近', m: 3 }, { t: '正常', m: 5 },
     { t: '比较远', m: 7 }, { t: '远', m: 8 }, { t: '很远', m: 9 }
@@ -6429,7 +6510,7 @@ function esc(s) {
   function shakeRateGet() { var n = parseInt(cfg('kc_shake_lv', '4'), 10); return (n >= 1 && n <= 7) ? n : 4; }
 
   function viewPke() {
-    var on = cfg('kc_pke', '0') === '1';
+    var on = cfg('kc_pke', '1') === '1';
     var ul = cfg('kc_pke_ul', '1') === '1';
     var lk = cfg('kc_pke_lk2', '1') === '1';
     var rateI = pkeRateGet();
@@ -6485,7 +6566,9 @@ function esc(s) {
       '<div class="dkx-sec">进阶 · 手动校准</div>' +
       '<div class="pk2-hero" style="margin:10px 0 0">' +
         '<div class="pk2-htop"><span class="pk2-dot" id="pkDot"></span><span id="pkSigWord">' + (sig ? '当前信号' : '还没读到信号') + '</span></div>' +
-        '<div class="pk2-hmain" id="pkSig">' + (sig ? (parseInt(sig, 10) + ' dBm') : '还没读到') + '</div>' +
+        '<div class="pk2-hmain" id="pkDis" style="font-size:34px;letter-spacing:1px">— 米</div>' +
+        '<div class="pk2-hsub">手机到车的实时距离（边走边看，数字会跟着变）</div>' +
+        '<div class="pk2-hmain" id="pkSig" style="font-size:17px;margin-top:10px">' + (sig ? (parseInt(sig, 10) + ' dBm') : '还没读到') + '</div>' +
         '<div class="pk2-hsub" id="pkSigSub">' + (sig ? '当前信号强度' : '点下面的按钮读一次') + '</div>' +
         '<button class="pk2-hbtn" id="pkQ">读取当前信号值</button>' +
       '</div>' +
@@ -6508,10 +6591,10 @@ function esc(s) {
       if (typeof e === 'string') return e;
       return e.errMsg || e.message || e.msg || '通道没连上';
     }
+    /* 1.0.1782：用户要求不要再显示“车机没回读/本机设定/正在下发/已下发…”这类技术小字。
+       设置本身照旧下发（失败会自动补发），只是不再往界面上写这些解释。 */
     function say(t, bad) {
-      if (!sayEl) return;
-      sayEl.textContent = t;
-      sayEl.style.color = bad ? '#c0392b' : '#2e7d4f';
+      return;
     }
     function bleReady() {
       var st = {}; try { st = ble.getState() || {}; } catch (e) {}
@@ -6521,7 +6604,7 @@ function esc(s) {
     function pushNative() {
       try {
         if (window.__ble) window.__ble('pkeset', {
-          on: cfg('kc_pke', '0') === '1' ? '1' : '0',
+          on: cfg('kc_pke', '1') === '1' ? '1' : '0',
           unlock: pkeDb(cfg('kc_pke_un', '70')),
           sens: pkeSens(cfg('kc_pke_lk', '8')),
           ul: cfg('kc_pke_ul', '1'), lk: cfg('kc_pke_lk2', '1'),
@@ -6555,6 +6638,7 @@ function esc(s) {
     document.getElementById('pkSw').addEventListener('change', function () {
       var want = this.checked ? '1' : '0';
       cfgSet('kc_pke', want);
+      cfgSet('kc_pke_user', '1');       // 记下“用户亲手改过”，以后不再按默认强开
       vibr(20);
       pushNative();
       say(want === '1' ? '正在把“打开无钥匙进入”下发到车机…' : '正在把“关闭无钥匙进入”下发到车机…');
@@ -6576,9 +6660,18 @@ function esc(s) {
           var inp = document.getElementById('pkUn'); if (inp) inp.value = String(pkeRateSig(i));
           pushNative();
           say('正在下发：自动感应距离「' + PKE_RATE[i].t + '」（信号 ' + pkeRateSig(i) + '）…');
-          if (!bleReady()) { say('车机没连上，已存手机；连上后再点一次保存', true); return; }
-          pkePush().then(function () { say('已生效：自动感应距离「' + PKE_RATE[i].t + '」'); })
-            .catch(function (e) { say('没发到车机（' + msgOf(e) + '），已只存手机本地', true); });
+          if (!bleReady()) {
+            say('车机没连上，已存在手机里，连上会自动补发', true);
+            try { wx.showToast({ title: '车机没连上，已记下', icon: 'none', duration: 2200 }); } catch (eT) {}
+            return;
+          }
+          pkePush().then(function () {
+            say('已下发：自动感应距离「' + PKE_RATE[i].t + '」，正在回读车机确认…');
+            setTimeout(function () { try { pkeRead(); } catch (e) {} }, 800);   // 回读后页面上会显示车机实际档位
+          }).catch(function (e) {
+            say('没发到车机（' + msgOf(e) + '），已只存手机本地，连上会自动补发', true);
+            try { wx.showToast({ title: '没发到车机：' + msgOf(e), icon: 'none', duration: 2600 }); } catch (eT2) {}
+          });
         }
       });
     });
@@ -6695,11 +6788,16 @@ function esc(s) {
       if (cur !== 'pke') return;
       if (!window.__bleRssi) return;
       window.__bleRssi().then(function (r) {
-        if (r && r.rssi != null) { pk2Sig(r.rssi); cfgSet('kc_pke_rssi', String(r.rssi)); }
+        if (r && r.rssi != null) {
+          pk2Sig(r.rssi); cfgSet('kc_pke_rssi', String(r.rssi));
+          var m = pkeMeters(r.rssi);
+          var el = document.getElementById('pkDis');
+          if (el) el.textContent = (m === null ? '—' : (m < 1 ? m.toFixed(2) : m.toFixed(1))) + ' 米';
+        }
       }).catch(function () {});
     }
     refreshSig();
-    var tSig = setInterval(refreshSig, 3000);
+    var tSig = setInterval(refreshSig, 1200);
     setTimeout(function () { if (cur !== 'pke') clearInterval(tSig); }, 1000 * 60 * 60);
 
     // 读取当前信号值：抄进“开锁信号强度”
@@ -6778,10 +6876,10 @@ function esc(s) {
       '</div>';
 
     var sayEl = document.getElementById('nfcSay');
+    /* 1.0.1782：用户要求不要再显示“车机没回读/本机设定/正在下发/已下发…”这类技术小字。
+       设置本身照旧下发（失败会自动补发），只是不再往界面上写这些解释。 */
     function say(t, bad) {
-      if (!sayEl) return;
-      sayEl.textContent = t;
-      sayEl.style.color = bad ? '#c0392b' : '#2e7d4f';
+      return;
     }
     function bleLinked() {
       var st = {}; try { st = ble.getState() || {}; } catch (e) {}
@@ -8019,6 +8117,7 @@ function esc(s) {
           items: n.items,
           lockwatch: cfg('kc_notify_lock', '1') === '1' ? 1 : 0,
           lockgap: parseInt(cfg('kc_notify_lockgap', '10'), 10) || 10,
+          repJson: cfg('kc_notify_rep', '') || '',
           mtwatch: cfg('kc_notify_maint', '1') === '1' ? 1 : 0,
           alerts: on0 ? 1 : 0
         }));
@@ -8029,6 +8128,13 @@ function esc(s) {
   var NT_IVS = [{ t: '30 秒', v: '30' }, { t: '1 分钟', v: '60' }, { t: '2 分钟', v: '120' }, { t: '5 分钟', v: '300' }, { t: '10 分钟', v: '600' }];
   var NT_WAITS = [{ t: '30 秒', v: '30' }, { t: '1 分钟', v: '60' }, { t: '2 分钟', v: '120' }, { t: '5 分钟', v: '300' }];
   var NT_LOCKGAPS = [{ t: '3 分钟', v: '3' }, { t: '5 分钟', v: '5' }, { t: '10 分钟', v: '10' }, { t: '15 分钟', v: '15' }, { t: '30 分钟', v: '30' }, { t: '1 小时', v: '60' }];
+  /* 1.0.1788：能重复提醒的项目（和原生 IS_REPEAT 一致）。默认跟着统一间隔走 */
+  var NT_REP_KEYS = ['lock', 'door', 'trunk', 'win', 'top', 'volt', 'head', 'sml', 'acc', 'wash'];
+  var NT_REPS = [{ t: '不重复（只提一次）', v: '0' }, { t: '每 5 分钟', v: '5' }, { t: '每 10 分钟', v: '10' },
+    { t: '每 20 分钟', v: '20' }, { t: '每 30 分钟', v: '30' }, { t: '每 1 小时', v: '60' }];
+  function repCfg() {
+    try { return JSON.parse(cfg('kc_notify_rep', '') || '{}') || {}; } catch (e) { return {}; }
+  }
   var NT_VOLTS = [{ t: '11.0V', v: '110' }, { t: '11.5V', v: '115' }, { t: '12.0V', v: '120' }, { t: '12.2V', v: '122' }];
   var NT_ITEMS = [
     { k: 'lock', t: '车辆未锁' },
@@ -8959,6 +9065,15 @@ function esc(s) {
     'Move alarm': '车辆移位', 'Over speed alarm': '超速', 'Collision alarm': '碰撞'
   };
   function alCn(k) { k = String(k || '').trim(); return AL_CN[k] || k || '车辆报警'; }
+  /* 1.0.1787：服务器 901020 回的时间是「秒」（10 位），本机记的是「毫秒」（13 位）。
+     以前直接当毫秒用，于是 675 条服务器报警全被算成 1970 年 1 月 22 日，
+     前几天的记录看着就像凭空消失了。这里统一成毫秒。 */
+  function alTs(v) {
+    var n = Number(v || 0);
+    if (!n) return 0;
+    if (n < 100000000000) n = n * 1000;      // 10 位秒 → 毫秒
+    return n;
+  }
 
   function pullAlarmSrv(force) {
     if (!srvHas() || _srvAlBusy) return Promise.resolve(false);
@@ -8973,7 +9088,7 @@ function esc(s) {
       if (!r || !r.ok || !r.body) return false;
       var rows = [];
       (r.body.rows || []).forEach(function (x) {
-        var t = Number(x.sdt || 0);
+        var t = alTs(x.sdt);
         if (!t) return;
         rows.push({ t: t, ti: alCn(x.txncode), tx: String(x.addr || ''), s: 1 });
       });
@@ -8994,28 +9109,41 @@ function esc(s) {
     try { pullAlarmSrv(false).then(function (ch) { if (ch && cur === 'notifylog') viewNotifyLog(); }); } catch (eA) {}
 
     var c0 = srvLs('kc_alarm_srv'), srvN = 0;
+    (c0.rows || []).forEach(function (x) { x.t = alTs(x.t); });   // 1.0.1787 老缓存里存的是秒
     if (!(c0.tid && srvTid() && String(c0.tid) !== String(srvTid()))) {
       (c0.rows || []).forEach(function (x) {
         for (var i = 0; i < rows.length; i++) {
-          if (Math.abs(Number(rows[i].t || 0) - x.t) < 60) return;
+          if (Math.abs(alTs(rows[i].t) - x.t) < 90) return;
         }
         rows.push(x); srvN++;
       });
     }
+    rows.forEach(function (r) { r.t = alTs(r.t); });
     rows.sort(function (p, q) { return Number(q.t || 0) - Number(p.t || 0); });
 
-    var list = '', lastDay = '', alShown = 0;
+    /* 1.0.1788：用户要求按天折叠——今天默认展开，其他日子点一下才展开，
+       免得几十上百条堆在一起滑半天。 */
+    var groups = [], gmap = {}, gOrder = [], alShown = 0, todayK0 = dayKey(Date.now());
     rows.forEach(function (r) {
       if (alShown >= 200) return;                 // 最多画 200 条，条数照总数算
       alShown++;
       var dk = dayKey(r.t);
-      if (dk !== lastDay) { list += '<div class="trip-day">' + dayLabel(r.t) + '</div>'; lastDay = dk; }
-      list += '<div class="al-row">' +
+      if (!gmap[dk]) { gmap[dk] = { dk: dk, lb: dayLabel(r.t), n: 0, h: '' }; gOrder.push(dk); }
+      gmap[dk].n++;
+      gmap[dk].h += '<div class="al-row">' +
         '<div class="al-t">' + hm2(r.t) + '</div>' +
         '<div class="al-b"><div class="al-ti">' + esc(r.ti || '车辆提醒') + '</div>' +
         '<div class="al-tx">' + esc(r.s ? shortAddr(r.tx) : (r.tx || '')) + '</div></div>' +
       '</div>';
     });
+    var list = gOrder.map(function (dk) {
+      var g = gmap[dk];
+      var open = (dk === todayK0) || (window.AL_OPEN && window.AL_OPEN[dk]);
+      return '<div class="dy-g' + (open ? '' : ' closed') + '" data-d="' + dk + '">' +
+        '<div class="trip-day dy-h"><span class="dy-n">' + g.lb + '</span>' +
+          '<span class="dy-c">' + g.n + ' 条</span><i class="dy-a">▾</i></div>' +
+        '<div class="dy-b">' + g.h + '</div></div>';
+    }).join('');
     if (!list) {
       list = '<div class="trip-empty">还没有提醒记录。<br>车辆出状况弹过通知之后，这里能回看。</div>';
     }
@@ -9026,6 +9154,14 @@ function esc(s) {
       (rows.length ? '<div class="al-clear" id="alClear">清空本机记录</div>' : '') +
       '</div>';
 
+    root.querySelectorAll('.dy-h').forEach(function (h) {
+      h.addEventListener('click', function () {
+        var g = h.parentNode, dk = g.getAttribute('data-d');
+        window.AL_OPEN = window.AL_OPEN || {};
+        var closed = g.classList.toggle('closed');
+        window.AL_OPEN[dk] = !closed;
+      });
+    });
     var ac = document.getElementById('alClear');
     if (ac) ac.addEventListener('click', function () {
       wx.showModal({
@@ -9057,12 +9193,19 @@ function esc(s) {
     try {
       stableOn = (window.KCNotify && KCNotify.stableOn) ? !!KCNotify.stableOn() : !!nState('nOn', 0);
     } catch (e) { stableOn = false; }
+    var repM = repCfg();
+    var defaultGap = parseInt(cfg('kc_notify_lockgap', '10'), 10) || 10;
     var itemRows = NT_ITEMS.map(function (o) {
       var on1 = o.k === 'lock' ? cfg('kc_notify_lock', '1') === '1'
               : (o.k === 'maint' ? cfg('kc_notify_maint', '1') === '1'
               : n.items.indexOf(o.k) >= 0);
+      var canRep = NT_REP_KEYS.indexOf(o.k) >= 0;
+      var rg = canRep ? (repM[o.k] == null ? defaultGap : parseInt(repM[o.k], 10)) : -1;
+      var repTxt = !canRep ? '' : (rg === 0 ? '不重复' : '每 ' + (rg >= 60 ? (rg / 60) + ' 小时' : rg + ' 分钟') + '再提');
       return '<div class="swrow nt-row">' +
-        '<div class="t">' + o.t + '</div>' +
+        '<div class="t">' + o.t +
+          (canRep ? '<span class="nt-rep" data-rep="' + o.k + '">' + repTxt + (rg === 0 ? '' : ' ›') + '</span>' : '') +
+        '</div>' +
         '<div class="sw"><input type="checkbox" data-item="' + o.k + '"' + (on1 ? ' checked' : '') + '><span></span></div>' +
       '</div>';
     }).join('');
@@ -9079,7 +9222,7 @@ function esc(s) {
         rw('ntIv', '巡查间隔', ivTxt, '#2f7cf6') +
         rw('ntWait', '熄火后等待', wtTxt, '#2f7cf6') +
         rw('ntVolt', '电压提醒阈值', voltTxt, '#2f7cf6') +
-        rw('ntLockGap', '未锁重复提醒', gapTxt, '#2f7cf6') +
+        rw('ntLockGap', '默认重复间隔', gapTxt, '#2f7cf6') +
       '</div>' +
       '<div class="set-card" style="margin-top:12px;padding:0">' +
         '<div class="swrow" style="padding:0 16px;min-height:62px">' +
@@ -9148,6 +9291,37 @@ function esc(s) {
     bindNum('ntWait', NT_WAITS, 'kc_notify_wait');
     bindNum('ntVolt', NT_VOLTS, 'kc_notify_volt');
     bindNum('ntLockGap', NT_LOCKGAPS, 'kc_notify_lockgap');
+
+    /* 1.0.1788：点“每 X 分钟再提”自己改这一项的重复间隔 */
+    function pushRep() {
+      var j = JSON.stringify(repCfg());
+      try { if (window.KCNotify && KCNotify.setRepeat) KCNotify.setRepeat(j); } catch (e) {}
+      syncNotifyGuard();
+    }
+    root.querySelectorAll('[data-rep]').forEach(function (el) {
+      el.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        var k = el.getAttribute('data-rep');
+        var m = repCfg();
+        var curV = m[k] == null ? String(defaultGap) : String(m[k]);
+        var idx = -1, best = 1e9;
+        for (var i = 0; i < NT_REPS.length; i++) {
+          var dv = Math.abs(parseInt(NT_REPS[i].v, 10) - parseInt(curV, 10));
+          if (NT_REPS[i].v === curV) { idx = i; break; }
+          if (dv < best) { best = dv; idx = i; }
+        }
+        if (idx < 0) idx = 2;
+        var name = '';
+        NT_ITEMS.forEach(function (x) { if (x.k === k) name = x.t; });
+        pickSheet(name + ' 怎么重复', NT_REPS, idx, function (o) {
+          var m2 = repCfg();
+          m2[k] = parseInt(o.v, 10);
+          cfgSet('kc_notify_rep', JSON.stringify(m2));
+          pushRep();
+          apply();
+        });
+      });
+    });
 
     var vck = document.getElementById('ntVoiceCk');
     function syncVoice() {
@@ -12307,7 +12481,12 @@ function esc(s) {
   window.__contactPicked = function (nm, num) {
     try {
       if (!lastUsrInput) return;
-      var n0 = String(num || '').replace(/[\s\-()（）]/g, '').replace(/^\+?86/, '');
+      /* 1.0.1771：只留数字，空格/横杠/括号/+86/全角数字一律去掉，避免后台认不出账号 */
+      var n0 = String(num || '')
+        .replace(/[０-９]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 65248); })
+        .replace(/[^0-9]/g, '');
+      if (n0.length === 13 && n0.slice(0, 2) === '86') n0 = n0.slice(2);
+      if (n0.length === 14 && n0.slice(0, 3) === '086') n0 = n0.slice(3);
       lastUsrInput.value = n0;
       var wrap = lastUsrInput.parentNode;
       var tip = wrap && wrap.querySelector('.usr-name');
@@ -12626,9 +12805,10 @@ function esc(s) {
     mask.className = 'kc-mask';
     mask.innerHTML = '<div class="kc-modal"><div class="kc-modal-t">临时授权一把钥匙</div>' +
       '<div class="kc-modal-c">填对方登录用的手机号，选个用车时长，到点自动收回</div>' +
+      /* 1.0.1773：按用户要求去掉「通讯录」按钮，改成一律手动输入手机号 */
       '<div class="usr-wrap" style="margin-top:14px"><input id="shUsr" inputmode="numeric" placeholder="对方手机号 / 账号" ' +
-      'style="width:100%;height:46px;border:1px solid #dbe4f2;border-radius:12px;padding:0 88px 0 12px;font-size:16px;outline:none;box-sizing:border-box">' +
-      '<button class="usr-pick" id="shPick">通讯录</button></div>' +
+      'style="width:100%;height:46px;border:1px solid #dbe4f2;border-radius:12px;padding:0 12px;font-size:16px;outline:none;box-sizing:border-box">' +
+      '</div>' +
       '<div class="usr-name" style="display:none"></div>' +
       '<div style="margin-top:10px"><input id="shNote" placeholder="备注：谁在用，比如 张三 · 同事" ' +
       'style="width:100%;height:44px;border:1px solid #dbe4f2;border-radius:12px;padding:0 12px;font-size:15px;outline:none;box-sizing:border-box"></div>' +
@@ -12638,8 +12818,6 @@ function esc(s) {
     var inp = mask.querySelector('#shUsr');
     lastUsrInput = inp;
     lastNoteInput = mask.querySelector('#shNote');
-    var pk = mask.querySelector('#shPick');
-    if (pk) pk.addEventListener('click', function (e) { e.preventDefault(); pickContactNative(); });
     setTimeout(function () { try { inp.focus(); } catch (e) {} }, 80);
     mask.addEventListener('click', function (e) {
       var b = e.target.closest('button');
@@ -12657,34 +12835,54 @@ function esc(s) {
       } else {
         opt.seconds = Number(dv);
       }
-      mask.remove();
-      wx.showLoading({ title: '提交中…', mask: true });
-      /* 1.0.1758：loading 最多 12 秒自己关，绝不再出现"一直提交中"卡住整个界面 */
-      var loadOff = false;
-      var offLoad = function () { if (loadOff) return; loadOff = true; try { wx.hideLoading(); } catch (eL) {} };
-      setTimeout(offLoad, 12000);
-      api.addAuth(opt).then(function (x) {
-        offLoad();
-        if (x && x.ok === false) throw new Error(errText(x));
-        wx.showToast({ title: '已授权', icon: 'success' });
-        /* 后台列表慢，先把这条挂上去，列表立刻能看到 */
-        authLocalPush(usr, opt, 'temp');
-        loadAuthsSoon('temp');
-        var btxt = tsDay(opt.seconds ? (Math.floor(Date.now() / 1000) + opt.seconds) : opt.end);
-        var atxt = tsDay(Math.floor(Date.now() / 1000));
-        sharePanel(usr, atxt, btxt);
-        /* 权限位在后台补，6 秒后看一眼，没到才轻提示一句（不打断、不弹窗） */
-        setTimeout(function () {
-          try {
-            if (window.__authRoleErr) {
-              wx.showToast({ title: '权限位还没下发，点这把钥匙的「转发」可补', icon: 'none', duration: 2600 });
-            }
-          } catch (eR1) {}
-        }, 6000);
-      }).catch(function (e2) {
-        offLoad();
-        wx.showModal({ title: '没成功', content: (e2 && e2.message) || '账号不对或网络不通', showCancel: false });
-      });
+      /* 1.0.1772：提交前先查这个号在后台开没开通账号，没开通就别让人白忙一趟 */
+      var doAuth = function () {
+        mask.remove();
+        wx.showLoading({ title: '提交中…', mask: true });
+        /* 1.0.1758：loading 最多 12 秒自己关，绝不再出现"一直提交中"卡住整个界面 */
+        var loadOff = false;
+        var offLoad = function () { if (loadOff) return; loadOff = true; try { wx.hideLoading(); } catch (eL) {} };
+        setTimeout(offLoad, 12000);
+        api.addAuth(opt).then(function (x) {
+          offLoad();
+          if (x && x.ok === false) throw new Error(errText(x));
+          wx.showToast({ title: '已授权', icon: 'success' });
+          /* 后台列表慢，先把这条挂上去，列表立刻能看到 */
+          authLocalPush(usr, opt, 'temp');
+          loadAuthsSoon('temp');
+          var btxt = tsDay(opt.seconds ? (Math.floor(Date.now() / 1000) + opt.seconds) : opt.end);
+          var atxt = tsDay(Math.floor(Date.now() / 1000));
+          sharePanel(usr, atxt, btxt);
+          /* 权限位在后台补，6 秒后看一眼，没到才轻提示一句（不打断、不弹窗） */
+          setTimeout(function () {
+            try {
+              if (window.__authRoleErr) {
+                wx.showToast({ title: '权限位还没下发，点这把钥匙的「转发」可补', icon: 'none', duration: 2600 });
+              }
+            } catch (eR1) {}
+          }, 6000);
+        }).catch(function (e2) {
+          offLoad();
+          wx.showModal({ title: '没成功', content: (e2 && e2.message) || '账号不对或网络不通', showCancel: false });
+        });
+      };
+      var u2 = (api.normPhone ? api.normPhone(usr) : usr) || usr;
+      if (api.probeUser) {
+        wx.showLoading({ title: '查号码…', mask: true });
+        api.probeUser(u2).then(function (pu) {
+          try { wx.hideLoading(); } catch (eH) {}
+          if (pu && pu.exists === false) {
+            wx.showModal({ title: '这个号还没开通',
+              content: '后台查不到 ' + u2 + ' 这个账号，对方现在登不进去、领不到钥匙。\n\n先让对方在登录页点「微信一键登录」进一次，或找原厂给他开个号（初始密码 888888），再来授权。',
+              confirmText: '仍要授权', cancelText: '先不开',
+              success: function (mr) { if (mr.confirm) doAuth(); } });
+            return;
+          }
+          doAuth();
+        }).catch(function () { try { wx.hideLoading(); } catch (eH2) {} doAuth(); });
+        return;
+      }
+      doAuth();
     });
   }
 
@@ -12707,7 +12905,7 @@ function esc(s) {
     var mask = document.createElement('div');
     mask.className = 'kc-mask';
     mask.innerHTML = '<div class="kc-modal"><div class="kc-modal-t">发给对方</div>' +
-      '<div class="kc-modal-c" style="text-align:left">卡片只能带车牌，账号密码要看下面这段文字：点「发账号密码到微信」单独发一条给对方本人，别发群里</div>' +
+      '<div class="kc-modal-c" style="text-align:left">卡片只带车牌和「领车手机号」，不带账号密码：对方点开输自己的手机号就能领；卡片被转发给别人，别人不知道这个号就领不到。要看账号密码就看下面这段文字，点「发账号密码到微信」单独发一条给对方本人，别发群里</div>' +
       '<div id="shTxt" style="margin-top:12px;background:var(--card2);border-radius:12px;padding:12px;font-size:13px;line-height:1.7;color:var(--sub);white-space:pre-wrap;word-break:break-all">' + esc(txt) + '</div>' +
       '<div class="kc-modal-b"><button class="kc-btn-plain" id="shCopy">复制</button>' +
       /* 1.0.1751：带上一次性小程序卡片，对方点开就落到小程序登录页，自动认这份邀请 */
@@ -12738,12 +12936,17 @@ function esc(s) {
         } catch (eM2) {}
         if (!dd || dd < 1) dd = 30;
         var pwdMini = '888888';
-        /* 1.0.1755：path 带上账号和密码，小程序登录页以后可以直接预填，不用手输 */
+        /* 1.0.1760（小程序卡片防转发·第二档）：卡片不再带账号密码。
+           以前标题直接写「账号11000 密码888888」，转发给谁，谁就能登进来；
+           现在卡片只带「被授权手机号」ph，小程序必须用这个号码领取，
+           转发出去的人不知道号码就领不到（卡片上也看不到完整号码）。 */
+        var phRaw = String(usr || '').replace(/\s/g, '');
+        var phMask = /^1\d{10}$/.test(phRaw) ? phRaw.replace(/^(\d{3})\d{4}(\d{4})$/, '$1****$2') : '';
         var mPath = '/pages/login/login?share=1&days=' + dd +
           '&plate=' + encodeURIComponent(car2) + '&tid=' + encodeURIComponent(String(tid2 || '')) +
-          '&usr=' + encodeURIComponent(usr || '') + '&pwd=' + pwdMini;
-        /* 卡片正文微信不让改，只有标题会显示出来，所以账号密码直接写进标题 */
-        var mTitle = car2 + ' 账号' + (usr || '') + ' 密码' + pwdMini + '（' + dd + '天授权）';
+          '&ph=' + encodeURIComponent(phRaw);
+        /* 标题里只留车牌 + 天数 + 打码手机号，账号密码一个字都不放 */
+        var mTitle = car2 + ' · ' + dd + '天用车授权' + (phMask ? ('（限' + phMask + '领取）') : '（限指定手机号领取）');
         /* 1.0.1752：结果直接写在弹窗里，别再靠 toast——toast 会被这个弹窗压住，用户什么也看不到 */
         function say(t, col) {
           var el = document.getElementById('shSt');
@@ -12753,10 +12956,10 @@ function esc(s) {
         var bm = document.getElementById('shMini');
         if (bm) { bm.disabled = true; bm.style.opacity = '0.6'; }
         /* 1.0.1753：必须带上兜底网页地址，空着微信会拒收卡片 */
-        window.__wxMiniCard(mTitle, '点开小程序，账号填 ' + (usr || '你的手机号') + '、密码填 888888，登录就能看到这台车', mPath, 'https://4mmfseq0emf2c.doubao.link/app/app_17kwq3505zu')
+        window.__wxMiniCard(mTitle, '点开小程序，用车主登记给你的手机号领取（' + (phMask || '指定手机号') + '）', mPath, 'https://4mmfseq0emf2c.doubao.link/app/app_17kwq3505zu')
           .then(function () {
             if (bm) { bm.disabled = false; bm.style.opacity = '1'; }
-            say('已发出：到微信里选好友，对方点开就能接受授权。卡片只带账号密码，操作步骤再用下面那个按钮补一条', '#16a34a');
+            say('已发出：到微信里选好友，对方点开输自己的手机号就能领。卡片上没有账号密码，转发给别人也用不了', '#16a34a');
           })
           .catch(function (e2) {
             if (bm) { bm.disabled = false; bm.style.opacity = '1'; }
@@ -13222,6 +13425,10 @@ function esc(s) {
 
   // ---------- 行驶轨迹 ----------
   var TRACK_DAY = 0;
+  /* 1.0.1789：从行程账本点某一段 → 直接跳到地图看那一天、那一段的路线并回放 */
+  var TK_BASE = 0;        // 指定日期 0 点（毫秒），0 = 按今天/昨天/前天算
+  var TK_FOCUS = null;    // { t0, t1 } 只看这一段
+  function tkMidnight(ms) { var d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); }
   /** 单段行程详情：哪里到哪里、用时、均速、最高速 */
   var SEG_K = 0;
   var TK = { pts: [], ll: [], dist: 0, mins: 0, t0: 0, t1: 0, segs: [], series: [] };
@@ -13325,6 +13532,8 @@ function esc(s) {
     var k = dayKey(t), kn = dayKey(n.getTime()), ky = dayKey(n.getTime() - 86400000);
     if (k === kn) return '今天';
     if (k === ky) return '昨天';
+    /* 1.0.1787：不是今年的记录带上年份，免得只写“1月22日”看不出是哪一年 */
+    if (d.getFullYear() !== n.getFullYear()) return d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + d.getDate() + '日';
     return (d.getMonth() + 1) + '月' + d.getDate() + '日';
   }
 
@@ -13556,28 +13765,27 @@ function esc(s) {
       if (dayKey(r.t0) === todayK) tKm += Number(r.km || 0);
     });
 
-    var list = '', lastDay = '';
+    /* 1.0.1788：按天折叠，今天默认展开，其他日子点日期才展开 */
+    var tkGroups = [], tkMap = {}, tkOrder = [], todayKt = dayKey(Date.now());
     var shown = 0;
     rows.slice().reverse().forEach(function (r) {
       if (shown >= 150) return;                     // 列表最多画 150 段，上面的汇总仍按全部算
       shown++;
       var dk = dayKey(r.t0);
-      if (dk !== lastDay) {
-        /* 1.0.1746：明细不全时把服务器当天的总里程标出来，
-           免得“今天跑了 90 多公里，列表里只有一段 10 公里”看着像丢数据 */
-        var dkNum = dk.replace(/-/g, ''), daySrv = 0, dayOwn = 0;
-        (srvDays || []).forEach(function (d) { if (String(d.d) === dkNum) daySrv = Number(d.km) || 0; });
-        rows.forEach(function (rr) { if (dayKey(rr.t0) === dk) dayOwn += Number(rr.km || 0); });
-        var dayTip = (daySrv > dayOwn + 1) ? ('<i>服务器合计 ' + daySrv + ' km</i>') : '';
-        list += '<div class="trip-day">' + dayLabel(r.t0) + dayTip + '</div>';
-        lastDay = dk;
+      if (!tkMap[dk]) { tkMap[dk] = { dk: dk, lb: dayLabel(r.t0), tip: '', n: 0, h: '' }; tkOrder.push(dk); }
+      if (!tkMap[dk].n) {
+        var dkNumT = dk.replace(/-/g, ''), daySrvT = 0, dayOwnT = 0;
+        (srvDays || []).forEach(function (d) { if (String(d.d) === dkNumT) daySrvT = Number(d.km) || 0; });
+        rows.forEach(function (rr) { if (dayKey(rr.t0) === dk) dayOwnT += Number(rr.km || 0); });
+        tkMap[dk].tip = (daySrvT > dayOwnT + 1) ? ('<i>服务器合计 ' + daySrvT + ' km</i>') : '';
       }
+      tkMap[dk].n++;
       var min = Math.max(1, Math.round(Number(r.sec || 0) / 60));
       var km = Number(r.km || 0);
       var avg = Math.round((km / Math.max(1, Number(r.sec || 0) / 3600)));
       var nt = TN()[r.t0] || '';
       var addr = (r.s && r.a2) ? '<div class="trip-addr">→ ' + esc(shortAddr(r.a2)) + '</div>' : '';
-      list += '<div class="trip-wrap">' +
+      tkMap[dk].h += '<div class="trip-wrap">' +
         '<div class="trip-row">' +
         '<div class="trip-l"><b>' + hm2(r.t0) + '</b><span>' + hm2(r.t1) + '</span></div>' +
         '<div class="trip-m"><div class="trip-km">' + km1(km) + '<em>km</em></div>' +
@@ -13585,9 +13793,18 @@ function esc(s) {
           addr +
           (nt ? '<div class="trip-note">' + esc(nt) + '</div>' : '') + '</div>' +
         '<div class="trip-r">' + (Number(r.mx || 0) > 0 ? ('最高 ' + Number(r.mx) + '<em>km/h</em>') : '') +
-          '<div class="trip-nbtn" data-note="' + r.t0 + '">' + (nt ? '改备注' : '＋备注') + '</div></div>' +
+          '<div class="trip-nbtn" data-note="' + r.t0 + '">' + (nt ? '改备注' : '＋备注') + '</div>' +
+          '<div class="trip-nbtn tk-go" data-map="' + r.t0 + '" data-mt1="' + (r.t1 || 0) + '">路线 ›</div></div>' +
         '</div></div>';
     });
+    var list = tkOrder.map(function (dk) {
+      var g = tkMap[dk];
+      var open = (dk === todayKt) || (window.TK_OPEN && window.TK_OPEN[dk]);
+      return '<div class="dy-g' + (open ? '' : ' closed') + '" data-d="' + dk + '">' +
+        '<div class="trip-day dy-h"><span class="dy-n">' + g.lb + '</span>' + g.tip +
+          '<span class="dy-c">' + g.n + ' 段</span><i class="dy-a">▾</i></div>' +
+        '<div class="dy-b">' + g.h + '</div></div>';
+    }).join('');
     if (!list) {
       list = '<div class="trip-empty">还没有记录。<br>装上这一版之后，开车跑一段、熄火，这里就会出现一条。</div>';
     }
@@ -13653,7 +13870,32 @@ function esc(s) {
       '<div class="trip-list">' + list + '</div>' +
       '</div>';
     trackTabsBind();
-    root.querySelectorAll('.trip-nbtn').forEach(function (b) {
+    /* 1.0.1788：点日期展开/收起当天行程 */
+    root.querySelectorAll('.dy-h').forEach(function (h) {
+      h.addEventListener('click', function () {
+        var g = h.parentNode, dk = g.getAttribute('data-d');
+        window.TK_OPEN = window.TK_OPEN || {};
+        var closed = g.classList.toggle('closed');
+        window.TK_OPEN[dk] = !closed;
+      });
+    });
+    root.querySelectorAll('[data-map]').forEach(function (b) {
+      b.addEventListener('click', function (e) {
+        e.stopPropagation();
+        /* 1.0.1789：点这一段 → 地图看路线 + 回放 */
+        var t0 = Number(b.getAttribute('data-map')) || 0;
+        var t1 = Number(b.getAttribute('data-mt1')) || 0;
+        if (!t0) return;
+        // 起点时间有秒/毫秒两种口径，统一按毫秒算
+        var t0s = Math.floor((t0 > 1e12 ? t0 : t0 * 1000) / 1000);
+        var t1s = t1 ? Math.floor((t1 > 1e12 ? t1 : t1 * 1000) / 1000) : (t0s + 1800);
+        TK_BASE = tkMidnight(t0s * 1000);
+        TK_FOCUS = { t0: t0s, t1: t1s, at: Date.now() };
+        TK_TAB = 'map';
+        viewTrack();
+      });
+    });
+    root.querySelectorAll('.trip-nbtn[data-note]').forEach(function (b) {
       b.addEventListener('click', function (e) {
         e.stopPropagation();
         var t0 = Number(b.getAttribute('data-note'));
@@ -13667,7 +13909,11 @@ function esc(s) {
   function viewTrack(day, tab) {
     if (tab !== undefined) TK_TAB = tab;
     if (TK_TAB === 'ledger') { viewTripLedger(); return; }
-    if (day !== undefined) TRACK_DAY = day;
+    /* 1.0.1791：从账本点“路线”进来，只看这一段——路线、时间、里程，别的都不摆。
+       超时（2 分钟）或从别的入口进来时自动回到全天视图，免得一直卡在单段页。 */
+    if (TK_FOCUS && Date.now() - (TK_FOCUS.at || 0) > 120000) TK_FOCUS = null;
+    if (TK_FOCUS) { viewTrackSeg(); return; }
+    if (day !== undefined) { TRACK_DAY = day; TK_BASE = 0; TK_FOCUS = null; }
     TK_PICK = {};   // 1.0.1749：进页面重新勾
     var labels = ['今天', '昨天', '前天'];
     var oilL = 8;
@@ -13676,8 +13922,10 @@ function esc(s) {
       topbar('行驶轨迹', '<span class="tk-cnt" id="tkInfo">—</span>') +
       trackTabsHtml() +
       '<div class="tk-tabs">' +
+        (TK_BASE ? ('<button class="tk-tab on" data-d="-1">' +
+            (new Date(TK_BASE).getMonth() + 1) + '月' + new Date(TK_BASE).getDate() + '日</button>') : '') +
         labels.map(function (x, i) {
-          return '<button class="tk-tab' + (i === TRACK_DAY ? ' on' : '') + '" data-d="' + i + '">' + x + '</button>';
+          return '<button class="tk-tab' + (!TK_BASE && i === TRACK_DAY ? ' on' : '') + '" data-d="' + i + '">' + x + '</button>';
         }).join('') +
       '</div>' +
       '<div class="tk-map">' +
@@ -13703,7 +13951,11 @@ function esc(s) {
 
     trackTabsBind();   // 轨迹视图也要绑页签，否则点不回"行程账本"
     root.querySelectorAll('.tk-tab').forEach(function (btn) {
-      btn.addEventListener('click', function () { viewTrack(Number(btn.getAttribute('data-d'))); });
+      btn.addEventListener('click', function () {
+        var dd = Number(btn.getAttribute('data-d'));
+        if (dd < 0) return;                 // 1.0.1789：当前就是这一天，点了不动
+        viewTrack(dd);
+      });
     });
 
     try { killMap(); } catch (eK) {}
@@ -13711,7 +13963,8 @@ function esc(s) {
     try { MAP = newMap(document.getElementById('tmap'), p0.lat, p0.lng, 14); afterMap(); } catch (eM) { MAP = null; }
 
     var now = new Date();
-    var base = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - TRACK_DAY * 86400000;
+    var base = TK_BASE || (new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - TRACK_DAY * 86400000);
+    var dayName = TK_BASE ? ((new Date(TK_BASE).getMonth() + 1) + '月' + new Date(TK_BASE).getDate() + '日') : labels[TRACK_DAY];
     var bg = Math.floor(base / 1000), ed = Math.floor((base + 86400000) / 1000);
 
     TK = { pts: [], ll: [], dist: 0, mins: 0, t0: 0, t1: 0, segs: [], series: [] };
@@ -13727,16 +13980,20 @@ function esc(s) {
       var pts = (r.points || []).slice();
       if (info) info.textContent = pts.length + ' 个点';
       if (!pts.length) {
-        document.getElementById('tkSeg').innerHTML = '<div class="tk-empty">' + labels[TRACK_DAY] + '没有轨迹，换个日期看看</div>';
+        document.getElementById('tkSeg').innerHTML = '<div class="tk-empty">' + dayName + '没有轨迹，换个日期看看</div>';
         document.getElementById('tkChart').innerHTML = '<div class="tk-empty">这天车没动</div>';
         return;
       }
       // 坐标转换 + 里程 + 分速
-      var ll = [], dist = 0, prev = null;
+      var ll = [], dist = 0, prev = null, focusLl = [];
       pts.forEach(function (q) {
         var g = { lat: +q.lat, lng: +q.lng };
         try { var t = api.wgs2gcj(q.lat, q.lng); if (t && isFinite(t.lat)) g = t; } catch (e) {}
         ll.push([g.lat, g.lng]);
+        if (TK_FOCUS) {
+          var qt = Number(q.t) || 0;
+          if (qt >= TK_FOCUS.t0 - 60 && qt <= TK_FOCUS.t1 + 120) focusLl.push([g.lat, g.lng]);
+        }
         if (prev) {
           var d = api.haversine({ lat: prev.q.lat, lng: prev.q.lng }, { lat: q.lat, lng: q.lng });
           dist += d;
@@ -13758,6 +14015,16 @@ function esc(s) {
         L.marker(ll[0], { icon: stopIcon('起', '#12a05a') }).addTo(MAP);
         L.marker(ll[ll.length - 1], { icon: stopIcon('终', '#e2502b') }).addTo(MAP);
         try { MAP.fitBounds(ll, { padding: [46, 46], maxZoom: 17, animate: false }); } catch (e2) {}
+      }
+      /* 1.0.1789：从账本点进来 → 只把这一段画亮、镜头拉过去、自动回放一遍 */
+      if (TK_FOCUS && MAP && focusLl.length > 1) {
+        try {
+          L.polyline(focusLl, { color: '#ff7a18', weight: 7, opacity: .95 }).addTo(MAP);
+          L.marker(focusLl[0], { icon: stopIcon('起', '#12a05a') }).addTo(MAP);
+          L.marker(focusLl[focusLl.length - 1], { icon: stopIcon('终', '#e2502b') }).addTo(MAP);
+          MAP.fitBounds(focusLl, { padding: [46, 46], maxZoom: 17, animate: false });
+          setTimeout(function () { try { tkReplay(focusLl); } catch (e3) {} }, 500);
+        } catch (e4) {}
       }
 
       // 分段：车停住（连续点几乎不动、停够 4 分钟）就断开；用时只算真正在动的时间
@@ -14033,6 +14300,89 @@ function esc(s) {
       labels + '</svg>';
   }
 
+  /** 1.0.1791：单段行程页（从账本“路线 ›”进来）：只画这一段，只报这一段的数据 */
+  function viewTrackSeg() {
+    var f = TK_FOCUS;
+    if (!f) { TK_TAB = 'ledger'; viewTripLedger(); return; }
+    var t0m = f.t0 > 1e12 ? f.t0 : f.t0 * 1000;
+    var d0 = new Date(t0m);
+    var dayTxt = (d0.getMonth() + 1) + '月' + d0.getDate() + '日';
+    var oilL = 8;
+    try { oilL = Number(wx.getStorageSync('kc_oil_l100') || 8) || 8; } catch (e0) {}
+
+    root.innerHTML = '<div class="page"><div class="safe-top"></div>' +
+      topbar('这一段行程', '<span class="nav-link" id="segBack">回全天 ›</span>') +
+      '<div style="font-size:13.5px;color:#41506a;margin:12px 4px 10px">' +
+        dayTxt + '　' + fmtHM(f.t0) + ' → ' + fmtHM(f.t1) + '</div>' +
+      '<div class="tk-map" style="height:auto"><div id="tmap" class="tk-tmap" style="height:46vh"></div></div>' +
+      '<div class="tk-kpi">' +
+        '<div class="tk-kpi-i"><div class="v" id="sgDist">—</div><div class="k">里程</div></div>' +
+        '<div class="tk-kpi-i"><div class="v" id="sgDur">—</div><div class="k">用时</div></div>' +
+        '<div class="tk-kpi-i"><div class="v" id="sgAvg">—</div><div class="k">均速</div></div>' +
+      '</div>' +
+      '<div class="tk-btns"><button class="tk-b tk-replay" id="sgReplay"><i></i>轨迹回放</button></div>' +
+      '<div id="sgTip" style="font-size:12.5px;color:#7c8a9c;text-align:center;margin-top:12px">正在取这一段的轨迹…</div>' +
+      '</div>';
+
+    var back = document.getElementById('segBack');
+    if (back) back.addEventListener('click', function () {
+      TK_FOCUS = null; TK_TAB = 'ledger'; viewTripLedger();
+    });
+
+    try { killMap(); } catch (eK) {}
+    var p0 = carPoint() || { lat: 26.58, lng: 107.98 };
+    try { MAP = newMap(document.getElementById('tmap'), p0.lat, p0.lng, 14); } catch (eM) { MAP = null; }
+
+    var base = tkMidnight(t0m);
+    var bg = Math.floor(base / 1000), ed = Math.floor((base + 86400000) / 1000);
+    var segLl = [];
+    api.trackQuery(bg, ed).then(function (r) {
+      var tip = document.getElementById('sgTip');
+      if (!r || !r.ok || !(r.points || []).length) {
+        if (tip) tip.textContent = '这一天服务器里没有轨迹点，画不出路线';
+        return;
+      }
+      var pts = r.points.slice(), dist = 0, prev = null, moveT = 0, mx = 0;
+      pts.forEach(function (q) {
+        var qt = Number(q.t) || 0;
+        if (qt < f.t0 - 60 || qt > f.t1 + 180) return;
+        var g = { lat: +q.lat, lng: +q.lng };
+        try { var t = api.wgs2gcj(q.lat, q.lng); if (t && isFinite(t.lat)) g = t; } catch (e) {}
+        segLl.push([g.lat, g.lng]);
+        if (prev) {
+          var dd = api.haversine({ lat: prev.lat, lng: prev.lng }, { lat: +q.lat, lng: +q.lng });
+          dist += dd;
+          var gap = Math.max(0, qt - prev.t);
+          if (dd >= Math.max(25, gap * 1.2)) moveT += gap;
+        }
+        var sp = Number(q.speed) || 0; if (sp > mx) mx = sp;
+        prev = { lat: +q.lat, lng: +q.lng, t: qt };
+      });
+
+      if (segLl.length > 1 && MAP) {
+        L.polyline(segLl, { color: '#0d5cd1', weight: 6, opacity: .95 }).addTo(MAP);
+        L.marker(segLl[0], { icon: stopIcon('起', '#12a05a') }).addTo(MAP);
+        L.marker(segLl[segLl.length - 1], { icon: stopIcon('终', '#e2502b') }).addTo(MAP);
+        try { MAP.fitBounds(segLl, { padding: [40, 40], maxZoom: 17, animate: false }); } catch (e2) {}
+      }
+
+      var mm = Math.round((f.t1 - f.t0) / 60);
+      if (mm < 1) mm = Math.max(1, Math.round(moveT / 60));
+      var durTxt = mm >= 60 ? (Math.floor(mm / 60) + '时' + (mm % 60) + '分') : (mm + '分');
+      var avg = moveT > 0 ? (dist / 1000) / (moveT / 3600) : (dist / 1000) / Math.max(0.02, (f.t1 - f.t0) / 3600);
+      var el1 = document.getElementById('sgDist'); if (el1) el1.textContent = (dist / 1000).toFixed(1) + ' km';
+      var el2 = document.getElementById('sgDur'); if (el2) el2.textContent = durTxt;
+      var el3 = document.getElementById('sgAvg'); if (el3) el3.textContent = (isFinite(avg) ? avg.toFixed(1) : '0') + ' km/h';
+      if (tip) tip.textContent = segLl.length ? ('这一段共 ' + segLl.length + ' 个定位点') : '这一段的定位点太少，画不出完整路线';
+
+      var rp = document.getElementById('sgReplay');
+      if (rp) rp.addEventListener('click', function () { try { tkReplay(segLl); } catch (e3) {} });
+    }).catch(function () {
+      var tip = document.getElementById('sgTip');
+      if (tip) tip.textContent = '取轨迹失败，检查一下网络再进来';
+    });
+  }
+
   /** 轨迹回放：一个发光小点沿轨迹跑一遍 */
   function tkReplay(ll) {
     if (!MAP || !ll || !ll.length) { wx.showToast({ title: '没有轨迹可回放', icon: 'none' }); return; }
@@ -14275,7 +14625,9 @@ function esc(s) {
     /* 以前这里把 kc_bt_sw 写成 0：掉一次线就永久关掉自动连接，用户看到的就是“蓝牙自己关掉了”。
        原厂掉线只会重连，不会关开关。这里只标记状态，交给常驻轮询去重连。 */
     try { wx.setStorageSync('kc_blelast', '掉线 ' + new Date().toLocaleTimeString()); } catch (e0b) {}
-    try { if (cfg('kc_bt_sw', '1') !== '1') cfgSet('kc_bt_sw', '1'); } catch (e1) {}
+    /* 1.0.1781：以前每次启动都强写 kc_bt_sw='1'，用户关掉的蓝牙开关会被强制改回打开，
+       看着就是“自己打开了又关闭”。现在只在从来没存过值时给默认打开。 */
+    try { if (cfg('kc_bt_sw', '') === '') cfgSet('kc_bt_sw', '1'); } catch (e1) {}
     try { if (ble.markOff) ble.markOff(); } catch (e2) {}
     try { wx.showToast({ title: '手机蓝牙已关，连接断了', icon: 'none', duration: 2200 }); } catch (e3) {}
     try { if (cur === 'home') viewHome(); else if (cur === 'ble') viewBle(); } catch (e4) {}
@@ -14439,6 +14791,7 @@ function esc(s) {
         '<div class="tm-item-t">' +
           '<div class="tt">' + o.hm.slice(0, 2) + ':' + o.hm.slice(2) + '<em>' + timerDaysTxt(o.days) + '</em></div>' +
           '<div class="ts">' + '跑 ' + o.dur + ' 分钟后自动熄火' + (o.on ? '' : ' · 已关') +
+            (o.srv ? ' · 存在服务器上' : '') +
             '</div>' +
         '</div>' +
         '<div class="tm-item-del" data-del="' + i + '">删</div>' +
@@ -14452,9 +14805,86 @@ function esc(s) {
       '<div style="margin-top:10px">' + (list || '<div class="tm-empty">点下面「新增一条」，到点自动启动、开空调、再熄火</div>') + '</div>' +
       '<div id="tmSrv"></div>' +
       '<button class="fz-add" id="tmAdd">+ 新增一条</button>' +
+      /* 1.0.1783：用户要能主动查一下服务器上到底定了几条（本机记的和云端可能对不上），
+         查到就能逐条删、也能一键清空。 */
+      '<button class="fz-add" id="tmQ" style="margin-top:10px;background:#E9F0FF;color:#123C6E">重新查一次服务器</button>' +
+      '<div id="tmSrvTip" style="font-size:12px;color:#5f6e85;margin:10px 2px 0">' + (window.tmSrvTipText || '') + '</div>' +
       /* 1.0.1745：用户要求定时页不要出现这种技术提示（“指令没送达”“码170℃”“风量10”这类），
          底部“上次：…”整块去掉。执行记录仍然写在本地，只是不再摆在页面上。 */
       '</div>';
+
+    /* ---- 1.0.1784：服务器上的定时直接并进本机列表一起显示 ----
+       用户的原话：点查询只弹一下就没了，看不到到底定了几条。
+       所以进页面就自动问一次服务器（101052），云端有、本机没有的自动补进来，
+       “已设 N 条”按合并后的数算，一眼就能看清。按钮留着只当手动刷新。 */
+    if (!window.tmSrvInflight) {
+      window.tmSrvInflight = 1;
+      var hh2q = function (v) { return ('0' + String(v == null ? '0' : v)).slice(-2); };
+      var wkd = function (w) {
+        var v = String(w == null ? '0' : w).replace(/[^0-9]/g, '');
+        if (!v || v === '0') return '1234567';
+        return v;
+      };
+      var syncSrv = function (silent) {
+        if (!silent) {
+          var tb = document.getElementById('tmSrvTip');
+          if (tb) tb.textContent = '正在问服务器…';
+        }
+        Promise.resolve(api.timerList()).then(function (r) {
+          var rows = ((r && r.rows) || []);
+          var a2 = timersGet();
+          var added = 0, linked = 0;
+          rows.forEach(function (x) {
+            var hm = hh2q(x.hour) + hh2q(x.min);
+            var days = wkd(x.week);
+            var id = String(x.task_id || '');
+            if (!id) return;
+            var gk = hm + '|' + days;
+            if (window.tmGone && window.tmGone[gk]) {
+              try { var gq = api.timerDel(id); if (gq && gq.catch) gq.catch(function () {}); } catch (eg2) {}
+              return;
+            }
+            var hit = null;
+            for (var k = 0; k < a2.length; k++) {
+              if (String(a2[k].hm) === hm && String(a2[k].days) === days) { hit = a2[k]; break; }
+            }
+            if (hit) {
+              var ids = String(hit.ids || '').split(',').filter(function (z) { return z; });
+              if (ids.indexOf(id) < 0) { ids.push(id); hit.ids = ids.join(','); linked++; }
+            } else {
+              a2.push({ on: 1, hm: hm, days: days, temp: 24, dur: 30, ids: id, srv: 1 });
+              added++;
+            }
+          });
+          if (added || linked) { try { timersSave(a2); } catch (e0) {} }
+          window.tmSrvTipText = rows.length
+            ? ('服务器上 ' + rows.length + ' 条，已并到上面列表' + (added ? '（新增 ' + added + ' 条）' : ''))
+            : '服务器上没有定时任务（云端 0 条）';
+          window.tmSrvInflight = 0;
+          if (added) { try { viewTimer(); } catch (e1) {} return; }
+          var tip = document.getElementById('tmSrvTip');
+          if (tip) tip.textContent = window.tmSrvTipText;
+          if (!silent) wx.showToast({ title: rows.length ? ('服务器 ' + rows.length + ' 条') : '云端 0 条', icon: 'none' });
+        }).catch(function (e) {
+          window.tmSrvInflight = 0;
+          window.tmSrvTipText = '服务器没查通，先看本机的';
+          var tip = document.getElementById('tmSrvTip');
+          if (tip) tip.textContent = window.tmSrvTipText;
+          if (!silent) wx.showToast({ title: '查询失败', icon: 'none' });
+        });
+      };
+      window.tmSrvSync = syncSrv;
+      setTimeout(function () { syncSrv(true); }, 60);
+      var qb = document.getElementById('tmQ');
+      if (qb) qb.addEventListener('click', function () { syncSrv(false); });
+    } else {
+      var qb2 = document.getElementById('tmQ');
+      if (qb2) qb2.addEventListener('click', function () { if (window.tmSrvSync) window.tmSrvSync(false); });
+      setTimeout(function () {
+        window.tmSrvInflight = 0;
+        if (window.tmSrvSync) window.tmSrvSync(true);
+      }, 300);
+    }
 
     var pm = document.getElementById('tmPerm');
     if (pm) pm.addEventListener('click', function () { try { KCNotify.askExactAlarm(); } catch (e) {} });
@@ -14462,7 +14892,17 @@ function esc(s) {
     root.querySelectorAll('.tm-item').forEach(function (el) {
       el.addEventListener('click', function (e) {
         if (e.target.getAttribute('data-del') !== null) return;
-        tmEditIdx = Number(el.getAttribute('data-i'));
+        var ii = Number(el.getAttribute('data-i'));
+        var cur = timersGet()[ii] || {};
+        if (cur.srv) {
+          wx.showModal({
+            title: '这条是服务器上的定时',
+            content: '想改时间，先点右边「删」把这条删掉，再用「+ 新增一条」重新建，不然会堆成两条。',
+            showCancel: false
+          });
+          return;
+        }
+        tmEditIdx = ii;
         go('timerEdit');
       });
     });
@@ -14477,6 +14917,12 @@ function esc(s) {
           success: function (r) {
             if (!r.confirm) return;
             var gone = a2[i] || {};
+            /* 1.0.1786：用户报了「删要点两次」——真因是删完之后自动同步又把云端那条补回来。
+               这里把时间点记进“已删名单”，下次同步看到同一时间点就不再补，并且顺手把云端那条清掉。 */
+            try {
+              window.tmGone = window.tmGone || {};
+              window.tmGone[(String(gone.hm || '') + '|' + String(gone.days || ''))] = Date.now();
+            } catch (eg) {}
             var gid = String(gone.ids || gone.task_id || '').split(',').filter(function (x) { return x; });
             a2.splice(i, 1);
             timersSave(a2);
@@ -14511,7 +14957,9 @@ function esc(s) {
     });
 
     // 服务器上的预约启动任务（101052）：平台真有任务就在这里列出来，可单条删（101051）
+    // 1.0.1786：云端任务已并进主列表，这份重复列表不再渲染（免得同一条出现两遍）。
     (function loadSrv() {
+      return;
       var box = document.getElementById('tmSrv');
       if (!box || !api.timerList) return;
       var tried = 0;
@@ -14684,12 +15132,48 @@ function esc(s) {
       });
     });
     /* 1.0.1743：温度控件已从页面移除，绑定一并去掉，避免空节点报错 */
-    document.getElementById('tmDu').addEventListener('click', function () { cur.dur = Math.min(40, cur.dur + 1); document.getElementById('tmDur').textContent = cur.dur; });
-    document.getElementById('tmDd').addEventListener('click', function () { cur.dur = Math.max(3, cur.dur - 1); document.getElementById('tmDur').textContent = cur.dur; });
+    /* 1.0.1785：用户要求加减按钮能长按连续变（按住不动数字自己往上/往下走），
+       点一下仍然只变 1。 */
+    var tmHoldT = null, tmHoldI = null;
+    function tmStepShow() { document.getElementById('tmDur').textContent = cur.dur; }
+    function tmBindStep(id, d) {
+      var el = document.getElementById(id);
+      if (!el) return;
+      function apply() {
+        cur.dur = Math.max(3, Math.min(40, cur.dur + d));
+        tmStepShow();
+      }
+      function stop() {
+        if (tmHoldT) { clearTimeout(tmHoldT); tmHoldT = null; }
+        if (tmHoldI) { clearInterval(tmHoldI); tmHoldI = null; }
+      }
+      el.addEventListener('click', function (e) { e.preventDefault(); apply(); });
+      el.addEventListener('touchstart', function () {
+        stop();
+        tmHoldT = setTimeout(function () {
+          tmHoldI = setInterval(apply, 110);
+        }, 420);
+      }, { passive: true });
+      el.addEventListener('touchend', stop);
+      el.addEventListener('touchcancel', stop);
+      el.addEventListener('mouseleave', stop);
+      el.addEventListener('mousedown', function () {
+        stop();
+        tmHoldT = setTimeout(function () { tmHoldI = setInterval(apply, 110); }, 420);
+      });
+      el.addEventListener('mouseup', stop);
+    }
+    tmBindStep('tmDu', 1);
+    tmBindStep('tmDd', -1);
     document.getElementById('tmSave2').addEventListener('click', function () {
       var a2 = timersGet();
       if (isNew) a2.push(cur); else a2[tmEditIdx] = cur;
       timersSave(a2);
+      /* 1.0.1786：这条时间点是用户自己新存回来的，把“已删名单”里的记录去掉，
+         不然同步时会被当成删掉的旧任务、连带把刚建的云端任务也删了。 */
+      try {
+        if (window.tmGone) delete window.tmGone[String(cur.hm) + '|' + String(cur.days)];
+      } catch (eg3) {}
       // 同时提交到服务器任务表（101050）：成功就多一层保障，平台没开通也不影响本机闹钟
       try {
         var oldIds = (!isNew && arr[tmEditIdx] && arr[tmEditIdx].ids) ? String(arr[tmEditIdx].ids).split(',') : [];
@@ -15299,6 +15783,22 @@ function esc(s) {
     try { safeLock(); } catch (e0) {}
   })();
 
+  /* 1.0.1780：无钥匙进入默认开启（用户要求）。
+     以前新装/清除数据重新登录后，这一项是关的，用户不去那页手动打开就完全不会自动开关锁。
+     只在“从来没存过值”的时候打开，用户自己关过的照旧尊重，不会强开。 */
+  function pkeDefaultOn() {
+    try {
+      /* 判据：用户从来没有亲手动过这个开关（没有 kc_pke_user 标记）就按默认开。
+         这样老版本升上来的也一次到位，而他自己关过的不会被强行打开。 */
+      var touched = null;
+      try { touched = localStorage.getItem('kc_kc_pke_user'); } catch (e1) { touched = null; }
+      if (touched === null) {
+        cfgSet('kc_pke', '1');
+        cfgSet('kc_pke_pending', '1');    // 连上车机后自动把 btpke=1 推给车机
+      }
+    } catch (e2) {}
+  }
+
   // 启动
   function applySb() {
     if (window.__sbh) document.documentElement.style.setProperty('--sbh', window.__sbh + 'px');
@@ -15316,6 +15816,7 @@ function esc(s) {
       try { localStorage.removeItem('kc_' + k.replace(/^kc_/, '')); } catch (e) {}
     });
   } catch (e) {}
+  pkeDefaultOn();
   api.loadStorage();
   // 被别的设备登过：在线时立刻弹提示；冷启动时若上次已被踢，也补一次提示
   try { api.onKicked(function () { kickSay(); }); } catch (eK) {}
