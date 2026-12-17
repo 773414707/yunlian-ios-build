@@ -6,23 +6,6 @@
   var WAIT = {};
   var SEQ = 0;
 
-  /* 跑在哪个壳里：iOS 的 WKWebView 与安卓 APK 共用这套网页，
-     平台必须如实上报，否则 bundle.js 会按安卓去走“MAC 直连 / 系统配对 / 配对表”，
-     iOS 上这三样都不存在，蓝牙一连就废。 */
-  var IS_IOS = (function () {
-    try {
-      var ua = String(navigator.userAgent || '');
-      if (/iPad|iPhone|iPod/.test(ua)) return true;
-      if (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) return true;
-    } catch (e) {}
-    return false;
-  })();
-
-  /* 原生 YZ 通道（yzStart/yzCmd/yzExec…）只有安卓壳实现。
-     iOS 壳没有这些 action，挂出来会被 connect() 当成“原生接管”，
-     直接报“未知操作 yzStart”，整条蓝牙链路连不上。 */
-  var NATIVE_YZ = !(IS_IOS || (window.AndroidBle && window.AndroidBle.yzSupported === false));
-
   /* iOS 原生 HTTP 桥：WKWebView 里 file:// 页面直接请求 https 会被跨域拦，
      这里交给 Swift 用 URLSession 去请求，结果再回填给 JS。 */
   var IOS_SEQ = 0;
@@ -70,7 +53,7 @@
   function on(type, fn) {
     (EV[type] = EV[type] || []).push(fn);
   }
-  // iOS 壳：系统蓝牙一关，原生立刻报 adapter 不可用 + 断开，这里无条件把网页的连接状态清掉
+  // 系统蓝牙开关一关，原生马上报 adapter 不可用：无条件把网页的连接状态和开关清掉
   on('adapter', function (o) {
     if (!o || o.available === false || o.enabled === false) {
       wx.__connected = false;
@@ -96,20 +79,18 @@
   /** 系统蓝牙配对（原厂 303457 之后由手机发起配对） */
   window.__bondDevice = function (deviceId, pin) { return ble('bond', { deviceId: deviceId, pin: pin || '' }); };
   window.__bondState = function (deviceId) { return ble('bondState', { deviceId: deviceId }); };
-  /** 系统蓝牙里已配对的设备列表（判断车机有没有真的落进系统层）
-      iOS 没有这个概念（BLE 不落系统配对表），给个空表兜底，别让调用方拿到 reject */
-  window.__bondedList = NATIVE_YZ
-    ? function () { return ble('bondedList', {}); }
-    : function () { return Promise.resolve({ list: [] }); };
+  /** 系统蓝牙里已配对的设备列表（判断车机有没有真的落进系统层） */
+  window.__bondedList = function () { return ble('bondedList', {}); };
   /** 蓝牙总开关落到原生（原生那层以前看不见这个开关，关了还在后台重连） */
-  window.__btSwitch = NATIVE_YZ
-    ? function (on) { return ble('btSwitch', { on: !!on }); }
-    : function () { return Promise.resolve({ ok: true }); };
+  window.__btSwitch = function (on) { return ble('btSwitch', { on: !!on }); };
   window.__unpairDevice = function (deviceId) { return ble('unpair', { deviceId: deviceId }); };
+  /** 用系统播放器/浏览器打开一个地址（实时视频取到的地址交给系统去解，不猜格式） */
+  window.__openUrl = function (u) { return ble('openUrl', { url: String(u || '') }); };
   /** 原生 YZ 通道：连上→发现服务→开通知→写 CCCD→立刻发首帧→每 4s 重发（照原厂 BleYZ01 时序） */
-  if (NATIVE_YZ) {
   window.__yzStart = function (o) { return ble('yzStart', o); };
   window.__yzState = function () { return ble('yzState', {}); };
+  /** 让原生立刻补一次 33 握手（网页这边不能自己发 33：会和原生抢序号/密钥） */
+  window.__yzHsNow = function () { return ble('hsNow', {}); };
   window.__yzWrite = function (hex) { return ble('yzWrite', { hex: hex }); };
   /** 原生控车通道：密钥/序号都在原生维护，照原厂 getCmdYZ 组 FF12 帧 */
   window.__yzCmd = function (name) { return ble('yzCmd', { name: name }); };
@@ -124,7 +105,6 @@
   /** 34 保活开关（原生空闲 8 秒自动补 34，读 RSSI 给 PKE 判距离） */
   window.__yzKeep = function (on) { return ble('yzKeep', { on: on !== false }); };
   window.__onBleEvent = on;
-  }
   window.__openBtSettings = function () { return ble('openBtSettings', {}); };
   window.__openLocationSettings = function () { return ble('openLocationSettings', {}); };
   window.__openAppSettings = function () { return ble('openAppSettings', {}); };
@@ -133,7 +113,14 @@
   window.__ble = function (action, arg) { return ble(action, arg || {}); };
   window.__bleRssi = function () { return ble('rssi', {}); };
   /** 调系统分享面板（把文字发到微信/QQ，或者复制） */
-  window.__shareText = function (text, subject) { return ble('share', { text: text, subject: subject || '' }); };
+  /** 调分享：wxFirst=1 时先直接发微信（SDK 在包里），发不出去原生会退到系统分享面板 */
+  window.__shareText = function (text, subject, wxFirst, wxScene) {
+    return ble('share', { text: text, subject: subject || '', wx: wxFirst ? 1 : 0, wxscene: wxScene ? 1 : 0 });
+  };
+  /** 1.0.1751：发一张小程序卡片到微信（native 走微信 SDK 的 WXMiniProgramObject） */
+  window.__wxMiniCard = function (title, desc, path, url) {
+    return ble('wxminicard', { title: title || '', desc: desc || '', path: path || '', url: url || '' });
+  };
   /** 蓝牙状态 / 授权 / 定位状态 / 定位授权（原厂蓝牙扫描页那几行） */
   window.__bleStatus = function () { return ble('status', {}); };
 
@@ -269,10 +256,10 @@
     // 系统信息
     getSystemInfoSync: function () {
       return {
-        platform: IS_IOS ? 'ios' : 'android',
-        system: IS_IOS ? 'iOS' : 'Android',
-        brand: IS_IOS ? 'Apple' : 'Android',
-        model: IS_IOS ? 'iPhone' : 'APK',
+        platform: 'android',
+        system: 'Android',
+        brand: 'Android',
+        model: 'APK',
         windowWidth: window.innerWidth,
         windowHeight: window.innerHeight,
         screenWidth: window.innerWidth,
@@ -282,7 +269,7 @@
         safeArea: { top: 0, bottom: 0 }
       };
     },
-    getDeviceInfo: function () { return { platform: IS_IOS ? 'ios' : 'android', system: IS_IOS ? 'iOS' : 'Android', model: IS_IOS ? 'iPhone' : 'APK' }; },
+    getDeviceInfo: function () { return { platform: 'android', system: 'Android', model: 'APK' }; },
     getWindowInfo: function () {
       return { windowWidth: window.innerWidth, windowHeight: window.innerHeight, statusBarHeight: 0 };
     },
@@ -381,7 +368,7 @@
         .catch(function () { o.fail && o.fail({ errMsg: '蓝牙不可用' }); });
     },
     startBluetoothDevicesDiscovery: function (o) {
-      ble('startScan', { allowDuplicatesKey: true }).then(function () { o.success && o.success({}); })
+      ble('startScan', { allowDuplicatesKey: false }).then(function () { o.success && o.success({}); })
         .catch(function (e) { o.fail && o.fail({ errMsg: e.message || '扫描失败' }); });
     },
     stopBluetoothDevicesDiscovery: function (o) {
@@ -481,7 +468,7 @@
         return '<div data-i="' + i + '" style="padding:17px 20px;font-size:16px;color:#1b2434;border-bottom:1px solid #eef1f5;text-align:center">' + t + '</div>';
       }).join('');
       var box = document.createElement('div');
-      box.style.cssText = 'background:#fff;width:100%;border-radius:16px 16px 0 0;max-height:72vh;overflow:auto;padding-bottom:8px';
+      box.style.cssText = 'background:var(--card,#fff);width:100%;border-radius:16px 16px 0 0;max-height:72vh;overflow:auto;padding-bottom:8px';
       box.innerHTML = rows + '<div data-i="-1" style="padding:17px 20px;font-size:16px;color:#8a94a6;text-align:center">取消</div>';
       m.appendChild(box);
       document.body.appendChild(m);

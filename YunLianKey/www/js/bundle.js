@@ -348,8 +348,9 @@ const sha1 = require('./sha1.js');
 const carmeta = require('./carmeta.js');
 
 const CONFIG = {
-  baseUrl: 'https://www.zxy268.com/wxapp/do',
-  distribute: 'whkc',
+  /* 被格航控车这类原生壳加载时，走壳自己的网关与渠道；独立运行时仍用我们那套 */
+  baseUrl: (typeof window !== 'undefined' && window.__GH && window.__GH.base) || 'https://www.zxy268.com/wxapp/do',
+  distribute: (typeof window !== 'undefined' && window.__GH && window.__GH.dis) || 'whkc',
   chnl: 'android',
   lang: 'cn',
   timeout: 15000,
@@ -465,6 +466,14 @@ function loadStorage() {
     const s = wx.getStorageSync(KEY_SESSION);
     if (s && typeof s === 'object') session = Object.assign(session, s);
   } catch (e) {}
+  /* 被原生壳（格航控车等）加载时，壳带来的会话优先级最高 */
+  try {
+    if (window.__GH && window.__GH.ssk) {
+      session = { uid: window.__GH.uid || '00000000', ssk: window.__GH.ssk, tid: window.__GH.tid || '', name: session.name };
+    } else if (window.__GH && window.__GH.tid && !session.tid) {
+      session.tid = window.__GH.tid;
+    }
+  } catch (e) {}
 }
 
 const KEY_ACCOUNTS = 'kc_accounts';
@@ -543,16 +552,25 @@ function switchAccountLogin(name) {
   const list = accountList();
   const one = list.find(function (x) { return x.name === name; });
   if (!one) return Promise.reject(new Error('账号本里没有这个账号'));
+  // 有票据就先票据切（不用密码、也不怕密码被改过），票据过期再退回密码
+  if (one.ssk) {
+    saveSession({ name: one.name, uid: one.uid, ssk: one.ssk, tid: one.tid });
+    clearKicked();
+    return call('20101010', {}, { timeout: 8000 }).then(function () {
+      return { ok: true, reused: true };
+    }).catch(function () {
+      if (!one.pwd) throw new Error('这个账号的登录已过期，要输一次密码');
+      return login(one.name, one.pwd, true).then(function (r) {
+        saveAuto(one.name, one.pwd);
+        return r;
+      });
+    });
+  }
   if (one.pwd) {
     return login(one.name, one.pwd, true).then(function (r) {
       saveAuto(one.name, one.pwd);
       return r;
     });
-  }
-  if (one.ssk) {
-    saveSession({ name: one.name, uid: one.uid, ssk: one.ssk, tid: one.tid });
-    clearKicked();
-    return Promise.resolve({ ok: true, reused: true });
   }
   return Promise.reject(new Error('这个账号要重新输一次密码'));
 }
@@ -585,7 +603,11 @@ function buildHead(code) {
     build_model: 'wechat-miniprogram',
     build_release: '1.0.0',
     chnl: CONFIG.chnl,
-    ver: '1.0'
+    ver: '1.0',
+    // 原厂每个请求都带上 appcfg/skin，服务器据此判断要不要回推 App 配置（含 payinfo 会员套餐）
+    appcfg: '0',
+    skin: (CONFIG && CONFIG.skin) || 'default',
+    aver: (window.APP_VER || '1.0')
   };
 }
 
@@ -631,6 +653,355 @@ function cloudReady() {
  * 顺序：① 云函数 carapi 转发（真机唯一走得通的路）
  *      ② 失败再退回小程序直连 wx.request（只在开发者工具勾了“不校验域名”时可用）
  */
+/** 会员套餐价目：原厂是在任意服务器回包里读 app.updpay / app.pay（CmdTransfer.checkResp），
+ *  这里照同样做法：只要回包带了 app.pay，就把它存下来，会员服务页直接显示服务器给的档位和价格。 */
+/** 记录最近一次回包的字段结构（排查用，只存键名不存数据） */
+/** 在任意层级的回包里找套餐行：认 app.pay / payinfo，也认任何带 line1/line2 的数组、pay_N_value 这种键 */
+function extractPayRows(obj) {
+  let found = null;
+  function isRow(x) {
+    if (!x || typeof x !== 'object' || Array.isArray(x)) return false;
+    if (x.line1 != null || x.line2 != null) return true;
+    return Object.keys(x).some(function (k) { return /^pay_?\d+_(value|msg|name|price)$/i.test(k); });
+  }
+  function fromPayKeys(o) {
+    const idx = {};
+    Object.keys(o).forEach(function (k) {
+      const m = /^pay_?(\d+)_(value|msg|name|price)$/i.exec(k);
+      if (!m) return;
+      const i = m[1];
+      idx[i] = idx[i] || {};
+      const v = o[k];
+      if (/value|price/i.test(m[2])) idx[i].line2 = v;
+      else idx[i].line1 = v;
+    });
+    const keys = Object.keys(idx);
+    if (!keys.length) return null;
+    return keys.sort(function (a, b) { return (+a) - (+b); }).map(function (i) { return idx[i]; });
+  }
+  function walk(o, depth) {
+    if (found || !o || typeof o !== 'object' || depth > 8) return;
+    if (Array.isArray(o)) {
+      if (o.length && o.some(isRow)) { found = o.filter(isRow); return; }
+      o.forEach(function (x) { walk(x, depth + 1); });
+      return;
+    }
+    const pk = fromPayKeys(o);
+    if (pk) { found = pk; return; }
+    Object.keys(o).forEach(function (k) {
+      if (found) return;
+      const v = o[k];
+      const kn = String(k).toLowerCase().replace(/[_.]/g, '');
+      if ((kn === 'pay' || kn === 'payinfo' || kn === 'paylist' || kn === 'pays' || kn === 'plans') &&
+          (Array.isArray(v) || (v && Array.isArray(v.rows)))) {
+        const arr = Array.isArray(v) ? v : v.rows;
+        if (arr && arr.length && arr.some(isRow)) { found = arr.filter(isRow); return; }
+      }
+      walk(v, depth + 1);
+    });
+  }
+  try { walk(obj, 0); } catch (e) {}
+  return found;
+}
+
+function cacheRespKeys(data, code) {
+  try {
+    const rawKeys = Object.keys(data || {}).join(',');
+    const bk = Object.keys((data && data.body) || {}).join(',');
+    const app = (data && data.app) || (data && data.body && data.body.app) || null;
+    const ak = app ? Object.keys(app).join(',') : '';
+    const hasPay = !!(app && app.pay);
+    wx.setStorageSync('kc_netkeys', (code || '') + ' raw[' + rawKeys + '] body[' + bk + '] app[' + ak + ']' + (hasPay ? ' ★有pay' : ''));
+  } catch (e) {}
+}
+
+function cachePay(raw) {
+  try {
+    if (!raw || typeof raw !== 'object') return;
+    const rowsDeep = extractPayRows(raw);
+    if (!rowsDeep || !rowsDeep.length) return;
+    let rows = rowsDeep;
+    if (!rows || !rows.length) return;
+    const out = rows.map(function (r) {
+      r = r || {};
+      return { uuid: r.uuid || '', line1: r.line1 || '', line2: r.line2 || '',
+        param1: r.param1 || '', comment: r.comment || '' };
+    }).filter(function (r) { return r.line1 || r.line2; });
+    if (!out.length) return;
+    try {
+      wx.setStorageSync('kc_payinfo', JSON.stringify(out));
+      wx.setStorageSync('kc_payinfo_at', String(Date.now()));
+    } catch (eS) {}
+  } catch (e) {}
+}
+
+/* ===== 原厂 App 通道（android 协议）：JSON 尾部拼 8 位签名，走 /mobiinv/do ===== */
+function _hex8(v) {
+  let o = '';
+  for (let i = 7; i >= 0; i--) o += ((v >>> (i * 4)) & 0xf).toString(16);
+  return o;
+}
+function _sha1Bytes(bytes) {
+  const len = bytes.length, words = [];
+  for (let i = 0; i < len - 3; i += 4) words.push((bytes[i] << 24) | (bytes[i + 1] << 16) | (bytes[i + 2] << 8) | bytes[i + 3]);
+  let extra;
+  switch (len % 4) {
+    case 0: extra = 0x080000000; break;
+    case 1: extra = (bytes[len - 1] << 24) | 0x0800000; break;
+    case 2: extra = (bytes[len - 2] << 24) | (bytes[len - 1] << 16) | 0x08000; break;
+    default: extra = (bytes[len - 3] << 24) | (bytes[len - 2] << 16) | (bytes[len - 1] << 8) | 0x80;
+  }
+  words.push(extra);
+  while (words.length % 16 !== 14) words.push(0);
+  words.push(len >>> 29); words.push((len << 3) & 0x0ffffffff);
+  let H0 = 0x67452301, H1 = 0xEFCDAB89, H2 = 0x98BADCFE, H3 = 0x10325476, H4 = 0xC3D2E1F0;
+  const W = [];
+  for (let bs = 0; bs < words.length; bs += 16) {
+    for (let i = 0; i < 16; i++) W[i] = words[bs + i] | 0;
+    for (let i = 16; i <= 79; i++) { const t = W[i - 3] ^ W[i - 8] ^ W[i - 14] ^ W[i - 16]; W[i] = ((t << 1) | (t >>> 31)) | 0; }
+    let A = H0 | 0, B = H1 | 0, C = H2 | 0, D = H3 | 0, E = H4 | 0;
+    for (let i = 0; i <= 79; i++) {
+      let f, k;
+      if (i <= 19) { f = (B & C) | (~B & D); k = 0x5A827999; }
+      else if (i <= 39) { f = B ^ C ^ D; k = 0x6ED9EBA1; }
+      else if (i <= 59) { f = (B & C) | (B & D) | (C & D); k = 0x8F1BBCDC; }
+      else { f = B ^ C ^ D; k = 0xCA62C1D6; }
+      const tmp = (((A << 5) | (A >>> 27)) + f + E + k + W[i]) | 0;
+      E = D; D = C; C = ((B << 30) | (B >>> 2)) | 0; B = A; A = tmp;
+    }
+    H0 = (H0 + A) | 0; H1 = (H1 + B) | 0; H2 = (H2 + C) | 0; H3 = (H3 + D) | 0; H4 = (H4 + E) | 0;
+  }
+  return [H0, H1, H2, H3, H4].map(function (v) { return _hex8(v >>> 0); }).join('').toUpperCase();
+}
+function _utf8Bytes(s) {
+  const esc = unescape(encodeURIComponent(s)), out = [];
+  for (let i = 0; i < esc.length; i++) out.push(esc.charCodeAt(i));
+  return out;
+}
+/** 原厂 CmdBuilder：json + HMAC_SHA1(key="", json).toUpperCase().substr(0,8) */
+function signBody(json) {
+  const msg = _utf8Bytes(json);
+  const ipad = new Array(64).fill(0x36).concat(msg);
+  const ih = _sha1Bytes(ipad), inner = [];
+  for (let i = 0; i < 40; i += 2) inner.push(parseInt(ih.substr(i, 2), 16));
+  const outer = new Array(64).fill(0x5c).concat(inner);
+  return json + _sha1Bytes(outer).slice(0, 8);
+}
+
+const APP_GW = 'https://www.zxy268.com/mobiinv/do';
+
+/** 按原厂 android 应用通道发一条命令（带签名、带 appcfg），回包原样返回 */
+function appCall(code, body, opts) {
+  return new Promise(function (resolve) {
+    let done = false;
+    const fin = function (v) { if (!done) { done = true; resolve(v); } };
+    const d = new Date();
+    const pd = function (n, w) { let s = String(n); while (s.length < w) s = '0' + s; return s; };
+    const uid = session.uid || '00000000';
+    const sh = {
+      ver: '1.0', code: code,
+      consumer_ssn: (uid + pd(d.getMilliseconds(), 3) + pd(Math.floor(Math.random() * 100000), 5) + pd(Math.floor(Math.random() * 1000), 3)).slice(0, 20),
+      trans_date: '' + d.getFullYear() + pd(d.getMonth() + 1, 2) + pd(d.getDate(), 2),
+      trans_time: pd(d.getHours(), 2) + pd(d.getMinutes(), 2) + pd(d.getSeconds(), 2),
+      chnl: 'android', build_make: 'Xiaomi', build_model: 'M2012K11AC', build_release: '13',
+      distribute: (opts && opts.distribute) || CONFIG.distribute || 'whkc',
+      aver: (opts && opts.aver) || '1.0.02',
+      caver: '0', skin: 'default', csver: '0', lver: '1'
+    };
+    const ah = {
+      lang: 'cn', ssk: (opts && opts.ssk != null) ? opts.ssk : (session.ssk || ''),
+      tid: (typeof curTid === 'function' ? (curTid() || '') : ''),
+      uid: session.uid || '', timezone: '8', appcfg: '0', skin: 'default'
+    };
+    const raw = JSON.stringify({ sys_head: sh, app_head: ah, body: body || {} });
+    const to = setTimeout(function () { fin({ __err: '超时' }); }, (opts && opts.timeout) || 10000);
+    wx.request({
+      url: APP_GW, method: 'POST', data: signBody(raw),
+      header: { 'content-type': 'application/json' },
+      timeout: (opts && opts.timeout) || 10000,
+      success: function (res) {
+        clearTimeout(to);
+        let x = res && res.data;
+        if (typeof x === 'string') { try { x = JSON.parse(x); } catch (e) { fin({ __err: '返回非JSON:' + x.slice(0, 60) }); return; } }
+        fin(x || { __err: '空回包' });
+      },
+      fail: function (e) {
+        clearTimeout(to);
+        fin({ __err: ((e && e.errMsg) || '请求失败') });
+      }
+    });
+  });
+}
+
+function _payDetail(tag, d) {
+  // tag 里会带上渠道，便于分辨是哪套应用配置回的
+  if (!d) return tag + ':无回包';
+  if (d.__err) return tag + ':' + d.__err;
+  const sh = d.sys_head || {};
+  const rows = extractPayRows(d);
+  let r0 = '';
+  const first = (d.body && d.body.rows && d.body.rows[0]) || null;
+  if (first && typeof first === 'object') r0 = ' row0[' + Object.keys(first).join(',') + ']';
+  return tag + ' ' + (sh.status || '') + '/' + (sh.ret_code || '') +
+    ' body[' + Object.keys(d.body || {}).join(',') + ']' +
+    ' notify[' + Object.keys(d.notify || {}).join(',') + ']' +
+    ' app[' + Object.keys(d.app || {}).join(',') + ']' + r0 +
+    (rows ? (' 有' + rows.length + '行') : ' 无套餐');
+}
+
+/** 用原厂 Android 会话登录（100010），小程序会话（10001003）拿不到 App 配置 */
+function appLoginAndroid() {
+  const a = (typeof getAuto === 'function') ? getAuto() : null;
+  const nm = a && (a.name || a.n);
+  const pw = a && (a.pwd || a.p);
+  if (!nm || !pw) return Promise.resolve({ __err: '本机没存密码，无法取原厂会话' });
+  const pwd = (sha1(pw) || '').toUpperCase();
+  return appCall('100010', { name: nm, paswd: pwd }, { distribute: 'whkc', aver: '1.0.02', ssk: '' });
+}
+
+/** 1.0.1723：小程序票据拿去打 APP 通道会被判 SE0002/channel（定时、设置都因此失败）。
+    这里按需用本机账号密码换一张原生会话票据，换到就记下来反复用。 */
+let _andTryAt = 0;
+function ensureAndroidSsk() {
+  if (session.androidSsk) return Promise.resolve(session.androidSsk);
+  if (Date.now() - _andTryAt < 60000) return Promise.resolve('');
+  _andTryAt = Date.now();
+  return appLoginAndroid().then(function (d) {
+    const ah = (d && d.app_head) || {}, b = (d && d.body) || {};
+    const s = ah.ssk || b.ssk || '';
+    if (s) {
+      try { saveSession({ androidSsk: String(s) }); } catch (e) {}
+      // 原生登录会把小程序这边的会话挤掉，补登回来，免得首页、设备列表掉线
+      try {
+        const a = getAuto();
+        if (a && a.name && a.pwd) loginRaw(a.name, (sha1(a.pwd) || '').toUpperCase()).catch(function () {});
+      } catch (e2) {}
+    }
+    return s;
+  }).catch(function () { return ''; });
+}
+
+/** 原厂通道取套餐：手机号在同一条通道上登录原生会话，再取 App 配置里的 payinfo */
+function probePayInfo() {
+  const out = [];
+  let androidSsk = '';
+  const finish = function () {
+    let txt = out.join(' ｜ ');
+    if (!txt) txt = 'APP通道无回包（ssk:' + (session.ssk ? '有' : '无') + '）';
+    try { wx.setStorageSync('kc_pay880001', txt); } catch (e) {}
+    return out;
+  };
+  const fromNative = function (d0) {
+    if (!d0) return Promise.resolve(null);
+    const ah = d0.app_head || {}, b = d0.body || {};
+    androidSsk = ah.ssk || b.ssk || '';
+    const sh = d0.sys_head || {};
+    out.push('登录100010 ' + (sh.status || '') + '/' + (sh.ret_code || '') + (androidSsk ? (' 拿到会话') : ' 没会话'));
+    if (!androidSsk) return Promise.resolve(null);
+    return appCall('880001', {}, { distribute: 'whkc', aver: '1.0.02', ssk: androidSsk }).then(function (d1) {
+      try { cachePay(d1); } catch (e) {}
+      const r1 = extractPayRows(d1);
+      out.push(_payDetail('android会话/880001', d1));
+      if (r1) return r1;
+      return appCall('20101010', {}, { distribute: 'whkc', aver: '1.0.02', ssk: androidSsk }).then(function (d2) {
+        try { cachePay(d2); } catch (e) {}
+        out.push(_payDetail('android会话/20101010', d2));
+        return extractPayRows(d2) || null;
+      });
+    });
+  };
+  return appCall('880001', {}, { distribute: 'whkc', aver: '1.0.02' })
+    .then(function (d) { out.push(_payDetail('whkc@1.0.02/880001', d)); return extractPayRows(d); })
+    .then(function (r) { return r || appLoginAndroid().then(fromNative); })
+    .catch(function (e) { out.push('异常:' + ((e && e.message) || e)); return null; })
+    .then(function (rows) {
+      // 原生登录可能把小程序会话挤掉，收尾时用小程序通道重新登一次
+      if (androidSsk && typeof getAuto === 'function') {
+        const a = getAuto();
+        if (a && a.p) {
+          try { loginRaw(a.n, (sha1(a.p) || '').toUpperCase()).then(function () { return null; }).catch(function () {}); } catch (e) {}
+        }
+      }
+      return rows;
+    })
+    .then(function (rows) { finish(); return rows; });
+}
+
+/* ===== NFC 卡匹配（原厂「NFC卡匹配」页 widget.device.nfc_mng）=====
+   100140 列表：body.rows[] = { idx, status, nfc_name, create_date }
+          status=1 已写卡（原厂该行显示「删除」），status=0 空卡位（显示「写卡」）
+   100143 改卡名：{ tid, idx, nfc_name }（服务器回 status=F 但实际已生效，按 ret_code 判）
+   303167 / 303168 是蓝牙帧：3C 9301+idx 写卡、3C 9302+idx 删卡（要车机连着才能发） */
+function fetchNfcList(tid) {
+  const t = String(tid || session.tid || curTid() || '');
+  return appCall('100140', { tid: t }, {
+    distribute: CONFIG.distribute || 'whkc', aver: '1.0.02', ssk: session.ssk || ''
+  }).then(function (d) {
+    const sh = (d && d.sys_head) || {};
+    const rows = (d && d.body && Array.isArray(d.body.rows)) ? d.body.rows : [];
+    return {
+      ok: String(sh.ret_code || '') === '000000',
+      msg: sh.ret_msg || sh.ret_code || '',
+      tid: t,
+      rows: rows.map(function (x) {
+        x = x || {};
+        return { idx: String(x.idx == null ? '' : x.idx), name: String(x.nfc_name || ''),
+          status: String(x.status == null ? '0' : x.status),
+          date: String(x.create_date || '') };
+      })
+    };
+  }).catch(function (e) {
+    return { ok: false, rows: [], msg: (e && e.message) || String(e) };
+  });
+}
+
+function saveNfcName(idx, name) {
+  return appCall('100143', { tid: String(session.tid || curTid() || ''), idx: String(idx), nfc_name: String(name) }, {
+    distribute: CONFIG.distribute || 'whkc', aver: '1.0.02', ssk: session.ssk || ''
+  }).then(function (d) {
+    const sh = (d && d.sys_head) || {};
+    return { ok: String(sh.ret_code || '') === '000000', msg: sh.ret_msg || sh.ret_code || '' };
+  }).catch(function (e) { return { ok: false, msg: (e && e.message) || String(e) }; });
+}
+
+/** 601822：会员/续费价目（原厂会员页就是这条命令）；不传 module_id 才会下发 app.pay */
+function fetchPayList(tid, dtype) {
+  const body = { tid: String(tid || '') };
+  if (dtype) body.dtype = String(dtype);
+  return appCall('601822', body, {
+    distribute: CONFIG.distribute || 'whkc', aver: '1.0.02', ssk: session.ssk || ''
+  }).then(function (d) {
+    const sh = (d && d.sys_head) || {};
+    const app = (d && d.app) || {};
+    const arr = Array.isArray(app.pay) ? app.pay : [];
+    const out = [];
+    arr.forEach(function (r) {
+      r = r || {};
+      if (!r.line1 && !r.line2) return;
+      out.push({ uuid: r.uuid || '', line1: String(r.line1 || ''), line2: String(r.line2 || ''),
+        param1: String(r.param1 || ''), module_id: String(r.module_id || ''), comment: r.comment || '',
+        description: String(r.description || ''), pay_chnl: String(r.pay_chnl || ''),
+        credit: String(r.credit || ''), productprice: String(r.productprice || ''),
+        marketprice: String(r.marketprice || ''), quanti: String(r.quanti || '') });
+    });
+    const tips = (app.paytips && (app.paytips.pay_tips || app.paytips.tips)) || '';
+    const first = ((d && d.body && d.body.rows && d.body.rows[0]) || null);
+    const exp = (first && first.expire_date) || '';
+    try {
+      wx.setStorageSync('kc_payinfo_at', String(Date.now()));
+      wx.setStorageSync('kc_pay_ret', (sh.ret_code || '') + '/' + (sh.ret_msg || '') + ' 行数' + out.length);
+      if (out.length) wx.setStorageSync('kc_payinfo', JSON.stringify(out));
+      if (tips) wx.setStorageSync('kc_pay_tips', String(tips));
+      if (exp) wx.setStorageSync('kc_pay_exp', String(exp));
+    } catch (e) {}
+    return { ok: String(sh.ret_code || '') === '000000', code: sh.ret_code,
+      msg: sh.ret_msg, rows: out, tips: tips, expire: String(exp || '') };
+  }).catch(function (e) {
+    try { wx.setStorageSync('kc_pay_ret', '异常:' + ((e && e.message) || e)); } catch (e2) {}
+    return { ok: false, rows: [], err: (e && e.message) || String(e) };
+  });
+}
+
 function call(code, body, opts) {
   const payload = {
     sys_head: buildHead(code),
@@ -657,6 +1028,8 @@ function call(code, body, opts) {
         return;
       }
       settled = true;
+      try { cachePay(data); } catch (eP) {}
+      try { cacheRespKeys(data, code); } catch (eK) {}
       const sysHead = data.sys_head;
       if (String(sysHead.ret_code || '') === KICK_CODE && session.ssk && code !== '102021') markKicked();
       const r = { ok: ok(sysHead), sysHead, body: data.body || {}, raw: data };
@@ -759,8 +1132,38 @@ function getDevMeta() {
   try { return wx.getStorageSync(KEY_DEVMETA) || null; } catch (e) { return null; }
 }
 
+/* 1.0.1771：通讯录/输入法带出来的号码常带空格、横杠、+86、全角数字（如 "138 8559 2314"），
+   后台按字面匹配账号，带这些字符就查不到人，报 SC0006 用户名错误。
+   统一在提交前只留数字，再去掉国家码 86。 */
+function normPhone(v) {
+  let s = String(v == null ? '' : v);
+  s = s.replace(/[０-９]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 65248); });
+  s = s.replace(/[^0-9]/g, '');
+  if (s.length === 13 && s.slice(0, 2) === '86') s = s.slice(2);
+  if (s.length === 14 && s.slice(0, 3) === '086') s = s.slice(3);
+  return s;
+}
+
+/* 1.0.1772：查一个手机号在后台开没开账号。
+   拿空密码去试探，不改任何东西：后台对已存在的号回 SC0007（密码错），
+   对不存在的号回 SC0006（用户名错误），正好能分辨。
+   网络不通时按"存在"处理，绝不因为网络抖就拦住用户。 */
+function probeUser(u) {
+  const nm = normPhone(u);
+  if (!nm) return Promise.resolve({ exists: false, code: 'EMPTY', msg: '号码是空的' });
+  return call(CONFIG.loginCode, { name: nm, paswd: '' }, { timeout: 10000 })
+    .then(function (r) {
+      const c = String((r && r.sysHead && r.sysHead.ret_code) || '');
+      if (c === '000000' || c === 'SC0007') return { exists: true, code: c, phone: nm };
+      if (c === 'SC0006') return { exists: false, code: c, phone: nm, msg: '这个手机号还没开通账号' };
+      return { exists: true, code: c || 'UNKNOWN', phone: nm };
+    })
+    .catch(function () { return { exists: true, code: 'NET', phone: nm }; });
+}
+
 function loginRaw(name, pwdToSend) {
-  return call(CONFIG.loginCode, { name: name, paswd: pwdToSend });
+  const nm = normPhone(name) || String(name == null ? '' : name).trim();
+  return call(CONFIG.loginCode, { name: nm, paswd: pwdToSend });
 }
 
 function login(name, paswd, remember) {
@@ -847,16 +1250,32 @@ function savePlate(plate, tid) {
 const AV_HOST = 'https://iili.io/';
 function avUrlOf(id) { return id ? (AV_HOST + String(id).replace(/[^A-Za-z0-9._-]/g, '') + '.jpg') : ''; }
 
-/** 备注位总长卡在 52 个字符以内：头像键 A 最要紧，超长先挤 WASH（洗车标记，默认关），再挤 MODEL、YEAR */
+/** 备注位总长卡在 52 个字符以内：头像键 A 最要紧，超长先挤 MODEL（正式字段 vel_model 还有一份），
+ *  再挤 YEAR，最后才挤 WASH，保证头像 id 不会被平台截断。 */
 function remarkCap(tag) {
   var m = String(tag || '').match(/^#KC\{([^}]*)\}$/);
   if (!m) return tag;
   var parts = m[1] ? m[1].split(',') : [];
   function build() { return '#KC{' + parts.join(',') + '}'; }
-  function del(k) { parts = parts.filter(function (x) { return x.indexOf(k + ':') !== 0; }); }
   if (build().length <= 52) return build();
-  ['WASH', 'MODEL', 'YEAR'].forEach(function (k) { if (build().length > 52) del(k); });
-  return build();
+  // 平台把备注位硬截到 52 个字符，截到半个键（如 WASH:0 → WA）就读不回来。
+  // 所以自己先裁干净：从尾部整条删键，A（头像 id）永远保最前、绝不删
+  var guard = 0;
+  while (build().length > 52 && guard++ < 16) {
+    var cut = -1;
+    for (var i = parts.length - 1; i >= 0; i--) {
+      if (parts[i].indexOf('A:') !== 0) { cut = i; break; }
+    }
+    if (cut < 0) break;
+    parts.splice(cut, 1);
+  }
+  var out = build();
+  if (out.length > 52) {                       // 只剩 A 还超长：截到 52 内最后一个逗号，保证是完整键
+    var head = out.slice(0, 51);
+    var j = head.lastIndexOf(',');
+    out = j > 0 ? (head.slice(0, j) + '}') : out;
+  }
+  return out;
 }
 
 /** 把头像 id 写进车辆备注位，写完回读核对 */
@@ -873,7 +1292,7 @@ function avatarPush(id) {
       if (q > 0) obj[x.slice(0, q).trim()] = x.slice(q + 1).trim();
     });
     obj.A = String(id);
-    var order = ['LPN', 'MODEL', 'YEAR', 'WASH', 'A'];
+    var order = ['A', 'LPN', 'MODEL', 'YEAR', 'WASH'];   // 头像 id 放最前，保证不会被挤掉
     var keys = order.filter(function (k) { return obj[k]; })
       .concat(Object.keys(obj).filter(function (k) { return order.indexOf(k) < 0; }));
     var tag = remarkCap('#KC{' + keys.map(function (k) { return k + ':' + obj[k]; }).join(',') + '}');
@@ -882,6 +1301,7 @@ function avatarPush(id) {
       return call('20101107', { tid: t }, { timeout: 8000 }).then(function (r3) {
         var back = String(((r3 && r3.body && r3.body.remark) || ''));
         var good = back.indexOf('A:' + id) >= 0;
+        try { if (good) localStorage.setItem('kc_av_id', String(id)); } catch (eAv) {}
         return { ok: good, msg: good ? '' : '备注位被截断' };
       }).catch(function () { return { ok: true, msg: '' }; });
     });
@@ -900,6 +1320,7 @@ function avatarPull() {
       var q = x.indexOf(':');
       if (q > 0 && x.slice(0, q).trim() === 'A') id = x.slice(q + 1).trim();
     });
+    try { if (id) localStorage.setItem('kc_av_id', String(id)); } catch (eP) {}
     return { id: id, url: avUrlOf(id) };
   }).catch(function () { return { id: '', url: '' }; });
 }
@@ -915,7 +1336,7 @@ function mergeKcRemark(rk, patch) {
     });
   } catch (e) {}
   for (var k in patch) { if (patch[k]) obj[k] = patch[k]; }
-  if (!obj.WASH && !obj.A) obj.WASH = '0';
+  if (!obj.WASH && !obj.A) obj.WASH = '0';   // 有头像 id 时不再强行塞 WASH，省字符给 A
   var order = ['LPN', 'MODEL', 'YEAR', 'VIN', 'WASH'];
   var keys = order.filter(function (k) { return obj[k]; }).concat(Object.keys(obj).filter(function (k) { return order.indexOf(k) < 0; }));
   return remarkCap('#KC{' + keys.map(function (k) { return k + ':' + obj[k]; }).join(',') + '}');
@@ -1251,6 +1672,12 @@ function decodeVst(vst, isCy) {
     };
   }
   return {
+    // 位序照原厂 comm_ext.js 的 getVStatus（这台 YZ102 实测）：
+    //   左前和右后的位是反的 —— 原厂页面里 dor_lf 取的就是 dor_rb 那一位。
+    //   实车验证：手动开左前门，车机报的是 0x08，以前按“0x01=左前”解就显示成右后门。
+    //   vst 第 1 字节：0x08 左前门 0x02 左后门 0x04 右前门 0x01 右后门
+    //                 0x10 尾门 0x20 前门 0x40 大灯 0x80 小灯
+    //   vst 第 2 字节：0x08 左前窗 0x02 左后窗 0x04 右前窗 0x01 右后窗 0x10 天窗
     dorLF: bit(b0, 8),
     dorRF: bit(b0, 4),
     dorLB: bit(b0, 2),
@@ -1259,13 +1686,11 @@ function decodeVst(vst, isCy) {
     trunk: bit(b0, 0x10),
     ligBig: bit(b0, 0x40),
     ligSml: bit(b0, 0x80),
-    // 0x08 = 左前窗开（兼“有窗开”总位）
-    // 0x04 = 右前窗开（实车核对：关=0、开=1，正相）
-    wndst: (b1 & 0x08) > 0 ? '1' : '0',
-    wndLF: bit(b1, 0x08),
-    wndRF: bit(b1, 0x04),
-    wndLB: bit(b1, 0x02),
-    wndRB: bit(b1, 0x01),
+    wndst: (b1 & 0x0f) > 0 ? '1' : '0',
+    wndLF: bit(b1, 8),
+    wndRF: bit(b1, 4),
+    wndLB: bit(b1, 2),
+    wndRB: bit(b1, 1),
     wndTop: bit(b1, 0x10),
     brkHan: bit(b2, 1),
     brkFot: bit(b2, 2),
@@ -1299,6 +1724,34 @@ const CAR_KEYS = {
   sync: ['sdt'],
   eng: ['eng']
 };
+
+/** vst 变化记录：每次车况回来跟上一帧比，变了就把「哪一字节哪一位变了」记下来。
+ *  用户做一次动作（拉手刹/开车门）再看这个记录，就知道那一位到底在哪，不用猜。 */
+function noteVst(v) {
+  try {
+    if (!v || String(v).length < 16) return;
+    v = String(v).toUpperCase();
+    const last = state.vstLast || '';
+    state.vstLast = v;
+    if (last === v) return;
+    const arr = JSON.parse(localStorage.getItem('kc_vst_log') || '[]');
+    const diff = [];
+    if (last.length === 16) {
+      for (let i = 0; i < 8; i++) {
+        const a = parseInt(last.substr(i * 2, 2), 16), b = parseInt(v.substr(i * 2, 2), 16);
+        const x = a ^ b;
+        for (let k = 0; k < 8; k++) if ((x >> k) & 1) diff.push(i + ':' + k + '>' + ((b >> k) & 1));
+      }
+    }
+    arr.push({ t: Date.now(), v: v, d: diff });
+    while (arr.length > 40) arr.shift();
+    localStorage.setItem('kc_vst_log', JSON.stringify(arr));
+  } catch (e) {}
+}
+
+function vstLog() {
+  try { return JSON.parse(localStorage.getItem('kc_vst_log') || '[]'); } catch (e) { return []; }
+}
 
 function liveCar() {
   const st = getStatus().data || {};
@@ -1334,6 +1787,7 @@ function liveCar() {
       if (out.eng === undefined) out.eng = d.eng;
       out.vst = vst;
       out.vstDecoded = d;
+      try { noteVst(vst); } catch (eV) {}
       out.isCy = isCy;
     }
   }
@@ -1355,6 +1809,15 @@ function fetchStatus(preferTid) {
     const prevS = (getStatus().data) || {};
     if (!s.range && prevS.range) s.range = prevS.range;
     if (prevS.rangeProbe) s.rangeProbe = prevS.rangeProbe;
+    /* 1.0.1777：这里每次都用新对象覆盖状态，把 203100 取回来的续航真值（rangeVal/rangeAt）
+       一起冲掉了 —— 界面只好退回去读旧的 s.range，于是就变成“只有退出重进才更新”。
+       现在把车机真值、车况、extra 一并带过来。 */
+    if (prevS.rangeVal) { s.rangeVal = prevS.rangeVal; s.rangeAt = prevS.rangeAt; }
+    if (prevS.extra) s.extra = prevS.extra;
+    if (prevS.extraLog) s.extraLog = prevS.extraLog;
+    if (prevS.airAt) s.airAt = prevS.airAt;
+    if (prevS.state) s.state = prevS.state;
+    if (prevS.keepMileage && !s.keepMileage) s.keepMileage = prevS.keepMileage;
     const meta = getDevMeta();
     if (meta && meta.aircond && (!(dev.lloc && dev.lloc.aircond))) {
       s.aircond = s.aircond || meta.aircond;
@@ -1458,12 +1921,14 @@ const SETTING_FIELDS = {
   pUnlock:   { field: '303153', code: '303153', idx: 0x063, src: 'drole' }, // P档解锁
   mirror:    { field: '303154', code: '303154', idx: 0x064, src: 'drole' }, // 倒车后视镜自动下翻
   gps:       { field: 'mod_0D', code: '303551', idx: 0x00D, src: 'urole' }, // GPS 开关
-  // 【原厂 dev_config.xml 实测对齐 2026-12-05】icon_dc_dblight 挂在 303155、icon_dor_dblight 挂在 303156：
-  //   303155 = 倒车双闪、303156 = 开门双闪。之前把这两项当 303156/303157，整条错了一位，
-  //   于是“倒车双闪”读到的其实是开门那一格，看起来正好相反。
-  revHazard: { field: '303155', code: '303155', idx: 0x065, src: 'drole' }, // 倒车双闪提示设置
-  doorHazard:{ field: '303156', code: '303156', idx: 0x066, src: 'drole' }, // 开门双闪提示设置
-  horn:      { field: '303157', code: '303157', idx: 0x067, src: 'drole' }  // 锁车喇叭提示音（原厂该格无图标，独立占 303157）
+  // 【原厂 dev_config.xml 再核对 2026-12-12】按 abslabel/absswitch 的先后顺序逐条读出来：
+  //   303155 = 锁车喇叭提示音、303156 = 倒车双闪提示设置、303157 = 开门双闪提示设置。
+  //   之前整体错了一格（把 155 当倒车双闪、157 当喇叭），所以用户看到“倒车双闪”和“锁车喇叭”数据相反。
+  horn:      { field: '303155', code: '303155', idx: 0x065, src: 'drole' }, // 锁车喇叭提示音
+  // 【2026-12-15 用户实测纠正】打开“开门双闪”，挂倒档却闪 —— 说明这两项的码正好装反了：
+  //   303157 才是倒车双闪、303156 才是开门双闪，位也跟着对调。
+  revHazard: { field: '303157', code: '303157', idx: 0x067, src: 'drole' }, // 倒车双闪提示设置
+  doorHazard:{ field: '303156', code: '303156', idx: 0x066, src: 'drole' }  // 开门双闪提示设置
 };
 
 /** 从车机上报的 urole/drole 位图里取某一位（真实值，车机在线时有效） */
@@ -1515,7 +1980,15 @@ function setSetting(key, on) {
   const body = { operator: '1' };
   if (tid) body.tid = tid;
   body[cfg.field] = on ? '1' : '0';   // 保留语义字段，平台/车机认哪个算哪个
-  return call(cfg.code, body, { timeout: 8000 });
+  /* 1.0.1723：先走日常通道（不折腾登录态），失败再走 APP 通道兜底。
+     1722 反过来先走 APP 通道，等于每点一下开关都要换一次原生票据、把会话挤掉，
+     反而更不稳。 */
+  return call(cfg.code, body, { timeout: 8000 }).then(function (r) {
+    if (r && r.ok) return r;
+    return acall(cfg.code, body);
+  }).catch(function () {
+    return acall(cfg.code, body);
+  });
 }
 
 function curTid() {
@@ -1699,7 +2172,11 @@ function fetchExtras(only) {
         if (r && r.body && typeof r.body === 'object') {
           extra = Object.assign({}, extra, r.body);
           st.extra = extra;
-          if (code === '203100') st.airAt = Date.now();   // 记下这条 aircond 的取样时间
+          if (code === '203100') { st.airAt = Date.now();
+            // 1.0.1765：记下续航(car mil_left)的取样时间，界面据此判断数据是否新鲜
+            var _ml = (r.body && r.body.mil_left) !== undefined ? r.body.mil_left : null;
+            if (_ml !== null && Number(_ml) > 0) { st.rangeVal = Math.round(Number(_ml)); st.rangeAt = Date.now(); }
+          }
           saveStatus(st);
           try {
             const t = JSON.stringify(r.body);
@@ -1747,6 +2224,15 @@ function refreshDevRaw(tid) {
     if (prev.state) s.state = prev.state;
     if (!s.range && prev.range) s.range = prev.range;
     if (prev.rangeProbe) s.rangeProbe = prev.rangeProbe;
+    /* 1.0.1778：这里同样用新对象整份覆盖状态。getCarState() 的最后一步就是调它，
+       而 203100 的续航真值（rangeVal/rangeAt）刚好在前一步刚写进去 —— 结果被这一下冲掉，
+       界面永远读不到新续航，只能读旧缓存，所以“退出重进也不行”。
+       现在把车机真值与 extra 一并带过来。 */
+    if (prev.rangeVal) { s.rangeVal = prev.rangeVal; s.rangeAt = prev.rangeAt; }
+    if (prev.extra) s.extra = prev.extra;
+    if (prev.extraLog) s.extraLog = prev.extraLog;
+    if (prev.airAt) s.airAt = prev.airAt;
+    if (prev.keepMileage && !s.keepMileage) s.keepMileage = prev.keepMileage;
     saveStatus(s);
     return s;
   }).catch(function (e) {
@@ -1773,7 +2259,12 @@ function getCarState() {
         const lc = liveCar();
         const need = ['range', 'locked', 'window', 'doorLF', 'doorRF', 'doorLB', 'doorRB'];
         const still = need.filter(function (k) { return lc[k] === undefined; });
-        if (!still.length) return null;
+        /* 1.0.1765：以前只要本地存过一次续航(lc.range 有值)，这里就认为“数据齐了”直接返回，
+           203100 从此再也不请求 —— 续航就永久停在第一次拿到的那个数上，跟仪表越差越远。
+           现在续航单独判新鲜度：超过 60 秒没重新取过，就照样去查一次车况。 */
+        const _rAt = Number(s.rangeAt || 0) || 0;
+        const rangeStale = !_rAt || (Date.now() - _rAt) > 60 * 1000;
+        if (!still.length && !rangeStale) return null;
         return sleep(1500).then(function () { return refreshDevRaw(tid); });
       })
       .then(function () { return fetchExtras(); })
@@ -1948,6 +2439,129 @@ function pickAuthList(body) {
   return arr || [];
 }
 
+/* ================= 预约启动（服务器任务：101050 添加 / 101051 删除 / 101052 查询） =================
+ *  tskcode 303120 = 预约启动；week "0"=每天，其余用 1~7 串（与本机 days 同一套数字）
+ *  实测：101052 查、101051 删都通；101050 写入这台车回 TD0109（平台侧没给这台开任务表）
+ *  → 写失败不弹错，本机闹钟照旧兜底，平台一开通就自动生效
+ */
+function tmWeekOf(days) {
+  const d = String(days || '1234567');
+  return d === '1234567' ? '0' : d;
+}
+function tmNextRun(days, hh, mm) {
+  const now = new Date();
+  const H = Number(hh) || 0, M = Number(mm) || 0;
+  for (let i = 0; i < 8; i++) {
+    const t = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i, H, M, 0, 0);
+    if (t.getTime() <= now.getTime()) continue;
+    const w = t.getDay() === 0 ? 7 : t.getDay();
+    if (String(days || '1234567').indexOf(String(w)) >= 0) return Math.floor(t.getTime() / 1000);
+  }
+  return Math.floor(now.getTime() / 1000) + 86400;
+}
+function tmPad(n){let s=String(n);while(s.length<2)s='0'+s;return s}
+function acall(code,body){return acallTry(code,body,0)}
+function acallTry(code,body,n){
+  var opts=session.androidSsk?{ssk:session.androidSsk}:{};
+  return appCall(code,body,opts).then(function(d){
+    if(!d||d.__err){return{ok:false,sysHead:{ret_code:"NET",ret_msg:(d&&d.__err)||"网络异常"},body:{},raw:{}}}
+    var sh=d.sys_head||{},c=String(sh.ret_code||"");
+    var okk=(sh.status==="S")||c==="000000";
+    // 1.0.1723：SE0002=票据渠道不对，换原生票据再打一次
+    if(!okk&&n<1&&(c==="SE0002"||/channel/i.test(String(sh.ret_msg||"")))){
+      try{delete session.androidSsk}catch(e0){}
+      return ensureAndroidSsk().then(function(sk){
+        if(!sk)return{ok:false,sysHead:sh,body:d.body||{},raw:d};
+        return acallTry(code,body,n+1);
+      });
+    }
+    return{ok:okk,sysHead:sh,body:d.body||{},raw:d};
+  })
+};function timerBody(o,fmt){const tid=curTid();const hm=String(o&&o.hm||"0740");const hh=hm.length>=4?hm.slice(0,2):hm;const mm=hm.length>=4?hm.slice(2,4):"00";const days=String(o&&o.days||"1234567");const body={tid:tid,term_id:tid,mode:"M",tskcode:"303120",hour:String(Number(hh)||0),min:String(Number(mm)||0),sec:"0",week:(o&&o.week!==undefined&&o.week!=="")?String(o.week):tmWeekOf(days),mon_zero:"1",enable:o&&Number(o.on)===0?"0":"1",run_next:tmRunNext(fmt||"sec",days,hh,mm)};if(o&&o.task_id)body.task_id=String(o.task_id);return body}function tmNextDate(days,hh,mm){const now=new Date;const H=Number(hh)||0,M=Number(mm)||0;for(let i=0;i<8;i++){const t=new Date(now.getFullYear(),now.getMonth(),now.getDate()+i,H,M,0,0);if(t.getTime()<=now.getTime())continue;const w=t.getDay()===0?7:t.getDay();if(String(days||"1234567").indexOf(String(w))>=0)return t}return new Date(now.getTime()+864e5)}
+function tmPad(n){n=Number(n)||0;return n<10?"0"+n:String(n)}
+function tmRunNext(fmt,days,hh,mm){const t=tmNextDate(days,hh,mm);if(fmt==="s14")return""+t.getFullYear()+tmPad(t.getMonth()+1)+tmPad(t.getDate())+tmPad(t.getHours())+tmPad(t.getMinutes())+"00";if(fmt==="s12")return""+t.getFullYear()+tmPad(t.getMonth()+1)+tmPad(t.getDate())+tmPad(t.getHours())+tmPad(t.getMinutes());if(fmt==="dash")return""+t.getFullYear()+"-"+tmPad(t.getMonth()+1)+"-"+tmPad(t.getDate())+" "+tmPad(t.getHours())+":"+tmPad(t.getMinutes())+":00";return String(Math.floor(t.getTime()/1e3))}
+function tmOk(r){if(!r||!r.ok)return false;const sh=r.sysHead||{};return!/不能为空|失败|错误|invalid|error/i.test(String(sh.ret_msg||""))}
+function tmTaskId(r){try{const b=(r&&r.body)||{};if(b.task_id)return String(b.task_id);if(b.rows&&b.rows.length&&b.rows[0]&&b.rows[0].task_id)return String(b.rows[0].task_id)}catch(e){}return""}
+function tmFmtOf(){try{return localStorage.getItem("kc_tm_fmt")||""}catch(e){return""}}
+function timerAdd(o){const fmts=["sec","s14","s12","dash"];const pref=tmFmtOf();if(pref&&fmts.indexOf(pref)>0){fmts.splice(fmts.indexOf(pref),1);fmts.unshift(pref)}let i=0;function step(){if(i>=fmts.length)return Promise.resolve({ok:false,code:"FMT",msg:"云端不接受 run_next 的任何格式"});const f=fmts[i++];return acall("101050",timerBody(o,f)).then(function(r){const sh=(r&&r.sysHead)||{};if(tmOk(r)){try{localStorage.setItem("kc_tm_fmt",f)}catch(e0){}return{ok:true,code:sh.ret_code||"",msg:sh.ret_msg||"",task_id:tmTaskId(r),fmt:f}}if(/run_next/i.test(String(sh.ret_msg||"")))return step();return{ok:false,code:sh.ret_code||"",msg:sh.ret_msg||"接口返回失败"}}).catch(function(e){return{ok:false,code:"NET",msg:(e&&e.message)||"网络异常"}})}return step()}
+function tmWeekList(days){var d=String(days||"1234567");if(d==="1234567"||d==="0")return["0"];var out=[];for(var i=0;i<d.length;i++){var c=d.charAt(i);if(c>="1"&&c<="7"&&out.indexOf(c)<0)out.push(c)}return out.length?out:["0"]}
+function tmClone(o){var r={};for(var k in o){if(o.hasOwnProperty(k))r[k]=o[k]}return r}
+function timerSync(o,oldIds){
+  function prep(){
+    var hm=String((o&&o.hm)||"");
+    var hh=hm.slice(0,2), mm=hm.slice(2,4);
+    return timerList().then(function(l){
+      var dupe=[];
+      ((l&&l.rows)||[]).forEach(function(x){
+        var xh=("0"+String(x.hour==null?"0":x.hour)).slice(-2);
+        var xm=("0"+String(x.min==null?"0":x.min)).slice(-2);
+        if(xh===hh && xm===mm && x.task_id) dupe.push(String(x.task_id));
+      });
+      return dupe;
+    }).catch(function(){return []});
+  }
+  return prep().then(function(dupe){
+    var olds=(dupe||[]).concat(oldIds||[]).map(String).filter(function(x){return x&&x!=="undefined"&&x!=="null"});
+    var weeks=tmWeekList(o&&o.days);
+    var ids=[], fmts=[], lastErr="";
+    function one(i){
+      if(i>=weeks.length) return Promise.resolve({ok:true});
+      var oo=tmClone(o||{}); oo.week=weeks[i];
+      return timerAdd(oo).then(function(r){
+        if(r&&r.ok){ if(r.task_id) ids.push(r.task_id); if(r.fmt) fmts.push(r.fmt); }
+        else { lastErr=(r&&r.msg)||lastErr||"接口没接"; }
+        return one(i+1);
+      });
+    }
+    return one(0).then(function(){
+      if(!ids.length) return {ok:false,msg:lastErr||"云端没接上"};
+      olds.forEach(function(id){ try{ var p=timerDel(id); if(p&&p.catch)p.catch(function(){}); }catch(e){} });
+      return {ok:true,msg:"云端已接"+(ids.length>1?(" "+ids.length+" 条"):""),task_id:ids.join(","),fmt:fmts.length?fmts[0]:""};
+    });
+  });
+}
+function timerList(){return acall("101052",{tid:curTid()}).then(function(r){const b=r.body||{};return{ok:!!r.ok,rows:b.rows&&b.rows.length?b.rows:[],msg:(r.sysHead||{}).ret_msg||""}}).catch(function(e){return{ok:false,rows:[],msg:e&&e.message||"网络异常"}})}function timerDel(id){const tid=curTid();return acall("101051",{tid:tid,term_id:tid,task_id:String(id==null?"":id)}).then(function(r){return{ok:!!r.ok,msg:(r.sysHead||{}).ret_msg||""}}).catch(function(e){return{ok:false,msg:e&&e.message||"网络异常"}})}
+
+
+/** 实时视频：303710 取播放地址。车上要先绑视频设备头（201110 模块明细里有 module_id），
+ *  没绑就回 TE1910「请先绑定设备头再操作」，这叫硬件没装，客户端绕不过去 */
+function videoLive(moduleId) {
+  const tid = curTid();
+  const body = { tid: tid };
+  if (moduleId) body.module_id = String(moduleId);
+  return call('303710', body, { timeout: 30000 }).then(function (r) {
+    const sh = r.sysHead || {}, b = r.body || {};
+    return { ok: !!r.ok, url: b.url || '', uuid: b.uuid || '', code: sh.ret_code || '', msg: sh.ret_msg || '' };
+  }).catch(function (e) { return { ok: false, url: '', uuid: '', code: 'NET', msg: (e && e.message) || '网络异常' }; });
+}
+
+/** 检查版本更新：走平台 108101（厂家后台传了包才回 rows）；
+ *  rows 里字段名各家不一，常见几个都挑一遍，挑不到就当作没新版 */
+function checkUpdate() {
+  var ver = String(window.APP_VER || '1.0').replace(/^v/i, '');
+  var body = { aver: ver, chnl: 'android', hver: '' };
+  var t = curTid(); if (t) body.tid = t;
+  return call('108101', body, { timeout: 12000 }).then(function (r) {
+    var rows = ((r && r.body && r.body.rows) || []);
+    var x = rows[0] || {};
+    function pick() {
+      for (var i = 0; i < arguments.length; i++) {
+        var v = x[arguments[i]];
+        if (v !== undefined && v !== null && String(v).trim() !== '') return String(v).trim();
+      }
+      return '';
+    }
+    return {
+      ok: !!(r && r.ok), has: rows.length > 0,
+      ver: pick('ver', 'aver', 'version', 'app_ver', 'sver', 'newver'),
+      url: pick('url', 'down_url', 'dl_url', 'downurl', 'apk', 'file', 'path'),
+      note: pick('desc', 'memo', 'remark', 'note', 'content', 'msg'),
+      size: pick('size', 'file_size'),
+      md5: pick('md5', 'file_md5')
+    };
+  }).catch(function (e) { return { ok: false, has: false, err: (e && e.message) || '网络异常' }; });
+}
+
 function getAuthList() {
   const tid = curTid();
   const one = function (code, mode) {
@@ -1980,7 +2594,21 @@ function clampEnd(v) {
 /** 授权权限位单独下发：原厂 10003510（auth_role）。100033 只建授权关系，不带权限就不给控车 */
 function setAuthRole(role) {
   const tid = curTid();
-  return call('10003510', { tid: tid, term_id: tid, auth_role: String(role == null ? 15 : role) });
+  /* 1.0.1756：这条偶发 request:fail timeout（后台慢/网络抖），失败就静默重试 ——
+     少了权限位对方只能看不能控，比"慢一点"影响大得多 */
+  const one = function () {
+    return call('10003510', { tid: tid, term_id: tid, auth_role: String(role == null ? 15 : role) }, { timeout: 12000 });
+  };
+  const attempt = function (n) {
+    return one().catch(function (e) { return { ok: false, msg: (e && e.message) || 'request:fail timeout' }; })
+      .then(function (r) {
+        if (r && r.ok !== false) return r;
+        if (n <= 1) return r;
+        return new Promise(function (res) { setTimeout(res, 1600); })
+          .then(function () { return attempt(n - 1); });
+      });
+  };
+  return attempt(2);
 }
 
 /** 读回当前授权权限位：原厂 20108011 */
@@ -1996,13 +2624,14 @@ function addAuth(opt) {
   const pwd = o.pwd ? String(o.pwd) : '';
   // 登录时密码按 SHA1 大写发送（见 login()），授权设的密码必须同一规则，否则对方登不上
   const pwdSend = pwd ? sha1(pwd).toUpperCase() : '';
+  const usrN = normPhone(o.usr) || (o.usr || '');
   const body = {
     tid: tid,
     term_id: tid,
     authmode: 'shareusr',
-    auth_usr: o.usr || '',
-    lname: o.usr || '',
-    auth_lname: o.name || o.usr || '',
+    auth_usr: usrN,
+    lname: usrN,
+    auth_lname: o.name || usrN,
     // 权限位：lock(1)+start(2)+bt(4)+gps(8) 全给
     grp: '15',
     auth_role: '15',
@@ -2015,16 +2644,22 @@ function addAuth(opt) {
   }
   return call('100033', body).then(function (r) {
     if (r && r.ok === false) return r;
-    // 原厂流程：100033 建关系 → 10003510 下发权限位。少了这步就是"能读不能控"
-    return setAuthRole('15').then(function (rr) {
-      if (rr && rr.ok === false) {
-        window.__authRoleErr = (rr.sysHead && (rr.sysHead.ret_msg || rr.sysHead.ret_code)) || '权限位被拒';
-      } else { window.__authRoleErr = ''; }
-      return r;
-    }, function (e) {
-      window.__authRoleErr = (e && e.message) || '权限接口异常';
-      return r;
-    });
+    /* 1.0.1758：原厂流程是 100033 建关系 → 10003510 下发权限位，少了权限位就"能读不能控"。
+       但权限位这条后台常常要几十秒才回，以前跟着一起等，界面就卡在"提交中"。
+       现在 100033 一成功立刻把结果给界面，权限位在后台自己下发（带重试），
+       结果写进 __authRoleErr，界面 6 秒后看一眼，没到就提示点「转发」补。 */
+    try { if (typeof window !== 'undefined') window.__authRoleErr = ''; } catch (eW0) {}
+    setTimeout(function () {
+      setAuthRole('15').then(function (rr) {
+        var bad = (rr && rr.ok === false)
+          ? ((rr.sysHead && (rr.sysHead.ret_msg || rr.sysHead.ret_code)) || '权限位被拒') : '';
+        try { if (typeof window !== 'undefined') window.__authRoleErr = bad; } catch (eW1) {}
+        if (bad) console.log('auth_role 没下发：' + bad + '（点「转发」可补）');
+      }, function (e) {
+        try { if (typeof window !== 'undefined') window.__authRoleErr = (e && e.message) || '权限接口异常'; } catch (eW2) {}
+      });
+    }, 0);
+    return r;
   });
 }
 
@@ -2623,7 +3258,7 @@ function acDefog() {
 /* ============ 坐标转换：WGS84 → GCJ-02 ============
  *  车机上报的是原始 GPS（WGS84），国内地图（腾讯/高德）用的是 GCJ-02（火星坐标）。
  *  原厂就是靠 com.hyll.map.MapUtils 做这一步转换（EARTH_RADIUS 6378245.0、ee 0.006693421622965943），
- *  不转的话，贵州一带画出来会偏几百米 —— 这就是之前"车不在地图上那个点"的原因。
+ *  不转的话，某些地区画出来会偏几百米 —— 这就是之前"车不在地图上那个点"的原因。
  */
 const PI = Math.PI;
 const X_PI = (PI * 3000.0) / 180.0;
@@ -2822,6 +3457,8 @@ function haversine(a, b) {
 
 module.exports = {
   CONFIG,
+  normPhone,
+  probeUser,
   loadStorage,
   saveSession,
   accountList,
@@ -2829,6 +3466,11 @@ module.exports = {
   switchAccount,
   switchAccountLogin,
   call,
+  probePayInfo,          // 880001：主动取服务器 App 配置（里面的 payinfo 就是会员套餐）
+  fetchPayList,          // 601822：会员价目（服务器下发 app.pay / paytips / 到期日）
+  fetchNfcList,          // 100140：NFC 卡列表（原厂「NFC卡匹配」页）
+  saveNfcName,           // 100143：改 NFC 卡名
+  extractPayRows,        // 从任意回包里扒套餐行
   login,
   autoLogin,
   logout,
@@ -2840,6 +3482,22 @@ module.exports = {
   markWxBound,
   devList,
   mapDevice,
+  /* 1.0.1779：只做“催车机上报车况 + 重取列表”这一件事，自带超时。
+     首页单独一条车道调它，跟 getCarState 互不牵连 —— 门/锁/窗状态不会再因为
+     某一次请求卡住而永久停在旧值。 */
+  wakeCarState(tid) {
+    const t = tid || curTid();
+    if (!t) return Promise.resolve(null);
+    const wait = function (ms) {
+      return new Promise(function (res) { setTimeout(function () { res(null); }, ms); });
+    };
+    return Promise.race([
+      call('203180', { tid: t }, { timeout: 10000 }),
+      wait(12000)
+    ]).then(function (r) {
+      return wait(1200).then(function () { return refreshDevRaw(t); }).then(function () { return r; });
+    }).catch(function () { return null; });
+  },
   getDrivers(tid) {
     return call('20101106', { tid: tid || session.tid || '' });
   },
@@ -2909,7 +3567,13 @@ module.exports = {
   seatSet,
   seatCode,
   getAuthList,
+  checkUpdate,
+  videoLive,
+  timerAdd,
+  timerList,
+  timerDel,
   addAuth,
+  setAuthRole,
   delAuth,
   devRole,
   getStatus,
@@ -2971,11 +3635,19 @@ function cleanName(x) {
   return n;
 }
 /** 本车 MAC 的几路来源：服务器下发 / 上次绑定记住的 / 本机实车兜底 */
-/** 这台车机的地址指纹：首字节每次重启会变，后 5 段固定 22:33:16:7F:EF */
-const CAR_SUFFIX = '2233167FEF';
+/** 这台车机的地址指纹：首字节每次重启会变，后 5 段固定。
+    尾段从服务器下发的地址里取，包里不写死。 */
+function carSuffix() {
+  try {
+    const md = wx.getStorageSync('kc_devmeta') || {};
+    const n = normMac(md.btMac || '');
+    return n.length === 12 ? n.slice(2) : '';
+  } catch (e) { return ''; }
+}
 function macIsCar(v) {
   const n = normMac(v);
-  return n.length === 12 && n.slice(2) === CAR_SUFFIX;
+  const sfx = carSuffix();
+  return n.length === 12 && !!sfx && n.slice(2) === sfx;
 }
 function curCarTid() {
   try { return String((wx.getStorageSync('kc_devmeta') || {}).tid || '').toUpperCase(); } catch (e) { return ''; }
@@ -2992,8 +3664,18 @@ function myMacs() {
   // 历史记录只在“同一台车”时才算本车，换车后不会连回旧车
   const sameCar = function (rec) { return !tid || !rec || !rec.tid || String(rec.tid).toUpperCase() === tid; };
   try { const m = wx.getStorageSync('kc_devmeta') || {}; push(m.btMac, true); } catch (e) {}
-  try { const t = targetDevice() || {}; if (sameCar(t)) { push(t.mac); push(t.deviceId); } } catch (e) {}
-  try { const l = wx.getStorageSync('kc_lastble') || {}; if (sameCar(l)) push(l.deviceId); } catch (e) {}
+  // 原厂认的是“本车那条记录 + 车机名字”，不是写死的地址段：名字对得上就认
+  const nameOk = function (rec) {
+    if (!rec) return false;
+    const nm = String(rec.name || rec.deviceName || '').toUpperCase();
+    if (!nm) return false;
+    let bn = '';
+    try { bn = String((wx.getStorageSync('kc_devmeta') || {}).btName || '').toUpperCase().slice(0, 8); } catch (eN) {}
+    const tid0 = curCarTid();
+    return (!!bn && nm.indexOf(bn) >= 0) || (!!tid0 && nm.indexOf(tid0) >= 0);
+  };
+  try { const t = targetDevice() || {}; if (sameCar(t)) { push(t.mac); push(t.deviceId); if (nameOk(t)) push(t.mac || t.deviceId, true); } } catch (e) {}
+  try { const l = wx.getStorageSync('kc_lastble') || {}; if (sameCar(l)) { push(l.deviceId); if (nameOk(l)) push(l.deviceId, true); } } catch (e) {}
   try { const b = wx.getStorageSync('kc_ble_mac') || {}; if (sameCar(b)) push(b.deviceId); } catch (e) {}
   return out;
 }
@@ -3249,6 +3931,30 @@ function parseStatus69(data) {
   if (h.length < 12) return null;
   const old = (state.vst && state.vst.length === 16) ? state.vst : '0000001000000000';
   const vst = (h.substr(2, 6) + h.substr(10, 2) + h.substr(8, 2) + old.substr(10, 6)).toUpperCase();
+  // 状态字是 data[1]、data[2]、data[3]（原厂 parserStatus69：vst = msg[2..8] + ...，前面那个 data[0] 是帧标志，不是状态）。
+  // 以前这里按 data[0]/data[1] 取，等于拿帧标志当状态字 —— 手刹/脚刹/门/锁全是从常量 0x02 里读出来的死值，
+  // 所以“拉手刹不切换”。位定义照原厂 comm_ext.js：byte2 bit0=手刹、bit1=脚刹、bit2=空调、bit3=ACC、bit4=引擎、bit5=中控锁。
+  const yz = (function () {
+    const b0 = h.length >= 4 ? parseInt(h.substr(2, 2), 16) : NaN;
+    const b1 = h.length >= 6 ? parseInt(h.substr(4, 2), 16) : NaN;
+    const b2 = h.length >= 8 ? parseInt(h.substr(6, 2), 16) : NaN;
+    if (!isFinite(b0) || !isFinite(b1) || !isFinite(b2)) return null;
+    return {
+      // 状态字（data[3]）与原厂 vcl_*/brk_* 一一对应
+      hand: (b2 & 0x01) ? 1 : 0, foot: (b2 & 0x02) ? 1 : 0,
+      air: (b2 & 0x04) ? 1 : 0, acc: (b2 & 0x08) ? 1 : 0,
+      eng: (b2 & 0x10) ? 1 : 0, lock: (b2 & 0x20) ? 1 : 0,
+      // 门在 data[1]：0x01 左前 0x02 左后 0x04 右前 0x08 右后 0x10 尾门
+      lf: (b0 & 0x01) ? 1 : 0, lb: (b0 & 0x02) ? 1 : 0,
+      rf: (b0 & 0x04) ? 1 : 0, rb: (b0 & 0x08) ? 1 : 0,
+      trunk: (b0 & 0x10) ? 1 : 0,
+      // 窗在 data[2]：0x01 左前 0x02 左后 0x04 右前 0x08 右后 0x10 天窗
+      wlf: (b1 & 0x01) ? 1 : 0, wlb: (b1 & 0x02) ? 1 : 0,
+      wrf: (b1 & 0x04) ? 1 : 0, wrb: (b1 & 0x08) ? 1 : 0,
+      wtop: (b1 & 0x10) ? 1 : 0,
+      bytes: { s1: b0, s2: b1, s3: b2 }
+    };
+  })();
   const n = (a, b) => (h.length >= b ? parseInt(h.substr(a, b - a), 16) : undefined);
   const st = {
     raw: h,
@@ -3260,6 +3966,7 @@ function parseStatus69(data) {
     mileage: n(20, 26),
     // 车机没填这一格时发 0，减 40 就是 -40℃，当无效丢掉，别让界面显示 -40
     temp: (h.length >= 28 && n(26, 28) > 0) ? (n(26, 28) - 40) : undefined,
+    yz: yz,                       // 原厂字节地图解出来的：脚刹/手刹/四门/尾箱/锁/着车
     at: Date.now()
   };
   state.vst = vst;
@@ -3344,20 +4051,6 @@ function onState(fn) {
 
 function getState() {
   return state;
-}
-
-/** 链路被系统掐断（蓝牙关了/设备断了）：把连接标记清干净，别再让界面显示“已连接” */
-function markOff() {
-  const was = state.connected;
-  state.connected = false;
-  state.native = false;
-  state.mode = 0;
-  state.ready = false;
-  state.buf = '';
-  state.rand = '';
-  state.notifyId = '';
-  try { if (was) emit(); } catch (e) {}
-  return !was;
 }
 
 async function openAdapter() {
@@ -3492,7 +4185,8 @@ function pairStart() {
   // 原厂发这条不等握手回包，握不上也照发；这里最多补 3 秒，不卡流程
   return readyUp(2500).catch(function () { return false; }).then(function () {
     // 原厂 303457 就是 3F 010000（加密帧，此时握手已完成）；走原生单一发号器
-    if (window.__yzExec && bleValid()) return exec303('303457', {});
+    // 只有用户手动点「蓝牙手机配对」才发这条 3F；自动流程发它会把已经握好手的链路踢断
+    if (window.__yzExec && bleValid()) return exec303('303457', { manual: 1 });
     return sendPacket('3F', '010000', true);
   });
 }
@@ -3510,7 +4204,9 @@ function pairDiag() {
 }
 
 /** 在原 App 里，连上设备后要再走一次“蓝牙手机配对”（303457）才算真正配对 */
-async function connect(device) {
+async function connect(device, opts) {
+  const _to = (opts && opts.to) || 7000;        // 单次建连超时
+  const _tries = (opts && opts.tries) || 2;     // 建连重试次数
   state.deviceId = device.deviceId;
   state.deviceName = device.name || device.localName || '车机';
   state.diag = [];
@@ -3541,15 +4237,15 @@ async function connect(device) {
     // 原生接管后链路是好的，但以前只标了 wx.__connected，网页这边的 state.connected 一直是 false，
     // 于是刷新走网络分支、蓝牙渲染全不生效 —— 这正是“关了网就没状态”的另一半原因
     state.connected = true;
-    await sleep(900);
+    await sleep(500);
   } else {
-  for (let attempt = 1; attempt <= 3; attempt++) {
+  for (let attempt = 1; attempt <= _tries; attempt++) {
     await preConnect();
     // 已经连着的别再去建连：安卓会直接回 already connect(-1)，其实链路是好的
     const linked = await linkState(device.deviceId);
     if (linked) { log('本来就已连接，直接复用'); lastErr = null; break; }
     try {
-      await wxp(wx.createBLEConnection, { deviceId: device.deviceId, timeout: 15000 });
+      await wxp(wx.createBLEConnection, { deviceId: device.deviceId, timeout: _to });
       log('第' + attempt + '次连接成功');
       lastErr = null;
       break;
@@ -3562,10 +4258,10 @@ async function connect(device) {
       }
       lastErr = e;
       log('第' + attempt + '次失败：' + t);
-      if (attempt >= 3) break;
+      if (attempt >= _tries) break;
       // 重连前先把它断掉，否则第二次一定还是 already connect
       try { await wxp(wx.closeBLEConnection, { deviceId: device.deviceId }); } catch (e2) {}
-      await sleep(700 * attempt);
+      await sleep(400 * attempt);
     }
   }
   if (lastErr) throw new Error('连不上：' + errText(lastErr));
@@ -3665,10 +4361,10 @@ async function connect(device) {
   emit();
   if (!state.native && ensureKey()) {
     try {
-      for (let i = 1; i <= 5; i++) {
+      for (let i = 1; i <= 6; i++) {
         await handshake();
         log('已发起握手（第' + i + '次）');
-        await sleep(1200);
+        await sleep(700);
         if (state.ready) break;
       }
       log(state.ready ? '车机已回应握手' : '车机没回应握手');
@@ -3864,7 +4560,7 @@ async function connectMine(deviceId, name) {
 
   let lastErr = null;
   for (let i = 0; i < 2; i++) {
-    if (i) { await sleep(1500); try { await wxp(wx.closeBLEConnection, { deviceId: deviceId }); } catch (e) {} state.connected = false; await sleep(800); }
+    if (i) { await sleep(700); try { await wxp(wx.closeBLEConnection, { deviceId: deviceId }); } catch (e) {} state.connected = false; await sleep(400); }
     try {
       await connect({ deviceId: deviceId, name: name || '' });
       try { if (ensureKey()) await handshake(); } catch (e) {}
@@ -4154,30 +4850,6 @@ function exec303(code, keys) {
   return window.__yzExec(c, keys || {});
 }
 
-/** iOS：PKE 参数本地下发（原厂 303461 在 YZ 里就是 FF00 明文帧，type=11）
- *  帧体 6 字节，照原厂日志 FF00 11 seq 01 00 50 08 00 00 的顺序：
- *  btpke / btpkerate / rssi_unlock / rssi_lock / key_303130 / key_powdey
- *  苹果壳没有 Android 那套原生 yzExec，这里用通用 BLE 写通道自己组帧发出 */
-async function pkePlainWrite(fields) {
-  if (!state.connected) throw new Error('蓝牙还没连上车机');
-  const f = fields || {};
-  const bt = (f.btpke === 0 || f.btpke === '0') ? 0 : 1;
-  const rate = Math.max(0, Math.min(255, parseInt(f.btpkerate || 0, 10) || 0));
-  const un = Math.max(0, Math.min(255, Math.abs(parseInt(f.rssi_unlock || 70, 10) || 70)));
-  const lk = Math.max(0, Math.min(255, Math.abs(parseInt(f.rssi_lock || 8, 10) || 8)));
-  const k1 = parseInt(f.key_303130 || 0, 10) ? 1 : 0;
-  const k2 = parseInt(f.key_powdey || 0, 10) ? 1 : 0;
-  const hex = [bt, rate, un, lk, k1, k2]
-    .map(function (v) { return ('0' + v.toString(16)).slice(-2); }).join('').toUpperCase();
-  try {
-    await sendPacket('11', hex, true, true);      // 等车机回一帧确认
-    return { ok: true, ack: true, hex: hex };
-  } catch (e) {
-    // 帧已经写进车机了，只是它没回包（有的固件就是静默执行）
-    return { ok: true, ack: false, hex: hex, note: String((e && e.message) || e) };
-  }
-}
-
 /** 35 通道：AA55+长度+数据+校验（原厂 cmdMake，配钥匙/学习用） */
 function make(dataHex) {
   if (!window.__yzMake) return Promise.reject(new Error('当前环境没有 35 通道'));
@@ -4189,12 +4861,6 @@ const PKE_DEF = { btpke: 1, btpkerate: 2, rssi_unlock: 60, rssi_lock: 75, key_30
 const pke = { on: false, cfg: null, at: 0, rssi: 0 };
 
 function pkeCfg() { return Object.assign({}, PKE_DEF, pke.cfg || {}); }
-
-/** 39 信标：原厂 pkeArm 里锁/解锁/摇一摇各发两次，车机靠它登记“这把钥匙在场” */
-function pkeBeacon(kind) {
-  var d = kind === 'lock' ? '00010000' : (kind === 'unlock' ? '01000000' : '80000000');
-  return sendPacket('39', d, false, false);
-}
 
 /** 开 PKE：先写 303461 参数，再按原厂 1s/2s 补发 39 信标（锁车/解锁/摇一摇三档都下发） */
 async function pkeArm(cfg) {
@@ -4293,21 +4959,52 @@ async function probeWrites() {
   return !!state.ready;
 }
 
+/** 问一次原生通道：握手好了没；好了就把 33 应答喂给解析器取密钥 */
+async function syncNativeReady() {
+  try {
+    if (!window.__yzState) return false;
+    const ys = await window.__yzState();
+    if (ys && Number(ys.hs)) {
+      // 必须喂 33 那一帧（原生单独存了），last 往往是后面的 69 状态帧，解不出密钥
+      if (ys.rand) { try { feed(String(ys.rand).toUpperCase()); } catch (e) {} }
+      // 原生已经握好手、密钥在原生手里：JS 侧不用再自己解出 rand 才算就绪（以前解不出就一直等）
+      state.ready = true; state.native = true; state.mode = 3;
+      return true;
+    }
+  } catch (e) {}
+  return false;
+}
+
+/** 原生链路是常驻的，网页可能刚重建/刷新过，state 里还是“没连上”。
+ *  这里直接问原生要一份真实状态：否则控车会误判成“没连蓝牙”，掉进 30~45 秒的网络通道，
+ *  表现就是“点了解锁/上锁一点反应都没有”。 */
+function syncLinkFromNative() {
+  try {
+    if (!window.AndroidBle || !AndroidBle.linkInfo) return false;
+    const li = JSON.parse(String(AndroidBle.linkInfo() || '{}'));
+    if (!li || !Number(li.connected)) return false;
+    state.connected = true;
+    state.native = true;
+    if (Number(li.hs)) state.ready = true;
+    try { if (window.__kcLink) window.__kcLink(true, state.ready, state.deviceId, state.deviceName); } catch (e) {}
+    return true;
+  } catch (e) { return false; }
+}
+
 async function ensureReady() {
+  syncLinkFromNative();
   if (!state.connected) throw new Error('蓝牙没连上车机');
   if (state.ready) return true;
   // 原生 YZ 通道自己完成了 33 握手，网页这边可能压根没收到 value 事件（通知是原生订阅的）。
-  // 这里直接读原生状态，把最后一帧（33 应答）喂给解析器，取出新密钥，别再多发一轮握手把车机搞乱。
-  try {
-    if (window.__yzState) {
-      const ys = await window.__yzState();
-      if (ys && Number(ys.hs)) {
-        // 必须喂 33 那一帧（原生单独存了），last 往往是后面的 69 状态帧，解不出密钥
-        if (ys.rand) { try { feed(String(ys.rand).toUpperCase()); } catch (e) {} }
-        if (state.rand) { state.ready = true; state.mode = 3; return true; }
-      }
-    }
-  } catch (e) {}
+  if (await syncNativeReady()) return true;
+  // 原生接管时，握手只能由原生发（网页自己发 33 会和原生抢序号/密钥，车机直接丢帧）。
+  // 所以原生模式下只轮询 + 让原生补一次握手，绝不再走网页 readyUp 那一套。
+  if (state.native) {
+    for (let i = 0; i < 6; i++) { await sleep(350); if (await syncNativeReady()) return true; }
+    try { if (window.__yzHsNow) await window.__yzHsNow(); } catch (e) {}
+    for (let i = 0; i < 8; i++) { await sleep(350); if (await syncNativeReady()) return true; }
+    throw new Error('车机没回握手应答（蓝牙连着但通道没就绪）');
+  }
   if (await readyUp(2500)) return true;
 
   // 这车机不允许系统配对（系统直接回「该设备不允许配对」），只能走应用层密钥握手。
@@ -4464,7 +5161,7 @@ async function autoConnect(opts) { try { if (ble.stopScan) ble.stopScan(); } cat
   // ① 服务器下发的 MAC：直接连（原厂 getBTMac(tid) → connect(mac)，根本不扫描）
   if (!isiOS() && isMac(srvMac)) {
     try {
-      await connect({ deviceId: srvMac, name: btName || '' });
+      await connect({ deviceId: srvMac, name: btName || '' }, { to: 5000, tries: 1 });
       try { if (ensureKey()) await handshake(); } catch (e) {}
       return { ok: true, deviceId: srvMac, name: btName || '', why: '服务器MAC' };
     } catch (e) { /* 连不上再往下 */ }
@@ -4479,7 +5176,7 @@ async function autoConnect(opts) { try { if (ble.stopScan) ble.stopScan(); } cat
       if (!mac || mac === tried) continue;
       try {
         const v = mac.replace(/(.{2})(?=.)/g, '$1:');
-        await connect({ deviceId: v, name: btName || '' });
+        await connect({ deviceId: v, name: btName || '' }, { to: 5000, tries: 1 });
         try { if (ensureKey()) await handshake(); } catch (e) {}
         return { ok: true, deviceId: v, name: btName || '', why: '本车MAC' };
       } catch (e) { /* 试下一台 */ }
@@ -4499,11 +5196,11 @@ async function autoConnect(opts) { try { if (ble.stopScan) ble.stopScan(); } cat
         if (!bm) continue;
         const hit = (tid && bn.indexOf(tid) >= 0) ||
                     (wantName.length >= 6 && bn.indexOf(wantName) >= 0) ||
-                    /22:33:16:7F:EF$/.test(bm) ||
+                    macIsCar(bm) ||
                     (!!srvMac && bm === srvMac.toUpperCase());
         if (!hit) continue;
         try {
-          await connect({ deviceId: bm, name: bn || '' });
+          await connect({ deviceId: bm, name: bn || '' }, { to: 5000, tries: 1 });
           try { if (ensureKey()) await handshake(); } catch (e) {}
           return { ok: true, deviceId: bm, name: bn || '', why: '系统配对地址' };
         } catch (e) { /* 连不上再试下一台 / 最后扫描 */ }
@@ -4514,13 +5211,16 @@ async function autoConnect(opts) { try { if (ble.stopScan) ble.stopScan(); } cat
   // ② 本机上次连上的那台（MAC 直连，最快，跨启动有效）；换车后不认旧车的记录
   const last = lastDevice() || {};
   let lastOk = last.deviceId && (!last.tid || !curCarTid() || String(last.tid).toUpperCase() === curCarTid());
-  if (lastOk && !macIsCar(last.deviceId) && !(tid && String(last.name || '').toUpperCase().indexOf(tid) >= 0)) {
+  const lastName = String(last.name || last.deviceName || '').toUpperCase();
+  const lastByName = (wantName.length >= 6 && lastName.indexOf(wantName) >= 0) ||
+                     (!!tid && lastName.indexOf(tid) >= 0);
+  if (lastOk && !macIsCar(last.deviceId) && !lastByName) {
     lastOk = false;
     try { wx.removeStorageSync('kc_lastble'); } catch (e) {}   // 上次误连的别的设备，清掉
   }
   if (lastOk) {
     try {
-      await connect({ deviceId: last.deviceId, name: last.name || '' });
+      await connect({ deviceId: last.deviceId, name: last.name || '' }, { to: 5000, tries: 1 });
       try { if (ensureKey()) await handshake(); } catch (e) {}
       return { ok: true, deviceId: last.deviceId, name: last.name || '', local: true };
     } catch (e) { /* 直连失败，往下扫 */ }
@@ -4559,7 +5259,7 @@ async function autoConnect(opts) { try { if (ble.stopScan) ble.stopScan(); } cat
       if (wantName && wantName.length >= 6 && nm.indexOf(wantName) >= 0) return add(cand, d, '蓝牙名对上');
       // 原厂说明书第 3 条：连“63 开头…名称”的设备。这条是唯一允许猜的：
       // 只认 63 开头，而且必须握手验身通过才算本车（出厂默认密钥相同的别家模块会在验身这步被刷掉）。
-      // B0xxxxxx / FFE0 服务 / YZ 那些一律不认 —— 之前就是它们把 B0268F64-… 这种模块连上了。
+      // B0xxxxxx / FFE0 服务 / YZ 那些一律不认 —— 之前就是它们把陌生模块连上了。
       if (/^63[0-9A-F]{4,}/.test(nm)) {
         add(weak, d, '63 开头（原厂说明的车机名）');
         weak[weak.length - 1].weak = true;
@@ -4654,18 +5354,37 @@ try { bindNotify(); } catch (e0) {
   setTimeout(function () { try { bindNotify(); } catch (e1) {} }, 0);
 }
 
+/* 原生链路状态回推（原厂是常驻 Service + 界面直接读状态，所以永远是“已连接”）。
+   以前原生自己连上、握手成功了，网页这边 state.connected 还是 false：
+   扫描页永远显示“未连接/未扫描到”，常驻轮询还以为没连上，每 8 秒再踢一脚去扫，
+   把刚握好手的链路反复拆掉 —— 这就是“跟原厂还有很大区别”的来源。 */
+try {
+  window.__bleev = function (type, d) {
+    d = d || {};
+    try {
+      if (type === 'link') {
+        var on = Number(d.on || 0) === 1;
+        if (d.deviceId) state.deviceId = String(d.deviceId);
+        if (d.name) state.deviceName = String(d.name);
+        state.connected = on;
+        if (!on) { state.ready = false; state.rssi = 0; }
+        else if (Number(d.hs || 0) === 1) { state.ready = true; state.native = true; }
+        try { if (window.__kcLink) window.__kcLink(on, state.ready, state.deviceId, state.deviceName); } catch (e2) {}
+      } else if (type === 'rssi') {
+        state.rssi = Number(d.rssi || 0);
+      }
+    } catch (e) {}
+  };
+} catch (e0x) {}
+
 module.exports = {
   setKey,
-  markOff,
-  pkePlainWrite,
   autoPin,
   setCarKey,
   targetDevice,
   saveTarget,
   bindMyMac, macIsMine, cleanName,
   clearTarget,
-  lock: function () { return cmdLock(false); },
-  unlock: function () { return cmdUnlock(false); },
   handshake,
   queryAir,
   setAir,
@@ -4673,7 +5392,6 @@ module.exports = {
   frameLog,
   readyUp,
   pairDiag,
-  pkeBeacon,
   diagText,
   probeWrites,
   ensureBond,
@@ -4793,7 +5511,6 @@ module.exports = { auto: auto };
 window.api=__req('api');window.ble=__req('ble');window.ticker=__req('ticker');
 window.KCBle={
   exec303:function(c,k){return window.ble.exec303(c,k);},
-  pkePlainWrite:function(k){return window.ble.pkePlainWrite(k);},
   pkeArm:function(c){return window.ble.pkeArm(c);},
   pkeDisarm:function(){return window.ble.pkeDisarm();},
   pkeStatus:function(){return window.ble.pkeStatus();},
