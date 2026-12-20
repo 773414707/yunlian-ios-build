@@ -38,9 +38,9 @@ struct CarData {
         guard Date().timeIntervalSince1970 - armAt <= KCWArm.window(for: armCmd) else { return nil }
         /* 只有"要连点两下"的三个动作才出提示；开锁/上锁一点就执行，不能顶着"再点一下启动车辆" */
         switch armCmd {
-        case "trunk": return "再点一下开尾门（5 秒内）"
-        case "stop": return "再点一下熄火（3 秒内）"
-        case "start": return "再点一下启动（3 秒内）"
+        case "trunk": return "再点一下开尾门"
+        case "stop": return "再点一下熄火"
+        case "start": return "再点一下启动"
         default: return nil
         }
     }
@@ -690,12 +690,12 @@ struct ArmMark: ViewModifier {
         if on {
             content
                 .background(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(color.opacity(0.16))
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(color.opacity(0.13))
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(color, lineWidth: 1.3)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(color.opacity(0.85), lineWidth: 1.2)
                 )
         } else {
             content
