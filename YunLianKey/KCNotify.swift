@@ -23,6 +23,7 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
     private var lastErr = ""
     private var lastCheckAt: TimeInterval = 0
     private var authDesc = "还没问过"
+    private var selfCheckDone = false
 
     // MARK: - 与网页握手
 
@@ -48,6 +49,8 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
         evalApns("window.__kcApns && window.__kcApns(\(jsString(hex)), \"\");")
         pushState()
         registerPush()
+        /* 1.0.1821 排查版：把 Token 也写进「提醒记录」，截图就能带走 */
+        AlertStore.append(title: "推送自检 Token", text: hex)
     }
 
     /// 把设备 Token 登记到平台：102101 设备推送注册；已绑车再用 102106 补上 tid
@@ -71,8 +74,10 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
             if raw.contains("000000") {
                 self.d.set(mark, forKey: "kcApnsReg")
                 self.d.removeObject(forKey: "kcApnsErr")
+                AlertStore.append(title: "推送自检 上报成功", text: "\(code) 回 000000，平台已收下这台手机的 Token")
             } else {
                 self.d.set("登记失败：" + String(raw.prefix(120)), forKey: "kcApnsErr")
+                AlertStore.append(title: "推送自检 上报失败", text: "\(code) 回：\(String(raw.prefix(200)))")
             }
         }
     }
@@ -394,6 +399,53 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
         }
         // 4) 授权到手就发一条「通知已开启」，让用户当场看见通知通不通
         readyPing()
+        // 5) 1.0.1821 排查版：启动 5 秒后把 Token / 上报结果弹出来
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) { [weak self] in
+            self?.showSelfCheck()
+        }
+    }
+
+    // MARK: - 1.0.1821 排查版：推送自检
+    /// 弹出设备 Token 与上报结果，用户整屏截图即可，不需要连电脑看日志
+    func showSelfCheck() {
+        if selfCheckDone { return }
+        selfCheckDone = true
+        let tok = d.string(forKey: "kcApnsToken") ?? ""
+        let reg = d.string(forKey: "kcApnsReg") ?? ""
+        let err = d.string(forKey: "kcApnsErr") ?? ""
+        var lines: [String] = []
+        if tok.isEmpty {
+            lines.append("Token：还没拿到")
+            lines.append("（系统没下发：多半是通知没允许，或装机后没重开 App）")
+        } else {
+            lines.append("Token：")
+            lines.append(tok)
+        }
+        lines.append("")
+        lines.append(reg.isEmpty ? "上报平台：还没成功" : "上报平台：已经成功")
+        if !err.isEmpty { lines.append("错误：\(err)") }
+        lines.append("")
+        lines.append("这一屏截图发出来就行")
+        let msg = lines.joined(separator: "\n")
+        DispatchQueue.main.async {
+            guard let vc = KCNotify.topVC() else { return }
+            let a = UIAlertController(title: "推送自检（排查版）", message: msg, preferredStyle: .alert)
+            a.addAction(UIAlertAction(title: "好", style: .default))
+            vc.present(a, animated: true)
+        }
+    }
+
+    private static func topVC() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes
+        for s in scenes {
+            guard let ws = s as? UIWindowScene else { continue }
+            for w in ws.windows where w.isKeyWindow {
+                var t = w.rootViewController
+                while let p = t?.presentedViewController { t = p }
+                if let t = t { return t }
+            }
+        }
+        return nil
     }
 
     /// 装完第一次打开、授权通过后发一条示例通知（只发一次）
