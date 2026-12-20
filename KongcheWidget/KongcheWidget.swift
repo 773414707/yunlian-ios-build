@@ -244,8 +244,9 @@ struct Provider: TimelineProvider {
                 entries.append(Entry(date: Date(timeIntervalSince1970: exp), car: entry.car))
                 next = Date(timeIntervalSince1970: exp)
             } else {
-                next = Calendar.current.date(byAdding: .minute, value: 5, to: Date())
-                    ?? Date().addingTimeInterval(300)
+                /* 安卓是秒级推送；iOS 小组件只能靠系统按时间线重画，最快给到 1 分钟一次，
+                   系统会按使用频率节流（实测多在 1~15 分钟之间）。仍比原来的 5 分钟快。 */
+                next = Date().addingTimeInterval(60)
             }
             completion(Timeline(entries: entries, policy: .after(next)))
         }
