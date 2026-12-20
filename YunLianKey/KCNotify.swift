@@ -92,7 +92,7 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
         t.locale = Locale(identifier: "en_US_POSIX")
         t.dateFormat = "HHmmss"
         let rnd = String(Int.random(in: 10000...99999))
-        /* 1.0.1821 通道对齐版：报文头照原厂「格航控车」和接口文档来，
+        /* 1.0.1821 通道对齐版：报文头照原厂控车 App 和接口文档来，
            不再自造 build_make=ios / build_model=ios-app，平台侧才认得出这是 iOS 客户端 */
         let dev = UIDevice.current
         let head: [String: String] = [
@@ -539,7 +539,7 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
                 case .notDetermined:
                     self.askNotif()
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-                        self.fire("云联数字钥匙", "这是一条测试通知：能收到说明通知已经通了。")
+                        self.fire("智谷车联", "这是一条测试通知：能收到说明通知已经通了。")
                     }
                 case .denied:
                     self.lastErr = "通知权限被关了，去 设置→智谷车联→通知 打开"
@@ -553,7 +553,7 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
                         vc.present(a, animated: true)
                     }
                 default:
-                    self.fire("云联数字钥匙", "这是一条测试通知：能收到说明通知已经通了。")
+                    self.fire("智谷车联", "这是一条测试通知：能收到说明通知已经通了。")
                 }
             }
         }

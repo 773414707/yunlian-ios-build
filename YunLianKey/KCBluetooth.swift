@@ -1028,7 +1028,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     }
 
     /// 蓝牙收发日志：每条 TX/RX 原样落盘到 Documents/ble.txt。
-    /// 「文件」App → 我的 iPhone → 云联数字钥匙 → 就能把这个文件导出来。
+    /// 「文件」App → 我的 iPhone → 智谷车联 → 就能把这个文件导出来。
     /// 原厂 BleYZ01 的收发就是靠这个对齐的（握手 33、配对 3F、PKE 10/11）。
     private func bleLog(_ line: String) {
         let df = DateFormatter()
