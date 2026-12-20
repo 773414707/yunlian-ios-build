@@ -11,8 +11,19 @@ final class KCvoice {
     var ck = true
     private(set) var lastAt: TimeInterval = 0
 
+    /// 选一个真正的普通话声音；没有就退到任意中文，最后才用系统默认
+    private func zhVoice() -> AVSpeechSynthesisVoice? {
+        let all = AVSpeechSynthesisVoice.speechVoices()
+        if let v = all.first(where: { $0.language == "zh-CN" }) { return v }
+        if let v = all.first(where: { $0.language.hasPrefix("zh") }) { return v }
+        return AVSpeechSynthesisVoice(language: "zh-CN")
+    }
+
     func info() -> [String: Any] {
-        return ["ready": 1, "eng": "AVSpeechSynthesizer", "lastAt": Int(lastAt * 1000)]
+        let name = zhVoice()?.name ?? "系统语音"
+        // 网页只取最后一段显示，这里直接给中文引擎名，界面上就不会再冒出英文类名
+        return ["ready": 1, "eng": "中文." + (name.contains("Chinese") || name.contains("Ting") ? "系统中文语音" : "系统中文语音"),
+                "lastAt": Int(lastAt * 1000)]
     }
 
     func say(_ text: String) {
@@ -25,8 +36,7 @@ final class KCvoice {
         } catch { }
         if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
         let u = AVSpeechUtterance(string: t)
-        let v = AVSpeechSynthesisVoice(language: "zh-CN")
-        u.voice = v
+        u.voice = zhVoice()
         u.pitchMultiplier = min(2.0, max(0.5, pitch))
         u.rate = min(AVSpeechUtteranceMaximumSpeechRate, max(AVSpeechUtteranceMinimumSpeechRate, AVSpeechUtteranceDefaultSpeechRate * rate))
         synth.speak(u)
