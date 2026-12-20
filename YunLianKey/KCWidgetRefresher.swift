@@ -122,7 +122,17 @@ final class KCWidgetRefresher {
             return s == "1" || s.lowercased() == "true"
         }
 
-        if let r = num(g(["mil_left", "range", "remain"])) { grp.set(Int(r), forKey: "range") }
+        var rangeVal = num(g(["mil_left", "mil_remain", "remain_mile", "mile_left", "range", "endurance", "xhlc", "xhl", "nrange"]))
+        if rangeVal == nil, let raw = try? JSONSerialization.data(withJSONObject: row),
+           let txt = String(data: raw, encoding: .utf8) {
+            let pat = "\"(mil_left|mil_remain|remain_mile|mile_left|range|endurance|xhlc|xhl)\"\\s*:\\s*\"?([0-9]+)"
+            if let re = try? NSRegularExpression(pattern: pat),
+               let m = re.firstMatch(in: txt, range: NSRange(txt.startIndex..., in: txt)),
+               m.numberOfRanges > 2, let rg = Range(m.range(at: 2), in: txt) {
+                rangeVal = Double(txt[rg])
+            }
+        }
+        if let r = rangeVal, r > 0 { grp.set(Int(r), forKey: "range") }
         if let m = num(g(["mileage", "mile"])) { grp.set(Int(m), forKey: "mile") }
         var volt = num(g(["volt", "fmvolt"]))
         if let v = volt, v > 40 { volt = v / 10 }
@@ -142,7 +152,7 @@ final class KCWidgetRefresher {
         let mx = grp.integer(forKey: "rangeMax")
         let base = mx >= 100 ? mx : 700
         if mx != base { grp.set(base, forKey: "rangeMax") }
-        if let r = num(g(["mil_left", "range", "remain"])) {
+        if let r = rangeVal, r > 0 {
             grp.set(max(1, min(100, Int((r / Double(base) * 100).rounded()))), forKey: "pct")
         }
         WidgetCenter.shared.reloadAllTimelines()

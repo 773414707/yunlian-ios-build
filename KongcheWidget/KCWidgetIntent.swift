@@ -156,7 +156,18 @@ enum KCWNet {
             return s == "1" || s.lowercased() == "true"
         }
 
-        if let r = num(g(["mil_left", "range", "remain"])) { d.set(Int(r), forKey: "range") }
+        /* 续航字段顺序照安卓 hy.a：先 mil_left，再一路退到 nrange；都对不上就从整行 JSON 里正则捞 */
+        var rangeVal = num(g(["mil_left", "mil_remain", "remain_mile", "mile_left", "range", "endurance", "xhlc", "xhl", "nrange"]))
+        if rangeVal == nil, let raw = try? JSONSerialization.data(withJSONObject: dv),
+           let txt = String(data: raw, encoding: .utf8) {
+            let pat = "\"(mil_left|mil_remain|remain_mile|mile_left|range|endurance|xhlc|xhl)\"\\s*:\\s*\"?([0-9]+)"
+            if let re = try? NSRegularExpression(pattern: pat),
+               let m = re.firstMatch(in: txt, range: NSRange(txt.startIndex..., in: txt)),
+               m.numberOfRanges > 2, let rg = Range(m.range(at: 2), in: txt) {
+                rangeVal = Double(txt[rg])
+            }
+        }
+        if let r = rangeVal, r > 0 { d.set(Int(r), forKey: "range") }
         if let m = num(g(["mileage", "mile"])) { d.set(Int(m), forKey: "mile") }
         var volt = num(g(["volt", "fmvolt"]))
         if let vv = volt, vv > 40 { volt = vv / 10 }
