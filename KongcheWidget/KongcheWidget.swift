@@ -33,12 +33,12 @@ struct CarData {
     /// 所以即使别处改成 3 秒，这句“再点一下启动车辆”和红框仍然挂 10 秒不消失 —— 这就是一直红的根因。
     var armedTip: String? {
         guard !armCmd.isEmpty, armAt > 0 else { return nil }
-        guard Date().timeIntervalSince1970 - armAt <= KCWArm.flashWindow else { return nil }
+        guard Date().timeIntervalSince1970 - armAt <= KCWArm.window(for: armCmd) else { return nil }
         /* 只有"要连点两下"的三个动作才出提示；开锁/上锁一点就执行，不能顶着"再点一下启动车辆" */
         switch armCmd {
-        case "trunk": return "再点一下开尾门"
-        case "stop": return "再点一下熄火"
-        case "start": return "再点一下启动车辆"
+        case "trunk": return "再点一下开尾门（5 秒内）"
+        case "stop": return "再点一下熄火（3 秒内）"
+        case "start": return "再点一下启动（3 秒内）"
         default: return nil
         }
     }
@@ -218,9 +218,12 @@ struct Provider: TimelineProvider {
             /* 按下高亮（开锁/锁车）单独存一套，窗口同样是 3 秒；
                以前这里只认 armAt，普通点击的高亮算不出过点，卡片就一直是红的 —— 高亮不消失的根因。 */
             let flashAt = ud?.double(forKey: "flashAt") ?? 0
-            let win = KCWArm.window
-            let armed = !armCmd.isEmpty && armAt > 0 && now - armAt <= win
-            let flashing = flashAt > 0 && now - flashAt <= win
+            let flashCmd = ud?.string(forKey: "flashCmd") ?? ""
+            let win = KCWArm.window(for: armCmd.isEmpty ? "start" : armCmd)
+            let armWin = KCWArm.window(for: armCmd.isEmpty ? "start" : armCmd)
+            let flashWin = KCWArm.window(for: flashCmd.isEmpty ? "start" : flashCmd)
+            let armed = !armCmd.isEmpty && armAt > 0 && now - armAt <= armWin
+            let flashing = flashAt > 0 && now - flashAt <= flashWin
             let justTapped = tapAt > 0 && now - tapAt <= 20
             // 刚换过车模：立刻按本地状态画，别在网络上等 6 秒，否则看着像"没换"
             let photoAt = ud?.double(forKey: "carPhotoAt") ?? 0
@@ -235,7 +238,7 @@ struct Provider: TimelineProvider {
             var next: Date
             if armed || flashing {
                 let base = armed ? armAt : flashAt
-                let exp = base + win + 0.2
+                let exp = base + (armed ? armWin : flashWin) + 0.2
                 var cleared = entry.car
                 cleared.armCmd = ""
                 cleared.armAt = 0

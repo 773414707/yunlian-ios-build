@@ -18,31 +18,22 @@ enum KCWNet {
     }
 
     private static func head(_ code: String, uid: String) -> [String: Any] {
+        /* 照安卓原生 hx.a 的 sys_head 原样：安卓就是这套头在真机上跑通的 */
         let d = Date()
         let cal = Calendar.current
         let c = cal.dateComponents([.year, .month, .day, .hour, .minute, .second], from: d)
-        let ms = cal.component(.nanosecond, from: d) / 1_000_000
-        let seq = Int.random(in: 0..<100000)
-        let rnd = Int.random(in: 0..<1000)
-        /* 照网页 appCall 原样：后台对这些头校验很严，头不对指令会被静默丢掉 */
-        var ssn = uid + pad(ms, 3) + pad(seq, 5) + pad(rnd, 3)
-        if ssn.count > 20 { ssn = String(ssn.prefix(20)) }
+        let rnd = String(Int.random(in: 10000...99999))
         return [
-            "ver": "1.0",
             "code": code,
-            "consumer_ssn": ssn,
+            "consumer_ssn": uid + rnd,
             "trans_date": "\(c.year ?? 2026)" + pad(c.month ?? 1, 2) + pad(c.day ?? 1, 2),
             "trans_time": pad(c.hour ?? 0, 2) + pad(c.minute ?? 0, 2) + pad(c.second ?? 0, 2),
-            "chnl": "android",
-            "build_make": "Xiaomi",
-            "build_model": "M2012K11AC",
-            "build_release": "13",
+            "build_make": "android",
             "distribute": "whkc",
-            "aver": "1.0.02",
-            "caver": "0",
-            "skin": "default",
-            "csver": "0",
-            "lver": "1"
+            "build_model": "android-app",
+            "build_release": "1.0.0",
+            "chnl": "android",
+            "ver": "1.0"
         ]
     }
 
@@ -68,13 +59,11 @@ enum KCWNet {
         let root: [String: Any] = [
             "sys_head": head(code, uid: uid),
             "app_head": [
-                "lang": "cn",
                 "ssk": token,
-                "tid": tid,
                 "uid": uid,
-                "timezone": "8",
-                "appcfg": "0",
-                "skin": "default"
+                "lang": "cn",
+                "tid": tid,
+                "ver": "1.0"
             ],
             "body": b
         ]
@@ -176,8 +165,10 @@ enum KCWNet {
 /// 安卓窗口是启动 3 秒 / 尾门 5 秒；iOS 每次点按钮都要冷启一次扩展、比安卓慢，
 /// 窗口收紧就会出现"第二下又被当成第一下"，所以统一放宽到 10 秒。
 enum KCWArm {
-    /// 逻辑待确认窗口：3 秒内点第二下才真执行（跟安卓一致）
+    /// 逻辑待确认窗口：照安卓 —— 启动/熄火 3 秒、尾门 5 秒内点第二下才真执行
     static let window: Double = 3
+    static let trunkWindow: Double = 5
+    static func window(for cmd: String) -> Double { cmd == "trunk" ? trunkWindow : window }
     /// 视觉高亮窗口：只亮很短一下。iOS 小组件不能定时自刷新，
     /// 所以“红框消失”不靠等系统，而靠这次点击自己等完再强制重画一次（进程还活着，必执行）。
     static let flashWindow: Double = 3
@@ -187,7 +178,7 @@ enum KCWArm {
         let c = d.string(forKey: "armCmd") ?? ""
         let at = d.double(forKey: "armAt")
         guard c == cmd, at > 0 else { return false }
-        return Date().timeIntervalSince1970 - at <= window
+        return Date().timeIntervalSince1970 - at <= window(for: cmd)
     }
 
     /// 点击闪光：一按下就让卡片上这个按钮亮一下（3 秒），给用户“点到了”的反馈。
@@ -208,7 +199,7 @@ enum KCWArm {
         let c = d.string(forKey: "flashCmd") ?? ""
         let at = d.double(forKey: "flashAt")
         guard c == cmd, at > 0 else { return false }
-        return Date().timeIntervalSince1970 - at <= flashWindow
+        return Date().timeIntervalSince1970 - at <= window(for: cmd)
     }
 
     /// 点亮待确认：只写状态 + 重画卡片，不发任何控车指令
@@ -237,7 +228,8 @@ enum KCWArm {
         guard let d = KCWNet.ud() else { return }
         let armBase = d.double(forKey: "armAt")
         let flashBase = d.double(forKey: "flashAt")
-        try? await Task.sleep(nanoseconds: 3_200_000_000)
+        let w = window(for: cmd)
+        try? await Task.sleep(nanoseconds: UInt64((w + 0.2) * 1_000_000_000))
         // 只清自己那一笔：如果这中间用户又点了第二下（值变了），就别把新状态抹掉
         if d.double(forKey: "armAt") == armBase, (d.string(forKey: "armCmd") ?? "") == cmd {
             d.set("", forKey: "armCmd")
@@ -359,7 +351,7 @@ struct KCTrunkIntent: AppIntent {
             WidgetCenter.shared.reloadAllTimelines()
             /* 3 秒内没点第二下：红框自动收回，不会一直亮着（后台延迟重画，不阻塞本次点击） */
             KCWArm.flash("trunk")
-            try? await Task.sleep(nanoseconds: 3_300_000_000)
+            try? await Task.sleep(nanoseconds: 5_200_000_000)
             KCWArm.clearFlash()
             WidgetCenter.shared.reloadAllTimelines()
         }
@@ -382,7 +374,7 @@ struct KCEngineIntent: AppIntent {
             KCWArm.arm(need)
             WidgetCenter.shared.reloadAllTimelines()
             KCWArm.flash(need)
-            try? await Task.sleep(nanoseconds: 3_300_000_000)
+            try? await Task.sleep(nanoseconds: 3_200_000_000)
             KCWArm.clearFlash()
             WidgetCenter.shared.reloadAllTimelines()
         }
