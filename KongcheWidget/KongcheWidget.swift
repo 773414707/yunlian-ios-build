@@ -34,10 +34,12 @@ struct CarData {
     var armedTip: String? {
         guard !armCmd.isEmpty, armAt > 0 else { return nil }
         guard Date().timeIntervalSince1970 - armAt <= KCWArm.flashWindow else { return nil }
+        /* 只有"要连点两下"的三个动作才出提示；开锁/上锁一点就执行，不能顶着"再点一下启动车辆" */
         switch armCmd {
         case "trunk": return "再点一下开尾门"
         case "stop": return "再点一下熄火"
-        default: return "再点一下启动车辆"
+        case "start": return "再点一下启动车辆"
+        default: return nil
         }
     }
 
@@ -352,7 +354,7 @@ struct CardView: View {
         switch cmd {
         case "trunk": return car.armCmd == "trunk"
         case "start", "stop": return car.armCmd == "start" || car.armCmd == "stop"
-        default: return false
+        default: return false   // 开锁/上锁不进入待确认，按钮也不标红
         }
     }
 
