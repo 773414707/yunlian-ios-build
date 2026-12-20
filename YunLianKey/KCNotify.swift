@@ -273,6 +273,58 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    /// 1.0.1819：App 一起来就把整条通知链路自己撑起来 —— 不靠用户先点进「状态通知」页，
+    /// 也不靠网页来 start()。安卓就是这样开机自巡的，苹果这边以前少了这一步，所以一条都不弹。
+    func bootstrap() {
+        // 1) 先把授权问一次（iOS 一个 App 只给一次机会）
+        askNotifIfNeeded()
+        // 2) 网页没 start 过：从 App Group（登录时网页写进去的那份票据）把会话捞回来
+        if (d.string(forKey: "kcSsk") ?? "").isEmpty || (d.string(forKey: "kcTid") ?? "").isEmpty {
+            let g = UserDefaults(suiteName: KCWidgetStore.group)
+            let ssk = g?.string(forKey: "ssk") ?? ""
+            let tid = g?.string(forKey: "tid") ?? ""
+            let uid = g?.string(forKey: "uid") ?? ""
+            if !ssk.isEmpty && !tid.isEmpty {
+                d.set(ssk, forKey: "kcSsk")
+                d.set(tid, forKey: "kcTid")
+                if !uid.isEmpty { d.set(uid, forKey: "kcUid") }
+                if d.integer(forKey: "kcIv") == 0 { d.set(60, forKey: "kcIv") }
+                if d.integer(forKey: "kcWait") == 0 { d.set(60, forKey: "kcWait") }
+                if d.integer(forKey: "kcVolt") == 0 { d.set(120, forKey: "kcVolt") }
+                if d.object(forKey: "kcAlerts") == nil { d.set(1, forKey: "kcAlerts") }
+            }
+        }
+        // 3) 有票据就自己把巡查跑起来（前台一直查，退后台靠蓝牙保活那段）
+        if tick == nil,
+           !(d.string(forKey: "kcSsk") ?? "").isEmpty,
+           !(d.string(forKey: "kcTid") ?? "").isEmpty {
+            reschedule()
+        }
+        // 4) 授权到手就发一条「通知已开启」，让用户当场看见通知通不通
+        readyPing()
+    }
+
+    /// 装完第一次打开、授权通过后发一条示例通知（只发一次）
+    private func readyPing() {
+        refreshPerm { ok, _ in
+            guard ok, !self.d.bool(forKey: "kcReadyPing1819") else { return }
+            self.d.set(true, forKey: "kcReadyPing1819")
+            let c = UNMutableNotificationContent()
+            c.title = "通知已开启"
+            c.body = "车辆异常、车门没关、电压低这些，以后都会在这里提醒你。"
+            c.sound = .default
+            let req = UNNotificationRequest(identifier: "kc-ready-1819", content: c,
+                                            trigger: UNTimeIntervalNotificationTrigger(timeInterval: 5, repeats: false))
+            UNUserNotificationCenter.current().add(req) { [weak self] err in
+                DispatchQueue.main.async {
+                    if let e = err { self?.lastErr = "发送失败：" + e.localizedDescription }
+                    else { self?.firedCount += 1 }
+                    self?.pushState()
+                }
+            }
+        }
+    }
+
     func openSettings() {
         DispatchQueue.main.async {
             if let u = URL(string: UIApplication.openSettingsURLString) {
