@@ -15,18 +15,35 @@ final class KCvoice {
 
     /// 选一个真正的普通话声音；没有就退到任意中文，最后才用系统默认
     /// 这台手机可用的中文声音清单，给「播报声音」那一页列出来让用户自己挑
+    /// Apple 报出来的声音名是拼音（Ting-Ting / Yu-shu 之类），这里统一换成中文名，界面上不再出现英文
+    private func cnName(_ v: AVSpeechSynthesisVoice) -> String {
+        let raw = v.name.lowercased()
+        if raw.contains("ting") { return "婷婷（女声）" }
+        if raw.contains("yu-shu") || raw.contains("yushu") || raw.contains("yu shu") { return "语舒（女声）" }
+        if raw.contains("li-mu") || raw.contains("limu") || raw.contains("li mu") { return "李慕（男声）" }
+        if raw.contains("mei-jia") || raw.contains("meijia") { return "美佳（女声）" }
+        if raw.contains("sin-ji") || raw.contains("sinji") { return "善怡（女声）" }
+        if v.name.range(of: "[\\u4e00-\\u9fa5]", options: .regularExpression) != nil { return v.name }
+        return "普通话声音"
+    }
+
     func list() -> [[String: Any]] {
         var out: [[String: Any]] = []
+        var seen = Set<String>()
         for v in AVSpeechSynthesisVoice.speechVoices() {
             let lang = v.language.lowercased()
+            // 只要普通话，粤语 zh-HK/yue、台湾 zh-TW 一律不进清单
             guard lang == "zh-cn" || lang == "cmn-cn" || lang == "zh_cn" else { continue }
-            out.append(["id": v.identifier, "name": v.name, "quality": v.quality == .enhanced ? "增强" : "标准"])
+            if seen.contains(v.identifier) { continue }
+            seen.insert(v.identifier)
+            out.append(["id": v.identifier, "name": cnName(v),
+                        "quality": v.quality == .enhanced ? "增强音质" : "标准音质",
+                        "lang": "普通话"])
         }
-        // 系统没有列出普通话时，把内置的婷婷补进来，至少有一个能选
+        // 系统没列出普通话时，把内置的婷婷补进来，至少有一个能选
         if out.isEmpty, let v = AVSpeechSynthesisVoice(identifier: "com.apple.ttsbundle.Ting-Ting-compact") {
-            out.append(["id": v.identifier, "name": v.name, "quality": "标准"])
+            out.append(["id": v.identifier, "name": "婷婷（女声）", "quality": "标准音质", "lang": "普通话"])
         }
-        if !chosenId.isEmpty { UserDefaults.standard.set(chosenId, forKey: "kc_voice_id") }
         return out
     }
 
@@ -37,7 +54,10 @@ final class KCvoice {
     }
 
     private func zhVoice() -> AVSpeechSynthesisVoice? {
-        if !chosenId.isEmpty, let v = AVSpeechSynthesisVoice(identifier: chosenId) { return v }
+        if !chosenId.isEmpty, let v = AVSpeechSynthesisVoice(identifier: chosenId) {
+            let l = v.language.lowercased()
+            if l == "zh-cn" || l == "cmn-cn" || l == "zh_cn" { return v }
+        }
         /* 必须是普通话，不能退到粤语（zh-HK / yue）或台湾腔：
            上一版"任意中文"的兜底会挑到粤语声音，听起来就是粤语。 */
         let all = AVSpeechSynthesisVoice.speechVoices()
@@ -54,7 +74,8 @@ final class KCvoice {
 
     func info() -> [String: Any] {
         // 网页只取最后一段显示，这里直接给中文引擎名，界面上就不会再冒出英文类名
-        return ["ready": 1, "eng": "中文.系统普通话",
+        let vn = zhVoice().map { cnName($0) } ?? "普通话"
+        return ["ready": 1, "eng": "中文.系统普通话（" + vn + "）",
                 "lastAt": Int(lastAt * 1000)]
     }
 
