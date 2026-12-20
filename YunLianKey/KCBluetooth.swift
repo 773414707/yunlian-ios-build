@@ -231,6 +231,13 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         case "voiceinfo":
             ok(cb, KCvoice.shared.info())
 
+        case "voicelist":
+            ok(cb, ["list": KCvoice.shared.list()])
+
+        case "voicesel":
+            KCvoice.shared.select(arg["id"] as? String ?? "")
+            ok(cb, KCvoice.shared.info())
+
         case "voiceset":
             KCvoice.shared.rt = (arg["rt"] as? String ?? "0") == "1"
             KCvoice.shared.ck = (arg["ck"] as? String ?? "1") == "1"
