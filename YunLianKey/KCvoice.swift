@@ -13,6 +13,8 @@ final class KCvoice {
     var ck = true
     private(set) var lastAt: TimeInterval = 0
     private(set) var lastSrc = ""
+    private(set) var lastVid = ""
+    private(set) var lastVlang = ""
     private(set) var lastTxt = ""
 
     /// 选一个真正的普通话声音；没有就退到任意中文，最后才用系统默认
@@ -62,16 +64,21 @@ final class KCvoice {
         }
         /* 必须是普通话，不能退到粤语（zh-HK / yue）或台湾腔：
            上一版"任意中文"的兜底会挑到粤语声音，听起来就是粤语。 */
+        // 直接点名系统内置的普通话声音（婷婷 Ting-Ting）。这些标识一定是对应 zh-CN 的，
+        // 比从 speechVoices() 里"扫一遍"更可靠：扫出来的声音可能是系统按地区做的替换，听着就是粤语。
+        for id in ["com.apple.ttsbundle.Ting-Ting-compact", "com.apple.ttsbundle.Ting-Ting",
+                   "com.apple.voice.compact.zh-CN.Ting-Ting",
+                   "com.apple.ttsbundle.Yu-shu-compact", "com.apple.ttsbundle.Yu-shu"] {
+            if let v = AVSpeechSynthesisVoice(identifier: id), v.language.lowercased().hasPrefix("zh-cn") {
+                return v
+            }
+        }
         let all = AVSpeechSynthesisVoice.speechVoices()
-        let mandarin = all.filter { $0.language == "zh-CN" || $0.language == "zh_CN" || $0.language.lowercased() == "cmn-cn" }
+        let mandarin = all.filter { $0.language.lowercased() == "zh-cn" }
         if let v = mandarin.first(where: { $0.quality == .enhanced }) { return v }
         if let v = mandarin.first { return v }
-        // 手机没列出普通话时，直接点名系统内置的普通话声音（Ting-Ting / 婷婷）
-        for id in ["com.apple.ttsbundle.Ting-Ting-compact", "com.apple.ttsbundle.Ting-Ting",
-                   "com.apple.voice.compact.zh-CN.Ting-Ting"] {
-            if let v = AVSpeechSynthesisVoice(identifier: id) { return v }
-        }
-        return AVSpeechSynthesisVoice(language: "zh-CN")
+        // 一个真正的普通话声音都没有：宁可不念，也不交给系统默认音（默认音会被念成粤语）
+        return nil
     }
 
     func info() -> [String: Any] {
@@ -83,6 +90,7 @@ final class KCvoice {
                                 "vid": v?.identifier ?? "",
                                 "lang": v?.language ?? "",
                                 "src": lastSrc, "txt": lastTxt,
+                                "said": lastVid, "saidLang": lastVlang,
                                 "lastAt": Int(lastAt * 1000)]
         if v == nil { d["err"] = "这台手机没装普通话声音" }
         return d
@@ -103,6 +111,8 @@ final class KCvoice {
         guard let vv = v else { lastSrc = "none"; lastTxt = t; return }
         u.voice = vv
         lastSrc = "system"
+        lastVid = vv.identifier
+        lastVlang = vv.language
         lastTxt = t
         u.pitchMultiplier = min(2.0, max(0.5, pitch))
         u.rate = min(AVSpeechUtteranceMaximumSpeechRate, max(AVSpeechUtteranceMinimumSpeechRate, AVSpeechUtteranceDefaultSpeechRate * rate))
