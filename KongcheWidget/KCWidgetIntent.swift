@@ -382,6 +382,21 @@ struct KCEngineIntent: AppIntent {
     }
 }
 
+/// 空白区域：点一下卡片空白处 = 立刻拉一次车况并重画（不打开 App）。
+/// iOS 小组件本身没法像安卓那样常驻轮询，给它一个"手动即刷新"的入口，点一下 1 秒出结果。
+@available(iOS 17.0, *)
+struct KCRefreshIntent: AppIntent {
+    static var title: LocalizedStringResource = "刷新车况"
+    static var openAppWhenRun: Bool = false
+    init() {}
+    func perform() async throws -> some IntentResult {
+        await KCWNet.refreshStatus(timeout: 8)
+        KCWArm.clear()
+        WidgetCenter.shared.reloadAllTimelines()
+        return .result()
+    }
+}
+
 /// 空白区域专用：什么都不做，只用来挡住"点卡片就打开 App"的系统默认行为
 @available(iOS 17.0, *)
 struct KCNoopIntent: AppIntent {

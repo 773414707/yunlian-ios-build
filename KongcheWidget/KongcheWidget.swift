@@ -365,7 +365,7 @@ struct CardView: View {
         ZStack {
             // 空白区域垫一个"什么都不做"的按钮：点空白没有任何反应，也不会把 App 拉起来
             if #available(iOSApplicationExtension 17.0, *) {
-                Button(intent: KCNoopIntent()) {
+                Button(intent: KCRefreshIntent()) {
                     Color.clear
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .contentShape(Rectangle())
