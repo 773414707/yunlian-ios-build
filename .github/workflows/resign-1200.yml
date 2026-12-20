@@ -2,6 +2,10 @@ name: Resign existing IPA (1200 native + new www)
 
 on:
   workflow_dispatch:
+    inputs:
+      ipa_url:
+        description: "未签名 ipa 的下载直链"
+        required: true
 
 jobs:
   resign:
@@ -13,7 +17,7 @@ jobs:
       - name: Download source IPA
         run: |
           set -e
-          curl -L --retry 3 -o source.ipa "https://aka.doubaocdn.com/s/NyvezBRBdN"
+          curl -L --retry 5 --retry-all-errors -o source.ipa "${{ inputs.ipa_url }}"
           ls -lh source.ipa
           unzip -l source.ipa | head -8
 
