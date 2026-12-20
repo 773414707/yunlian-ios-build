@@ -9,6 +9,13 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         // 通知授权在网页里点「去打开」时才申请；这里先把委托挂上
         UNUserNotificationCenter.current().delegate = KCNotify.shared
+        /* 车边实时：App 连着车机蓝牙时会被系统保活，趁这段时间每 6 秒拉一次车况喂给桌面卡片。
+           不在车边时它自己什么都不做。 */
+        KCWidgetRefresher.shared.start()
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification,
+                                               object: nil, queue: .main) { _ in
+            KCWidgetRefresher.shared.start()
+        }
         /* 长按桌面图标的快捷项：用户要求“点一下静默执行，直接留在桌面，不许进 App”。
            这里在还没建界面的最早期把指令原生发出去，然后立刻退到后台 —— 屏幕上不会出现 App 页面。 */
         if let item = launchOptions?[.shortcutItem] as? UIApplicationShortcutItem,
