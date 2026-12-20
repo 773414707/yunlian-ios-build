@@ -310,10 +310,25 @@ enum KCWRun {
     private static func send(_ code: String, _ body: [String: Any]) async {
         var ok = await KCWNet.cmd(code, body)
         if !ok { ok = await KCWNet.cmd(code, body) }
-        if ok {
-            if #available(iOSApplicationExtension 14.0, *) {
-                WidgetCenter.shared.reloadAllTimelines()
-            }
+        /* 照安卓：指令发出后在状态行回一句“XX指令已发出 · 等车机回”，3 秒后自己收 */
+        if let d = KCWNet.ud() {
+            d.set(ok ? "\(KCWRun.name(of: code))指令已发出 · 等车机回" : "\(KCWRun.name(of: code))下发失败", forKey: "msg")
+            d.set(Date().timeIntervalSince1970, forKey: "msgAt")
+        }
+        if #available(iOSApplicationExtension 14.0, *) {
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+    }
+
+    static func name(of code: String) -> String {
+        switch code {
+        case "303115": return "解锁"
+        case "303110": return "上锁"
+        case "303120": return "启动"
+        case "303125": return "熄火"
+        case "303130": return "开尾门"
+        case "303131": return "关尾门"
+        default: return ""
         }
     }
 }

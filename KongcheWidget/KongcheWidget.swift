@@ -27,6 +27,8 @@ struct CarData {
     var everSynced: Bool = false
     var armCmd: String = ""
     var armAt: Double = 0
+    var msg: String = ""
+    var msgAt: Double = 0
 
     /// 待确认态：安卓点第一下会把这句橙色提示顶到状态行上，第二下才真发
     /// 注意窗口必须和 KCWArm.window 用同一个值：这里以前硬编码 10 秒，
@@ -41,6 +43,13 @@ struct CarData {
         case "start": return "再点一下启动（3 秒内）"
         default: return nil
         }
+    }
+
+    /// 指令回执（照安卓“XX指令已发出 · 等车机回”），3 秒后自己收
+    var sendTip: String? {
+        guard !msg.isEmpty, msgAt > 0 else { return nil }
+        guard Date().timeIntervalSince1970 - msgAt <= 3 else { return nil }
+        return msg
     }
 
     /// 安卓 Widgets.build 的状态优先级，照搬：
@@ -98,6 +107,8 @@ func loadCarData() -> CarData {
     /* 卡片上的红框和“再点一下…”提示，只看“刚按下”这一笔（flash），窗口很短。
        逻辑上的待确认（3 秒内点第二下执行）另存在 armCmd，卡片不展示它 ——
        这样红框由这次点击自己收回，不会因为 iOS 不能自刷新而一直挂着。 */
+    d.msg = ud.string(forKey: "msg") ?? ""
+    d.msgAt = ud.double(forKey: "msgAt")
     let fc = ud.string(forKey: "flashCmd") ?? ""
     let fa = ud.double(forKey: "flashAt")
     if !fc.isEmpty, fa > 0 {
@@ -236,12 +247,16 @@ struct Provider: TimelineProvider {
                而不是只等一次 reload —— 小组件改本地状态不会自己刷新，多给一条到点的画面才稳。 */
             var entries: [Entry] = [entry]
             var next: Date
-            if armed || flashing {
-                let base = armed ? armAt : flashAt
-                let exp = base + (armed ? armWin : flashWin) + 0.2
+            let msgAt = ud?.double(forKey: "msgAt") ?? 0
+            let msgFresh = msgAt > 0 && now - msgAt <= 3
+            if armed || flashing || msgFresh {
+                let base = armed ? armAt : (flashing ? flashAt : msgAt)
+                let exp = base + (armed ? armWin : (flashing ? flashWin : 3)) + 0.2
                 var cleared = entry.car
                 cleared.armCmd = ""
                 cleared.armAt = 0
+                cleared.msg = ""
+                cleared.msgAt = 0
                 entries.append(Entry(date: Date(timeIntervalSince1970: exp), car: cleared))
                 next = Date(timeIntervalSince1970: exp)
             } else {
@@ -342,8 +357,8 @@ struct CardView: View {
 
     private var stateColor: Color { car.stateBad ? skin.warn : skin.ok }
     private var armColor: Color { Color(hex: 0xE2502B) }   // 安卓待确认橙红
-    private var statusText: String { car.armedTip ?? car.stateText }
-    private var statusColor: Color { car.armedTip != nil ? armColor : stateColor }
+    private var statusText: String { car.armedTip ?? car.sendTip ?? car.stateText }
+    private var statusColor: Color { car.armedTip != nil ? armColor : (car.sendTip != nil ? skin.ok : stateColor) }
 
     /// 哪个按钮处于"等你点第二下"的状态
     /// 刚按下（3 秒内）就点亮这个按钮，作为点击视觉反馈
