@@ -249,7 +249,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             ok(cb, [:])
 
         case "voicetest":
-            KCvoice.shared.say("语音已就绪，开锁成功")
+            KCvoice.shared.sayForced("语音已就绪，开锁成功")
             ok(cb, KCvoice.shared.info())
 
         case "say":

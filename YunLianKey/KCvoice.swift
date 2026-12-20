@@ -6,7 +6,8 @@ final class KCvoice {
     static let shared = KCvoice()
     private let synth = AVSpeechSynthesizer()
     var pitch: Float = 1
-    var rate: Float = 1
+    /// 和安卓一致：安卓默认 0.95 语速、1.0 音调
+    var rate: Float = 0.95
     var rt = false
     /// 用户挑的系统声音标识（存在 UserDefaults，重启后仍是这个）
     private var chosenId: String = UserDefaults.standard.string(forKey: "kc_voice_id") ?? ""
@@ -96,6 +97,13 @@ final class KCvoice {
         return d
     }
 
+    /// 试听不受「45 秒同一句不重复」限制
+    func sayForced(_ text: String) {
+        lastTxt = ""
+        lastAt = 0
+        say(text)
+    }
+
     func say(_ text: String) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
@@ -105,6 +113,9 @@ final class KCvoice {
             try AVAudioSession.sharedInstance().setActive(true)
         } catch { }
         if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
+        /* 和安卓一致：45 秒内同一句话不重复念 */
+        let nw = Date().timeIntervalSince1970
+        if t == lastTxt, nw - lastAt < 45, lastAt > 0 { return }
         let v = zhVoice()
         let u = AVSpeechUtterance(string: t)
         // 一定把普通话声音钉死在 utterance 上；拿不到就明确报错，绝不交给系统默认音（默认音会被念成粤语）
