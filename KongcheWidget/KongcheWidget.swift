@@ -443,15 +443,18 @@ struct CardView: View {
             .frame(maxHeight: .infinity)
             .padding(.top, 2)
 
-            /* 按钮按安卓卡片做：一排圆角文字块（开锁/上锁/尾门/启动），不再用图标+虚线，
-               也不再有任何红框或选中态——点下去只有系统自己的按下反馈。 */
-            HStack(spacing: 6) {
-                textBlock("开锁", "unlock")
-                textBlock("上锁", "lock")
-                textBlock("尾门", "trunk")
-                textBlock(car.evOn ? "熄火" : "启动", "start")
+            /* 与 1.0.1200 卡片一致：图标按钮 + 虚线分隔（开锁 / 上锁 / 尾门 / 启动）。
+               点一下只是高亮一瞬，不再常驻红框，也不会一直挂着“再点一下”。 */
+            HStack(spacing: 0) {
+                iconButton(icons.0, "unlock")
+                DashedDivider(skin: skin)
+                iconButton(icons.1, "lock")
+                DashedDivider(skin: skin)
+                iconButton(icons.2, "trunk")
+                DashedDivider(skin: skin)
+                iconButton(icons.3, "start")
             }
-            .frame(height: 34)
+            .frame(height: 32)
             .padding(.top, 2)
         }
     }
@@ -509,11 +512,11 @@ struct CardView: View {
             .frame(minHeight: 21)
 
             HStack(spacing: 0) {
-                textButton("解锁", "unlock")
+                iconButton(icons.0, "unlock")
                 DashedDivider(skin: skin)
-                textButton("锁车", "lock")
+                iconButton(icons.1, "lock")
             }
-            .frame(height: 28)
+            .frame(height: 26)
         }
     }
 

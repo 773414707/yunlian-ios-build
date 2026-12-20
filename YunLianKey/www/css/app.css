@@ -1067,7 +1067,8 @@ body[data-t="night"] .mt-card, body[data-t="blue"] .mt-card, body[data-t="aurora
 .ext-empty{text-align:center;color:var(--sub2);font-size:13px;padding:46px 0 20px}
 .ext-empty img{width:56px;height:56px;opacity:.6;display:block;margin:0 auto 12px}
 .ext-empty .s{font-size:12px;color:var(--sub3);margin-top:6px}
-.modcard{display:flex;align-items:center;gap:12px;background:var(--card);border:0;border-radius:14px;padding:14px;margin-bottom:10px}
+.modcard{display:flex;align-items:center;gap:12px;background:var(--card);border:0;
+  border-radius:14px;padding:14px;margin-bottom:10px}
 .mod-ic{width:42px;height:42px;border-radius:11px;background:var(--card2);display:flex;align-items:center;justify-content:center}
 .mod-ic img{width:26px;height:26px}
 .mod-tx{flex:1;min-width:0}
@@ -2689,3 +2690,82 @@ body[data-t="night"] #hGrid .hm-card .hm-bt, body[data-t="blue"] #hGrid .hm-card
 
 /* 1.0.1789：行程行里的“路线 ›”入口 */
 .trip-r .tk-go { margin-top: 6px; color: #2f7cf6; border-color: #d7e5ff; background: #f2f7ff; }
+
+/* ===== 1.0.1818：修复深色/浅色皮肤把图标刷白、压掉"标红"的老样式冲突（强制优先级） ===== */
+/* 说明：只改图标颜色，下面文字的颜色和粗细一点不动 */
+.quick.st img,
+body .quick.st img,
+body[data-t] .quick.st img,
+body[data-t="blue"] .quick.st img,
+body[data-t="night"] .quick.st img,
+body[data-t="dusk"] .quick.st img,
+body[data-t="aurora"] .quick.st img {
+  -webkit-filter: brightness(0) saturate(100%) invert(25%) sepia(96%) saturate(3600%) hue-rotate(350deg) brightness(93%) contrast(95%) !important;
+  filter: brightness(0) saturate(100%) invert(25%) sepia(96%) saturate(3600%) hue-rotate(350deg) brightness(93%) contrast(95%) !important;
+  opacity: 1 !important;
+}
+/* ===== 1.0.1818c：深色皮肤下写死深色字的页面，文字统一用主题亮色 =====
+   只改文字颜色，不动字号、粗细、布局；不改功能 */
+body[data-t="night"] .wgc-row .k, body[data-t="blue"] .wgc-row .k,
+body[data-t="dusk"] .wgc-row .k, body[data-t="aurora"] .wgc-row .k,
+body[data-t="night"] .wgc-sec span, body[data-t="blue"] .wgc-sec span,
+body[data-t="dusk"] .wgc-sec span, body[data-t="aurora"] .wgc-sec span,
+body[data-t="night"] .wgc-tc b, body[data-t="blue"] .wgc-tc b,
+body[data-t="dusk"] .wgc-tc b, body[data-t="aurora"] .wgc-tc b,
+body[data-t="night"] .wgc-hero-t, body[data-t="blue"] .wgc-hero-t,
+body[data-t="dusk"] .wgc-hero-t, body[data-t="aurora"] .wgc-hero-t {
+  color: var(--txt);
+}
+body[data-t="night"] .wgc-sec i, body[data-t="blue"] .wgc-sec i,
+body[data-t="dusk"] .wgc-sec i, body[data-t="aurora"] .wgc-sec i,
+body[data-t="night"] .wgc-note, body[data-t="blue"] .wgc-note,
+body[data-t="dusk"] .wgc-note, body[data-t="aurora"] .wgc-note {
+  color: var(--sub3);
+}
+/* ================= 1.0.1819：极光 / 暮紫 / 自定义深色 —— 首页模块卡不再死白，改跟背景同色系玻璃 ================= */
+body[data-t="aurora"] #hGrid .hm-card,
+body[data-t="dusk"] #hGrid .hm-card,
+body.kc-glassdark #hGrid .hm-card {
+  background: rgba(255,255,255,.075);
+  -webkit-backdrop-filter: blur(14px) saturate(130%);
+  backdrop-filter: blur(14px) saturate(130%);
+  box-shadow: 0 3px 14px rgba(0,0,0,.30);
+}
+body[data-t="aurora"] #hGrid .hm-card.soft,
+body[data-t="dusk"] #hGrid .hm-card.soft,
+body.kc-glassdark #hGrid .hm-card.soft { background: rgba(255,255,255,.055); }
+body[data-t="aurora"] #hGrid .hm-card:active,
+body[data-t="dusk"] #hGrid .hm-card:active,
+body.kc-glassdark #hGrid .hm-card:active { background: rgba(255,255,255,.13); }
+body[data-t="aurora"] #hGrid .hm-card .hm-ic, body[data-t="aurora"] #hGrid .hm-card .hm-ic2,
+body[data-t="dusk"] #hGrid .hm-card .hm-ic, body[data-t="dusk"] #hGrid .hm-card .hm-ic2,
+body.kc-glassdark #hGrid .hm-card .hm-ic, body.kc-glassdark #hGrid .hm-card .hm-ic2 { background: rgba(255,255,255,.10); }
+body[data-t="aurora"] #hGrid .hm-card .hm-bt,
+body[data-t="dusk"] #hGrid .hm-card .hm-bt,
+body.kc-glassdark #hGrid .hm-card .hm-bt { background: rgba(255,255,255,.12); }
+body[data-t="aurora"] #hGrid .hm-card .hm-d,
+body[data-t="dusk"] #hGrid .hm-card .hm-d,
+body.kc-glassdark #hGrid .hm-card .hm-d { color: var(--sub2); }
+body[data-t="aurora"] #hGrid .hm-card .hm-d2,
+body[data-t="dusk"] #hGrid .hm-card .hm-d2,
+body.kc-glassdark #hGrid .hm-card .hm-d2 { color: var(--sub3); }
+body[data-t="aurora"] #hGrid .hm-card .hm-t, body[data-t="aurora"] #hGrid .hm-card .hm-big,
+body[data-t="dusk"] #hGrid .hm-card .hm-t, body[data-t="dusk"] #hGrid .hm-card .hm-big,
+body.kc-glassdark #hGrid .hm-card .hm-t, body.kc-glassdark #hGrid .hm-card .hm-big { color: var(--txt); }
+/* 卡片里的圆形电源键 / 小圆钮也跟着变深，别在深色卡上留白斑 */
+body[data-t="aurora"] #hGrid .hm-card .hm-pw,
+body[data-t="dusk"] #hGrid .hm-card .hm-pw,
+body.kc-glassdark #hGrid .hm-card .hm-pw { background: rgba(255,255,255,.12); color: var(--txt); }
+/* 车模灯光开关（新增样式，不改动原有规则） */
+.cc-lgt{margin:12px 0 4px;padding:10px 12px;border-radius:14px;background:rgba(0,0,0,.04)}
+.cc-lgt-h{display:flex;align-items:center;justify-content:space-between;font-size:14px;font-weight:600}
+.cc-lgt-t{margin-top:4px;font-size:11px;opacity:.55}
+.cc-lgt-sub{margin-top:10px;display:flex;flex-direction:column;gap:10px}
+.cc-lgt-sub.off{opacity:.4}
+.kc-sw-row{display:flex;align-items:center;justify-content:space-between;font-size:13px}
+.kc-sw{position:relative;display:inline-block;width:44px;height:26px;flex:0 0 auto}
+.kc-sw input{position:absolute;opacity:0;width:0;height:0}
+.kc-sw i{position:absolute;inset:0;border-radius:13px;background:#d3d8e0;transition:background .2s}
+.kc-sw i:after{content:"";position:absolute;left:2px;top:2px;width:22px;height:22px;border-radius:11px;background:#fff;transition:transform .2s;box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.kc-sw input:checked+i{background:#1f6feb}
+.kc-sw input:checked+i:after{transform:translateX(18px)}
