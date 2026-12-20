@@ -62,8 +62,9 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
         var uid = quickSess("uid", "kcUid")
         if uid.isEmpty { uid = "00000000" }
         guard !ssk.isEmpty else { return }          // 还没登录：等登录完再登记
+        /* 1.0.1821 通道对齐版：照原厂 sync_pushtoken 的做法，每次启动/登录都静默重报一次，
+           不再按「已发过」跳过——原厂就是这个节奏 */
         let mark = tok + "|" + uid + "|" + tid
-        if d.string(forKey: "kcApnsReg") == mark { return }
         var b: [String: String] = ["luid": uid, "pushchnl": "apns",
                                    "pushid": tok, "timezone": "28800"]
         let code = tid.isEmpty ? "102101" : "102106"
@@ -91,13 +92,19 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
         t.locale = Locale(identifier: "en_US_POSIX")
         t.dateFormat = "HHmmss"
         let rnd = String(Int.random(in: 10000...99999))
+        /* 1.0.1821 通道对齐版：报文头照原厂「格航控车」和接口文档来，
+           不再自造 build_make=ios / build_model=ios-app，平台侧才认得出这是 iOS 客户端 */
+        let dev = UIDevice.current
         let head: [String: String] = [
+            "ver": "1.0", "aver": "1.1.5.1", "lver": "0.0.0", "caver": "", "skeng": "1.0.0",
             "code": code, "consumer_ssn": uid + rnd,
             "trans_date": f.string(from: Date()), "trans_time": t.string(from: Date()),
-            "build_make": "ios", "distribute": "whkc", "build_model": "ios-app",
-            "build_release": "1.0.0", "chnl": "ios", "ver": "1.0"
+            "build_make": "iPhone", "distribute": "whkc",
+            "build_model": dev.model, "build_release": dev.systemVersion,
+            "chnl": "ios", "devcfg": ""
         ]
-        let app: [String: String] = ["ssk": ssk, "uid": uid, "lang": "cn", "tid": tid, "ver": "1.0"]
+        let app: [String: String] = ["ssk": ssk, "uid": uid, "lang": "cn", "tid": tid,
+                                     "timezone": "28800", "chnl": "ios", "devcfg": "", "ver": "1.0"]
         let root: [String: Any] = ["sys_head": head, "app_head": app, "body": b]
         if let data = try? JSONSerialization.data(withJSONObject: root),
            let s = String(data: data, encoding: .utf8) { return s }
