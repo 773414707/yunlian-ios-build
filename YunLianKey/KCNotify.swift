@@ -30,6 +30,98 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
         webView = web
         UNUserNotificationCenter.current().delegate = self
         refreshPerm { _, _ in }
+        /* 页面每次加载完，把已经拿到的设备 Token 再交给网页一次：换页、重进 App 都能把登记补齐 */
+        if let t = d.string(forKey: "kcApnsToken"), !t.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                self?.evalApns("window.__kcApns && window.__kcApns(\(self?.jsString(t) ?? "\"\""), \"\");")
+            }
+        }
+    }
+
+    // MARK: - APNs 远程推送（1.0.1822）
+
+    /// 系统给的设备 Token：存本地 + 交给网页，由网页调平台 102101 登记
+    func setApnsToken(_ hex: String) {
+        guard !hex.isEmpty else { return }
+        d.set(hex, forKey: "kcApnsToken")
+        d.removeObject(forKey: "kcApnsErr")
+        evalApns("window.__kcApns && window.__kcApns(\(jsString(hex)), \"\");")
+        pushState()
+        registerPush()
+    }
+
+    /// 把设备 Token 登记到平台：102101 设备推送注册；已绑车再用 102106 补上 tid
+    func registerPush() {
+        let tok = d.string(forKey: "kcApnsToken") ?? ""
+        guard !tok.isEmpty else { return }
+        let ssk = quickSess("ssk", "kcSsk")
+        let tid = quickSess("tid", "kcTid")
+        var uid = quickSess("uid", "kcUid")
+        if uid.isEmpty { uid = "00000000" }
+        guard !ssk.isEmpty else { return }          // 还没登录：等登录完再登记
+        let mark = tok + "|" + uid + "|" + tid
+        if d.string(forKey: "kcApnsReg") == mark { return }
+        var b: [String: String] = ["luid": uid, "pushchnl": "apns",
+                                   "pushid": tok, "timezone": "28800"]
+        let code = tid.isEmpty ? "102101" : "102106"
+        if !tid.isEmpty { b["tid"] = tid }
+        let url = d.string(forKey: "kcBase") ?? "https://www.zxy268.com/wxapp/do"
+        post(url, pushBody(code: code, tid: tid, ssk: ssk, uid: uid, b: b)) { [weak self] raw in
+            guard let self = self else { return }
+            if raw.contains("000000") {
+                self.d.set(mark, forKey: "kcApnsReg")
+                self.d.removeObject(forKey: "kcApnsErr")
+            } else {
+                self.d.set("登记失败：" + String(raw.prefix(120)), forKey: "kcApnsErr")
+            }
+        }
+    }
+
+    private func pushBody(code: String, tid: String, ssk: String, uid: String,
+                          b: [String: String]) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyyMMdd"
+        let t = DateFormatter()
+        t.locale = Locale(identifier: "en_US_POSIX")
+        t.dateFormat = "HHmmss"
+        let rnd = String(Int.random(in: 10000...99999))
+        let head: [String: String] = [
+            "code": code, "consumer_ssn": uid + rnd,
+            "trans_date": f.string(from: Date()), "trans_time": t.string(from: Date()),
+            "build_make": "ios", "distribute": "whkc", "build_model": "ios-app",
+            "build_release": "1.0.0", "chnl": "ios", "ver": "1.0"
+        ]
+        let app: [String: String] = ["ssk": ssk, "uid": uid, "lang": "cn", "tid": tid, "ver": "1.0"]
+        let root: [String: Any] = ["sys_head": head, "app_head": app, "body": b]
+        if let data = try? JSONSerialization.data(withJSONObject: root),
+           let s = String(data: data, encoding: .utf8) { return s }
+        return "{}"
+    }
+
+    /// 拿不到 Token 的原因（描述文件没开推送、用户关了通知等）
+    func setApnsError(_ msg: String) {
+        d.set(msg, forKey: "kcApnsErr")
+        evalApns("window.__kcApns && window.__kcApns(\"\", \(jsString(msg)));")
+        pushState()
+    }
+
+    /// 远程推送到达：落一条提醒记录（和本地提醒同一套存储），并让页面刷新
+    func receiveRemote(_ userInfo: [AnyHashable: Any]) {
+        let aps = (userInfo["aps"] as? [String: Any]) ?? [:]
+        let alert = (aps["alert"] as? [String: Any]) ?? [:]
+        let title = (alert["title"] as? String) ?? (userInfo["kcTitle"] as? String) ?? "车辆提醒"
+        let body = (alert["body"] as? String) ?? (userInfo["kcBody"] as? String) ?? ""
+        guard !body.isEmpty else { return }
+        AlertStore.append(title: title, text: body)
+        evalApns("window.__kcRemoteAlert && window.__kcRemoteAlert(\(jsString(title)), \(jsString(body)));")
+        pushState()
+    }
+
+    private func evalApns(_ js: String) {
+        DispatchQueue.main.async { [weak self] in
+            self?.webView?.evaluateJavaScript(js, completionHandler: nil)
+        }
     }
 
     func handle(_ body: [String: Any]) {
@@ -456,6 +548,9 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
         d.set(o["uid"] as? String ?? "00000000", forKey: "kcUid")
         d.set(o["tid"] as? String ?? "", forKey: "kcTid")
         d.set(o["plate"] as? String ?? "", forKey: "kcPlate")
+        /* 登录完成、票据和车号都进来了：立刻把设备 Token 登记到平台（102101/102106），
+           之后服务器就能直接把车门没关、电压低这类提醒推到这台手机 */
+        registerPush()
         d.set(o["interval"] as? Int ?? 60, forKey: "kcIv")
         d.set(o["wait"] as? Int ?? 60, forKey: "kcWait")
         d.set(o["voltMin"] as? Int ?? 120, forKey: "kcVolt")

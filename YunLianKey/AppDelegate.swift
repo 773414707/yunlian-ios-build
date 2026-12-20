@@ -12,6 +12,11 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         UNUserNotificationCenter.current().delegate = KCNotify.shared
         /* 一装一启动就把通知授权问一次：iOS 只给一次机会，不问就等于永远收不到提醒 */
         KCNotify.shared.bootstrap()
+        /* 远程推送（APNs）：启动后向系统要一次 deviceToken。拿到后网页会把它登记到平台（102101），
+           之后车门没关、电压低、超速这些由服务器直接推，不再靠 App 常驻去轮询。 */
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+            UIApplication.shared.registerForRemoteNotifications()
+        }
         /* 系统给的后台刷新（BGAppRefreshTask）：不靠 App 常驻，系统隔一段时间给几十秒，
            我们就在这几十秒里查一次车况、该弹就弹。安卓靠常驻服务，苹果只能靠这条。 */
         BGTaskScheduler.shared.register(forTaskWithIdentifier: "com.kongche.app.refresh", using: nil) { task in
@@ -68,6 +73,29 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
             }
         }
         return true
+    }
+
+    /* ---------- APNs 远程推送（1.0.1822） ---------- */
+
+    /// 系统把设备 Token 交给这里：存下来并立刻交给网页去平台登记
+    func application(_ application: UIApplication,
+                     didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        let hex = deviceToken.map { String(format: "%02x", $0) }.joined()
+        KCNotify.shared.setApnsToken(hex)
+    }
+
+    /// 没拿到 Token（描述文件没开推送 / 用户关了通知 / 模拟器）：记下原因，页面上能看到
+    func application(_ application: UIApplication,
+                     didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        KCNotify.shared.setApnsError(error.localizedDescription)
+    }
+
+    /// 收到远程推送（App 在前台或后台）：落一条提醒记录，并让页面刷新
+    func application(_ application: UIApplication,
+                     didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+                     fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+        KCNotify.shared.receiveRemote(userInfo)
+        completionHandler(.newData)
     }
 
     private func handleDeepLink(_ url: URL, post: Bool) -> Bool {
