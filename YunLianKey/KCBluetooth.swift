@@ -940,6 +940,8 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     private var carPkeArmed = false
     /// 主控把参数回读回来了（真正确认写进去了）
     private var carPkeReadback = false
+    /// 只打一次“车机已接管”的日志
+    private var pkeCarOwnedLogged = false
     private var pkeNearSince: Date?
     private var pkeFarSince: Date?
     /// 安卓 pkeFeed 的五个状态量，1:1 搬过来
@@ -988,6 +990,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         carMoveTimer = cm
         pkeWatchTimer = t
         pkeSensLevel = lv
+        pkeCarOwnedLogged = false
         pkeWin.removeAll()
         pkeLinkAt = Date()
         pkeActAt = Date(timeIntervalSince1970: 0)
@@ -1136,6 +1139,15 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     private func pkeFeed(_ rssi: Int) {
         guard pkeWatchTimer != nil else { return }
         guard rssi < 0 && rssi > -100 else { return }
+        /* 车机主控已经接管（收到过 11/10/3D 回读帧）：距离判定、开锁、上锁全部由车机自己干，
+           手机这一份必须彻底停手——两套并行就是“开锁→上锁→再开锁”来回抢的根因。 */
+        if carPkeReadback {
+            if !pkeCarOwnedLogged {
+                pkeCarOwnedLogged = true
+                pkeLog?("车机已接管无钥匙进入：距离由车机自己判，手机不再插手")
+            }
+            return
+        }
         // 人在车里 / 着车行驶：信号本来就在 -80 上下抖，一律不动作（行驶中来回乱锁就是这里）
         if carMoving {
             if !pkePausedLogged {
