@@ -1,5 +1,6 @@
 import UIKit
 import UserNotifications
+import BackgroundTasks
 
 @main
 class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -11,12 +12,26 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         UNUserNotificationCenter.current().delegate = KCNotify.shared
         /* 一装一启动就把通知授权问一次：iOS 只给一次机会，不问就等于永远收不到提醒 */
         KCNotify.shared.bootstrap()
+        /* 系统给的后台刷新（BGAppRefreshTask）：不靠 App 常驻，系统隔一段时间给几十秒，
+           我们就在这几十秒里查一次车况、该弹就弹。安卓靠常驻服务，苹果只能靠这条。 */
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: "com.kongche.app.refresh", using: nil) { task in
+            guard let t = task as? BGAppRefreshTask else { task.setTaskCompleted(success: false); return }
+            self.scheduleBgRefresh()
+            let work = DispatchWorkItem { t.setTaskCompleted(success: false) }
+            t.expirationHandler = { work.cancel() }
+            KCNotify.shared.runBackgroundCheck {
+                if work.isCancelled { t.setTaskCompleted(success: false) }
+                else { t.setTaskCompleted(success: true) }
+            }
+        }
+        scheduleBgRefresh()
         /* 车边实时：App 连着车机蓝牙时会被系统保活，趁这段时间每 6 秒拉一次车况喂给桌面卡片。
            不在车边时它自己什么都不做。 */
         KCWidgetRefresher.shared.start()
         NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification,
                                                object: nil, queue: .main) { _ in
             KCWidgetRefresher.shared.start()
+            self.scheduleBgRefresh()
         }
         /* 长按桌面图标的快捷项：用户要求“点一下静默执行，直接留在桌面，不许进 App”。
            这里在还没建界面的最早期把指令原生发出去，然后立刻退到后台 —— 屏幕上不会出现 App 页面。 */
@@ -234,6 +249,14 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func applicationWillEnterForeground(_ application: UIApplication) {
         KCNotify.shared.willEnterForeground()
+    }
+
+    /// 排下一次后台刷新（系统自己决定什么时候真给，通常十几分钟到几小时一次）
+    func scheduleBgRefresh() {
+        BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: "com.kongche.app.refresh")
+        let req = BGAppRefreshTaskRequest(identifier: "com.kongche.app.refresh")
+        req.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
+        do { try BGTaskScheduler.shared.submit(req) } catch { }
     }
 }
 

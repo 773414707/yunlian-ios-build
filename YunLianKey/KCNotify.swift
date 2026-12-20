@@ -410,6 +410,21 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    /// 系统给的后台刷新机会里跑一次巡查（BGAppRefreshTask 调这里）。
+    /// 这一条不依赖 App 常驻，是真能在后台查到车况的路径。
+    func runBackgroundCheck(_ done: @escaping () -> Void) {
+        let ssk = d.string(forKey: "kcSsk") ?? ""
+        let tid = d.string(forKey: "kcTid") ?? ""
+        guard !ssk.isEmpty, !tid.isEmpty else { done(); return }
+        post(d.string(forKey: "kcBase") ?? "https://www.zxy268.com/wxapp/do",
+             body(tid: tid, ssk: ssk, uid: d.string(forKey: "kcUid") ?? "00000000")) { [weak self] raw in
+            guard let self = self else { done(); return }
+            self.lastCheckAt = Date().timeIntervalSince1970
+            self.evaluate(raw)
+            done()
+        }
+    }
+
     /// 页面上那行小字：授权 / 发了几条 / 上次查车况 / 守护状态
     func diagLine() -> String {
         var s = "通知：" + authDesc
