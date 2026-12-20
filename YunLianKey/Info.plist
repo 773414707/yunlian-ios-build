@@ -67,6 +67,8 @@
 	<string>扫描车机二维码、拍摄卡片车图需要相机权限</string>
 	<key>NSContactsUsageDescription</key>
 	<string>分享钥匙时从通讯录选择联系人</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>用面容 ID 解锁智谷车联，确认是本人再控车。</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>后台记录行驶轨迹、进出电子围栏提醒需要持续定位</string>
 	<key>NSLocationWhenInUseUsageDescription</key>

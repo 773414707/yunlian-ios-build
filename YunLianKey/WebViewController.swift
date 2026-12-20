@@ -54,6 +54,8 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
                                                name: .kcQuickRoute, object: nil)
         loadIndex()
         KCNotify.shared.attach(webView)
+        // 指纹 / 人脸：把真实可用性发给网页，安全设置里那个开关才不是永远灰的
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.publishBio() }
         // 1.0.1760：页面起来后把提醒记录 / 定时状态推给网页，别等用户点进去才有数据
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
             KCNotify.shared.syncToWeb()
@@ -357,9 +359,9 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
       // 生物识别桥：iOS 侧尚未接 Face ID，明确告诉网页不可用
       if (!window.AndroidBio) {
         window.AndroidBio = {
-          available: function(){ return false; },
-          verify: function(){
-            try { window.webkit.messageHandlers.kcUi.postMessage({ m:'bioVerify', a:'' }); } catch(e){}
+          available: function(){ return !!window.__kcBioOk; },
+          verify: function(reason){
+            try { window.webkit.messageHandlers.kcUi.postMessage({ m:'bioVerify', a:String(reason||'') }); } catch(e){}
           }
         };
       }
@@ -549,8 +551,15 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
             a2.addAction(UIAlertAction(title: "知道了", style: .default, handler: nil))
             present(a2, animated: true, completion: nil)
         case "bioVerify":
-            // 未接 Face ID，直接告诉网页验证没通过，别卡在等待
-            webView.evaluateJavaScript("window.__bioDone&&window.__bioDone(false,'ios')", completionHandler: nil)
+            let why = body["a"] as? String ?? ""
+            KCBio.shared.verify(why) { [weak self] ok, msg in
+                let js = "window.__biocb&&window.__biocb(\(ok ? "true" : "false"),\(jsLiteral(msg)));" +
+                         "window.__bioDone&&window.__bioDone(\(ok ? "true" : "false"),\(jsLiteral(msg)));"
+                self?.webView.evaluateJavaScript(js, completionHandler: nil)
+                self?.publishBio()
+            }
+        case "bioInfo":
+            publishBio()
         case "diag":
             KCBluetooth.shared.lastDiag = body["a"] as? String ?? ""
         case "pkeReport":
@@ -567,6 +576,18 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
             }
         default:
             break
+        }
+    }
+
+    /// 把「这台手机能不能用人脸/指纹」推给网页
+    func publishBio() {
+        let i = KCBio.shared.info()
+        let ok = (i["ok"] as? Bool ?? false) || (i["pass"] as? Bool ?? false)
+        let js = "window.__kcBioOk = \(ok ? "true" : "false");" +
+                 "window.__kcBioType = '\(i["type"] as? String ?? "none")';" +
+                 "window.__kcBioRefresh && window.__kcBioRefresh();"
+        DispatchQueue.main.async { [weak self] in
+            self?.webView.evaluateJavaScript(js, completionHandler: nil)
         }
     }
 
