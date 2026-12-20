@@ -13,16 +13,23 @@ final class KCvoice {
 
     /// 选一个真正的普通话声音；没有就退到任意中文，最后才用系统默认
     private func zhVoice() -> AVSpeechSynthesisVoice? {
+        /* 必须是普通话，不能退到粤语（zh-HK / yue）或台湾腔：
+           上一版"任意中文"的兜底会挑到粤语声音，听起来就是粤语。 */
         let all = AVSpeechSynthesisVoice.speechVoices()
-        if let v = all.first(where: { $0.language == "zh-CN" }) { return v }
-        if let v = all.first(where: { $0.language.hasPrefix("zh") }) { return v }
+        let mandarin = all.filter { $0.language == "zh-CN" || $0.language == "zh_CN" || $0.language.lowercased() == "cmn-cn" }
+        if let v = mandarin.first(where: { $0.quality == .enhanced }) { return v }
+        if let v = mandarin.first { return v }
+        // 手机没列出普通话时，直接点名系统内置的普通话声音（Ting-Ting / 婷婷）
+        for id in ["com.apple.ttsbundle.Ting-Ting-compact", "com.apple.ttsbundle.Ting-Ting",
+                   "com.apple.voice.compact.zh-CN.Ting-Ting"] {
+            if let v = AVSpeechSynthesisVoice(identifier: id) { return v }
+        }
         return AVSpeechSynthesisVoice(language: "zh-CN")
     }
 
     func info() -> [String: Any] {
-        let name = zhVoice()?.name ?? "系统语音"
         // 网页只取最后一段显示，这里直接给中文引擎名，界面上就不会再冒出英文类名
-        return ["ready": 1, "eng": "中文." + (name.contains("Chinese") || name.contains("Ting") ? "系统中文语音" : "系统中文语音"),
+        return ["ready": 1, "eng": "中文.系统普通话",
                 "lastAt": Int(lastAt * 1000)]
     }
 
