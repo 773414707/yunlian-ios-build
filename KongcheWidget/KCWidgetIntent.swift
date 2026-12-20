@@ -359,9 +359,7 @@ struct KCLockIntent: AppIntent {
     func perform() async throws -> some IntentResult {
         KCWArm.clear()
         KCWArm.flash("lock")
-        try? await Task.sleep(nanoseconds: 3_300_000_000)
-        KCWArm.clearFlash()
-        WidgetCenter.shared.reloadAllTimelines()
+        Task.detached { await KCWArm.holdAndClear("lock") }
         await KCWRun.lock()
         return .result()
     }
@@ -378,14 +376,11 @@ struct KCTrunkIntent: AppIntent {
             KCWArm.clear()
             await KCWRun.trunk()
         } else {
+            /* 第一下：标红 + “再点一下开尾门（5 秒内）”，立刻返回，让卡片当场重画 */
             KCWArm.arm("trunk")
-            /* 第一下点完要立刻刷新界面，按钮才会亮起“再点一下开尾门”，否则用户以为没反应 */
-            WidgetCenter.shared.reloadAllTimelines()
-            /* 3 秒内没点第二下：红框自动收回，不会一直亮着（后台延迟重画，不阻塞本次点击） */
             KCWArm.flash("trunk")
-            try? await Task.sleep(nanoseconds: 5_200_000_000)
-            KCWArm.clearFlash()
             WidgetCenter.shared.reloadAllTimelines()
+            Task.detached { await KCWArm.holdAndClear("trunk") }
         }
         return .result()
     }
@@ -403,12 +398,12 @@ struct KCEngineIntent: AppIntent {
             KCWArm.clear()
             await KCWRun.engine()
         } else {
+            /* 第一下：只标红 + 出“再点一下…”，立刻返回让系统重画卡片。
+               以前在 perform 里睡 3 秒，系统要等 intent 结束才重画，红字等于没出现。 */
             KCWArm.arm(need)
-            WidgetCenter.shared.reloadAllTimelines()
             KCWArm.flash(need)
-            try? await Task.sleep(nanoseconds: 3_200_000_000)
-            KCWArm.clearFlash()
             WidgetCenter.shared.reloadAllTimelines()
+            Task.detached { await KCWArm.holdAndClear(need) }
         }
         return .result()
     }
