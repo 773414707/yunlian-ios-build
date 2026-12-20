@@ -12,6 +12,8 @@ final class KCvoice {
     private var chosenId: String = UserDefaults.standard.string(forKey: "kc_voice_id") ?? ""
     var ck = true
     private(set) var lastAt: TimeInterval = 0
+    private(set) var lastSrc = ""
+    private(set) var lastTxt = ""
 
     /// 选一个真正的普通话声音；没有就退到任意中文，最后才用系统默认
     /// 这台手机可用的中文声音清单，给「播报声音」那一页列出来让用户自己挑
@@ -74,9 +76,16 @@ final class KCvoice {
 
     func info() -> [String: Any] {
         // 网页只取最后一段显示，这里直接给中文引擎名，界面上就不会再冒出英文类名
-        let vn = zhVoice().map { cnName($0) } ?? "普通话"
-        return ["ready": 1, "eng": "中文.系统普通话（" + vn + "）",
-                "lastAt": Int(lastAt * 1000)]
+        let v = zhVoice()
+        let vn = v.map { cnName($0) } ?? "未找到普通话"
+        var d: [String: Any] = ["ready": v == nil ? 0 : 1,
+                                "eng": "中文.系统普通话（" + vn + "）",
+                                "vid": v?.identifier ?? "",
+                                "lang": v?.language ?? "",
+                                "src": lastSrc, "txt": lastTxt,
+                                "lastAt": Int(lastAt * 1000)]
+        if v == nil { d["err"] = "这台手机没装普通话声音" }
+        return d
     }
 
     func say(_ text: String) {
@@ -88,8 +97,13 @@ final class KCvoice {
             try AVAudioSession.sharedInstance().setActive(true)
         } catch { }
         if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
+        let v = zhVoice()
         let u = AVSpeechUtterance(string: t)
-        u.voice = zhVoice()
+        // 一定把普通话声音钉死在 utterance 上；拿不到就明确报错，绝不交给系统默认音（默认音会被念成粤语）
+        guard let vv = v else { lastSrc = "none"; lastTxt = t; return }
+        u.voice = vv
+        lastSrc = "system"
+        lastTxt = t
         u.pitchMultiplier = min(2.0, max(0.5, pitch))
         u.rate = min(AVSpeechUtteranceMaximumSpeechRate, max(AVSpeechUtteranceMinimumSpeechRate, AVSpeechUtteranceDefaultSpeechRate * rate))
         synth.speak(u)
