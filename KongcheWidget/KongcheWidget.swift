@@ -264,6 +264,16 @@ struct Provider: TimelineProvider {
                    系统会按使用频率节流（实测多在 1~15 分钟之间）。仍比原来的 5 分钟快。 */
                 next = Date().addingTimeInterval(60)
             }
+            /* “按下”只在约半秒内是压暗态：补一帧同数据的画面，让按钮自己弹回来。
+               没有这一帧，系统要等下一条时间线才重画，按下去就一直暗着。 */
+            if flashAt > 0, now - flashAt >= 0, now - flashAt <= 3 {
+                let pd = Date(timeIntervalSince1970: flashAt + KCWArm.pressWindow + 0.1)
+                if pd > Date(), !entries.contains(where: { abs($0.date.timeIntervalSince(pd)) < 0.3 }) {
+                    entries.append(Entry(date: pd, car: entry.car))
+                }
+                if next > pd { next = pd }
+            }
+            entries.sort { $0.date < $1.date }
             completion(Timeline(entries: entries, policy: .after(next)))
         }
     }
@@ -365,6 +375,17 @@ struct CardView: View {
     private func isFlash(_ cmd: String) -> Bool {
         /* 红框/高亮只在 3 秒待确认窗口里亮，时间线里有到点的那一帧负责收回，不会常驻 */
         return isArmed(cmd)
+    }
+
+    /// 刚按下（0.55 秒内）：按钮压暗 + 略缩小，模拟按下去的反馈
+    private func isPress(_ cmd: String) -> Bool {
+        guard !car.armCmd.isEmpty, car.armAt > 0 else { return false }
+        guard Date().timeIntervalSince1970 - car.armAt <= KCWArm.pressWindow else { return false }
+        switch cmd {
+        case "trunk": return car.armCmd == "trunk"
+        case "start", "stop": return car.armCmd == "start" || car.armCmd == "stop"
+        default: return car.armCmd == cmd
+        }
     }
 
     private func isArmed(_ cmd: String) -> Bool {
@@ -542,7 +563,11 @@ struct CardView: View {
     @ViewBuilder
     private func iconButton(_ img: String, _ cmd: String) -> some View {
         if #available(iOS 17.0, *) {
-            let art = iconArt(img).modifier(ArmMark(on: isArmed(cmd) || isFlash(cmd), color: armColor))
+            let art = iconArt(img)
+                .modifier(ArmMark(on: isArmed(cmd) || isFlash(cmd), color: armColor))
+                .scaleEffect(isPress(cmd) ? 0.86 : 1)
+                .brightness(isPress(cmd) ? -0.14 : 0)
+                .opacity(isPress(cmd) ? 0.72 : 1)
             switch cmd {
             case "unlock":
                 Button(intent: KCUnlockIntent()) { art }.buttonStyle(.plain)
@@ -569,7 +594,11 @@ struct CardView: View {
     @ViewBuilder
     private func textButton(_ title: String, _ cmd: String) -> some View {
         if #available(iOS 17.0, *) {
-            let art = textArt(title).modifier(ArmMark(on: isArmed(cmd) || isFlash(cmd), color: armColor))
+            let art = textArt(title)
+                .modifier(ArmMark(on: isArmed(cmd) || isFlash(cmd), color: armColor))
+                .scaleEffect(isPress(cmd) ? 0.88 : 1)
+                .brightness(isPress(cmd) ? -0.12 : 0)
+                .opacity(isPress(cmd) ? 0.76 : 1)
             switch cmd {
             case "unlock":
                 Button(intent: KCUnlockIntent()) { art }.buttonStyle(.plain)
@@ -597,6 +626,9 @@ struct CardView: View {
                     .fill(Color(red: 0.85, green: 0.90, blue: 0.98))
             )
             .contentShape(Rectangle())
+            .scaleEffect(isPress(cmd) ? 0.9 : 1)
+            .brightness(isPress(cmd) ? -0.1 : 0)
+            .opacity(isPress(cmd) ? 0.78 : 1)
         if #available(iOS 17.0, *) {
             switch cmd {
             case "unlock": Button(intent: KCUnlockIntent()) { art }.buttonStyle(.plain)

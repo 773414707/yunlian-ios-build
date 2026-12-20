@@ -201,6 +201,9 @@ enum KCWArm {
     /// 所以“红框消失”不靠等系统，而靠这次点击自己等完再强制重画一次（进程还活着，必执行）。
     static let flashWindow: Double = 3
 
+    /// “按下”视觉：手指离开后按钮保持一小段内陷暗态，回弹感就来自这一下
+    static let pressWindow: Double = 0.55
+
     static func armed(_ cmd: String) -> Bool {
         guard let d = KCWNet.ud() else { return false }
         let c = d.string(forKey: "armCmd") ?? ""
