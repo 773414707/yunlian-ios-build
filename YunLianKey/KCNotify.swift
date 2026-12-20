@@ -53,6 +53,7 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
         case "tripClear":   d.set("[]", forKey: "kcTrip")
         case "setTimers":   setTimers(a)
         case "timerTest":   d.set(Date().timeIntervalSince1970, forKey: "kcTimerTestAt")
+        case "openSettings": openSettings()
         default: break
         }
         pushState()
@@ -234,6 +235,32 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
                 self.webView?.evaluateJavaScript("window.__permBack && window.__permBack();", completionHandler: nil)
             }
         }
+    }
+
+    /// App 一启动就试着要一次授权。iOS 的授权框一个 App 只弹一次，
+    /// 以前只在网页里点「去打开」才申请，用户没点过就永远是「未授权」，通知一条也发不出来。
+    func askNotifIfNeeded() {
+        refreshPerm { ok, _ in
+            if !ok { self.askNotif() }
+        }
+    }
+
+    func openSettings() {
+        DispatchQueue.main.async {
+            if let u = URL(string: UIApplication.openSettingsURLString) {
+                UIApplication.shared.open(u)
+            }
+        }
+    }
+
+    /// 车况刷新时顺手查一次提醒（由蓝牙保活的那条 6 秒链驱动），
+    /// 这样 App 在后台连着车机时也能像安卓一样弹提醒。
+    func guardTick() {
+        guard tick == nil || !(tick?.isValid ?? false) else { return }
+        let now = Date().timeIntervalSince1970
+        guard now - lastGuardAt >= 25 else { return }
+        lastGuardAt = now
+        check()
     }
 
     func askNotif() {

@@ -9,6 +9,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         // 通知授权在网页里点「去打开」时才申请；这里先把委托挂上
         UNUserNotificationCenter.current().delegate = KCNotify.shared
+        /* 一装一启动就把通知授权问一次：iOS 只给一次机会，不问就等于永远收不到提醒 */
+        KCNotify.shared.askNotifIfNeeded()
         /* 车边实时：App 连着车机蓝牙时会被系统保活，趁这段时间每 6 秒拉一次车况喂给桌面卡片。
            不在车边时它自己什么都不做。 */
         KCWidgetRefresher.shared.start()

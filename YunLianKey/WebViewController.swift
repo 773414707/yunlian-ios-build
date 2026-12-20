@@ -291,6 +291,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         getTimerLast: function(){ return st.timerLast || ''; },
         exactAlarmOk: function(){ return true; },
         askExactAlarm: function(){ },
+        openSettings: function(){ post('openSettings'); },
         timerTest: function(i){ post('timerTest', String(i)); },
         setHbBit: function(b, bit){ post('setHbBit', String(b) + '|' + String(bit)); }
       };

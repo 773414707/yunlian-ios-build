@@ -31,7 +31,12 @@ final class KCWidgetRefresher {
         // 只有蓝牙连着车机才拉：这时 App 有后台执行资格，拉得动
         guard KCBluetooth.shared.isConnected else { return }
         busy = true
-        fetch { [weak self] in self?.busy = false }
+        fetch { [weak self] in
+            self?.busy = false
+            /* 这是 App 在后台唯一还在跑的定时器（连着车机蓝牙时），
+               提醒检查挂在它后面，否则一退后台就再也查不到异常。 */
+            KCNotify.shared.guardTick()
+        }
     }
 
     private func sess() -> (ssk: String, uid: String, tid: String) {
