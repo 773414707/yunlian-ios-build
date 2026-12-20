@@ -553,10 +553,13 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         case "bioVerify":
             let why = body["a"] as? String ?? ""
             KCBio.shared.verify(why) { [weak self] ok, msg in
-                let js = "window.__biocb&&window.__biocb(\(ok ? "true" : "false"),\(jsLiteral(msg)));" +
-                         "window.__bioDone&&window.__bioDone(\(ok ? "true" : "false"),\(jsLiteral(msg)));"
-                self?.webView.evaluateJavaScript(js, completionHandler: nil)
-                self?.publishBio()
+                guard let self = self else { return }
+                let flag = ok ? "true" : "false"
+                let lit = self.jsLiteral(msg)
+                let js = "window.__biocb&&window.__biocb(\(flag),\(lit));" +
+                         "window.__bioDone&&window.__bioDone(\(flag),\(lit));"
+                self.webView.evaluateJavaScript(js, completionHandler: nil)
+                self.publishBio()
             }
         case "bioInfo":
             publishBio()
