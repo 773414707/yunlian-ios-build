@@ -17,8 +17,8 @@ enum KCWNet {
         return s
     }
 
-    private static func head(_ code: String, uid: String) -> [String: Any] {
-        /* 照安卓原生 hx.a 的 sys_head 原样：安卓就是这套头在真机上跑通的 */
+    /// plat: "ios"（App 原生用的通道，已在真机跑通）/ "android"（兜底再试一遍）
+    private static func head(_ code: String, uid: String, plat: String) -> [String: Any] {
         let d = Date()
         let cal = Calendar.current
         let c = cal.dateComponents([.year, .month, .day, .hour, .minute, .second], from: d)
@@ -28,11 +28,11 @@ enum KCWNet {
             "consumer_ssn": uid + rnd,
             "trans_date": "\(c.year ?? 2026)" + pad(c.month ?? 1, 2) + pad(c.day ?? 1, 2),
             "trans_time": pad(c.hour ?? 0, 2) + pad(c.minute ?? 0, 2) + pad(c.second ?? 0, 2),
-            "build_make": "android",
+            "build_make": plat,
             "distribute": "whkc",
-            "build_model": "android-app",
+            "build_model": plat + "-app",
             "build_release": "1.0.0",
-            "chnl": "android",
+            "chnl": plat,
             "ver": "1.0"
         ]
     }
@@ -49,7 +49,7 @@ enum KCWNet {
         return out
     }
 
-    private static func payload(_ code: String, _ body: [String: Any], token: String) -> Data? {
+    private static func payload(_ code: String, _ body: [String: Any], token: String, plat: String) -> Data? {
         guard let d = ud() else { return nil }
         let uid = d.string(forKey: "uid") ?? "00000000"
         let tid = d.string(forKey: "tid") ?? ""
@@ -57,7 +57,7 @@ enum KCWNet {
         var b = body
         b["tid"] = tid
         let root: [String: Any] = [
-            "sys_head": head(code, uid: uid),
+            "sys_head": head(code, uid: uid, plat: plat),
             "app_head": [
                 "ssk": token,
                 "uid": uid,
@@ -72,14 +72,16 @@ enum KCWNet {
 
     /// 发一条控车指令。不等车机执行完，只等服务器接单（通常 1~3 秒）。
     static func cmd(_ code: String, _ body: [String: Any], timeout: TimeInterval = 6) async -> Bool {
-        for (tk, _) in tokens() {
-            if await cmdOnce(code, body, token: tk, timeout: timeout) { return true }
+        for plat in ["ios", "android"] {
+            for (tk, _) in tokens() {
+                if await cmdOnce(code, body, token: tk, plat: plat, timeout: timeout) { return true }
+            }
         }
         return false
     }
 
-    private static func cmdOnce(_ code: String, _ body: [String: Any], token: String, timeout: TimeInterval) async -> Bool {
-        guard let data = payload(code, body, token: token), let url = URL(string: baseUrl) else { return false }
+    private static func cmdOnce(_ code: String, _ body: [String: Any], token: String, plat: String, timeout: TimeInterval) async -> Bool {
+        guard let data = payload(code, body, token: token, plat: plat), let url = URL(string: baseUrl) else { return false }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -94,14 +96,18 @@ enum KCWNet {
 
     /// 拉一次车况（设备列表 20101010），把关键状态写回共享容器
     static func refreshStatus(timeout: TimeInterval = 8) async {
-        for (tk, _) in tokens() {
-            if await refreshOnce(token: tk, timeout: timeout) { return }
+        for plat in ["ios", "android"] {
+            for (tk, _) in tokens() {
+                if await refreshOnce(token: tk, plat: plat, timeout: timeout) { return }
+            }
         }
     }
 
-    private static func refreshOnce(token: String, timeout: TimeInterval) async -> Bool {
+    private static func refreshOnce(token: String, plat: String, timeout: TimeInterval) async -> Bool {
         guard let d = ud() else { return false }
-        guard let data = payload("20101010", [:], token: token), let url = URL(string: baseUrl) else { return false }
+        let myTid = d.string(forKey: "tid") ?? ""
+        guard let data = payload("20101010", ["ssk": token, "uid": (d.string(forKey: "uid") ?? "00000000")], token: token, plat: plat),
+              let url = URL(string: baseUrl) else { return false }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -111,13 +117,24 @@ enum KCWNet {
 
         var dev: [String: Any]? = nil
         if let body = o["body"] as? [String: Any] {
-            for (_, v) in body {
-                if let arr = v as? [[String: Any]], let f = arr.first { dev = f; break }
+            var rows: [[String: Any]] = []
+            if let a = body["rows"] as? [[String: Any]] { rows = a }
+            else if let a = body["dev"] as? [[String: Any]] { rows = a }
+            if rows.isEmpty {
+                for (_, v) in body { if let arr = v as? [[String: Any]] { rows = arr; break } }
+            }
+            if !rows.isEmpty {
+                dev = rows.first
+                for r in rows where !myTid.isEmpty && (r["tid"] as? String ?? "") == myTid { dev = r; break }
             }
             if dev == nil, body["lloc"] != nil || body["tid"] != nil { dev = body }
         }
         guard let dv = dev else { return false }
-        let lloc = dv["lloc"] as? [String: Any] ?? [:]
+        /* 后台有时把 lloc 作为 JSON 字符串给，以前这里只认字典，状态就永远读不到 */
+        var lloc: [String: Any] = [:]
+        if let l = dv["lloc"] as? [String: Any] { lloc = l }
+        else if let l = dv["lloc"] as? String, let ld = l.data(using: .utf8),
+                let j = (try? JSONSerialization.jsonObject(with: ld)) as? [String: Any] { lloc = j }
 
         func g(_ keys: [String]) -> Any? {
             for k in keys {
