@@ -595,6 +595,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
                  "window.__kcBioType = '\(i["type"] as? String ?? "none")';" +
                  "window.__kcBioWhy = '\(why)';" +
                  "window.__kcBioPass = \((i["pass"] as? Bool ?? false) ? "true" : "false");" +
+                 "window.__kcBioDiag = '类型:\(i["type"] as? String ?? "none") 密码:\((i["pass"] as? Bool ?? false) ? "1" : "0") \(i["ok"] as? Bool ?? false ? "生物可用" : "生物不可用")';" +
                  "window.__kcBioRefresh && window.__kcBioRefresh();"
         DispatchQueue.main.async { [weak self] in
             self?.webView.evaluateJavaScript(js, completionHandler: nil)
