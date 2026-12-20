@@ -406,10 +406,8 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
         }
         // 4) 授权到手就发一条「通知已开启」，让用户当场看见通知通不通
         readyPing()
-        // 5) 1.0.1821 排查版：启动 5 秒后把 Token / 上报结果弹出来
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) { [weak self] in
-            self?.showSelfCheck()
-        }
+        // 1.0.1822：按用户要求隐藏「推送自检」弹窗，不再自动弹出；上报结果仍写入本地状态，需要时再查
+        // （原排查用：启动 5 秒后调用 showSelfCheck()）
     }
 
     // MARK: - 1.0.1821 排查版：推送自检
