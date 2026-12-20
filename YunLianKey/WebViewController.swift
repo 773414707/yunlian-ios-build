@@ -56,6 +56,10 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         KCNotify.shared.attach(webView)
         // 指纹 / 人脸：把真实可用性发给网页，安全设置里那个开关才不是永远灰的
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.publishBio() }
+        // 页面可能被重建/晚加载，前两分钟每 4 秒补推一次真实可用性，保证安全设置页不是永远灰的
+        for i in 1...30 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6 + Double(i) * 4) { [weak self] in self?.publishBio() }
+        }
         // 1.0.1760：页面起来后把提醒记录 / 定时状态推给网页，别等用户点进去才有数据
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
             KCNotify.shared.syncToWeb()
@@ -586,8 +590,11 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     func publishBio() {
         let i = KCBio.shared.info()
         let ok = (i["ok"] as? Bool ?? false) || (i["pass"] as? Bool ?? false)
+        let why = (i["why"] as? String ?? "").replacingOccurrences(of: "'", with: "")
         let js = "window.__kcBioOk = \(ok ? "true" : "false");" +
                  "window.__kcBioType = '\(i["type"] as? String ?? "none")';" +
+                 "window.__kcBioWhy = '\(why)';" +
+                 "window.__kcBioPass = \((i["pass"] as? Bool ?? false) ? "true" : "false");" +
                  "window.__kcBioRefresh && window.__kcBioRefresh();"
         DispatchQueue.main.async { [weak self] in
             self?.webView.evaluateJavaScript(js, completionHandler: nil)
