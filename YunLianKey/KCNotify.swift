@@ -651,7 +651,17 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    /* 清图标角标：角标是推送报文 aps.badge 带下来的，App 不清就一直挂着 1 */
+    func clearBadge() {
+        if #available(iOS 16.0, *) {
+            UNUserNotificationCenter.current().setBadgeCount(0) { _ in }
+        } else {
+            DispatchQueue.main.async { UIApplication.shared.applicationIconBadgeNumber = 0 }
+        }
+    }
+
     func willEnterForeground() {
+        clearBadge()
         endBg()
         if tick != nil { check() }
         pushState()

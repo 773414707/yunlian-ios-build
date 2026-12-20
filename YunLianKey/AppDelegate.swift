@@ -207,6 +207,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     func applicationDidBecomeActive(_ application: UIApplication) {
+        /* 图标角标清零：推送报文里只要带了 aps.badge，系统就会把数字一直挂在图标上，
+           而 App 自己不清就永远下不去（用户会看到"多了个 1、找不到来源"）。进一次 App 就清掉。 */
+        KCNotify.shared.clearBadge()
         // 回到前台：PKE 开着就把上次的车机连回来（断过的话）
         if UserDefaults.standard.string(forKey: "kc_pke") == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
