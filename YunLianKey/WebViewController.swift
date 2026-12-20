@@ -281,6 +281,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         setWash: function(on, ts){ post('setWash', String(on) + '|' + String(ts)); },
         diag: function(j){ post('diag', j); },
         diagInfo: function(){ return st.diagInfo || ''; },
+        diagLine: function(){ return st.diagLine || ''; },
         alertJson: function(limit){ return st.alerts || '{"rows":[]}'; },
         alertClear: function(){ post('alertClear'); },
         tripJson: function(){ return st.trip || '{"rows":[]}'; },

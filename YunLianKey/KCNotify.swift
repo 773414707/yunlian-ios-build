@@ -18,6 +18,11 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
     private weak var webView: WKWebView?
     private var checking = false
     private var lastGuardAt: TimeInterval = 0
+    /// 1.0.1819 诊断：授权到底给没给、发出去几条、上次查询什么时候，都摊在「状态通知」页上
+    private var firedCount = 0
+    private var lastErr = ""
+    private var lastCheckAt: TimeInterval = 0
+    private var authDesc = "还没问过"
 
     // MARK: - 与网页握手
 
@@ -76,7 +81,9 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
                  "window.__kcSet && window.__kcSet('timerNext', \(jsString(d.string(forKey: "kcTimerNext") ?? "")));" +
                  "window.__kcSet && window.__kcSet('timerLast', \(jsString(d.string(forKey: "kcTimerLast") ?? "")));" +
                  "window.__kcSet && window.__kcSet('diagInfo', \(jsString(d.string(forKey: "kcNotifyDiag") ?? "")));" +
-                 "window.__kcSet && window.__kcSet('trip', \(jsString(d.string(forKey: "kcTrip") ?? "[]")));"
+                 "window.__kcSet && window.__kcSet('trip', \(jsString(d.string(forKey: "kcTrip") ?? "[]")));" +
+                 "window.__kcSet && window.__kcSet('diagLine', \(jsString(diagLine())));" +
+                 "window.__kcDiag && window.__kcDiag(\(jsString(diagLine())));"
         DispatchQueue.main.async { [weak self] in
             self?.webView?.evaluateJavaScript(js, completionHandler: nil)
         }
@@ -228,7 +235,11 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
     private func refreshPerm(_ done: @escaping (Bool, Bool) -> Void) {
         UNUserNotificationCenter.current().getNotificationSettings { s in
             let on = (s.authorizationStatus == .authorized || s.authorizationStatus == .provisional)
+            let st = s.authorizationStatus
             DispatchQueue.main.async {
+                self.authDesc = (st == .authorized || st == .provisional) ? "已允许"
+                    : (st == .denied ? "被拒绝（要去设置里打开）"
+                    : (st == .notDetermined ? "还没问过" : "未知"))
                 self.d.set(on, forKey: "kcPermOn")
                 done(on, s.authorizationStatus == .denied)
                 self.pushState()
@@ -240,8 +251,25 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
     /// App 一启动就试着要一次授权。iOS 的授权框一个 App 只弹一次，
     /// 以前只在网页里点「去打开」才申请，用户没点过就永远是「未授权」，通知一条也发不出来。
     func askNotifIfNeeded() {
-        refreshPerm { ok, _ in
-            if !ok { self.askNotif() }
+        refreshPerm { ok, denied in
+            if ok { return }
+            if denied { self.warnDenied(); return }
+            self.askNotif()
+        }
+    }
+
+    /// 授权被拒过：iOS 不会再弹框，只能当面提示一次，并给一个直接去设置的按钮
+    private func warnDenied() {
+        guard !d.bool(forKey: "kcDeniedWarned1819") else { return }
+        d.set(true, forKey: "kcDeniedWarned1819")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+            guard let vc = self.topVC() else { return }
+            let a = UIAlertController(title: "通知被关掉了",
+                                      message: "「智谷车联」的通知在系统里是关闭状态，所以一条提醒都弹不出来。点「去打开」，把「允许通知」打开就正常了。",
+                                      preferredStyle: .alert)
+            a.addAction(UIAlertAction(title: "去打开", style: .default) { _ in self.openSettings() })
+            a.addAction(UIAlertAction(title: "以后再说", style: .cancel))
+            vc.present(a, animated: true)
         }
     }
 
@@ -292,12 +320,55 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
         c.body = body
         c.sound = .default
         let req = UNNotificationRequest(identifier: "kc-" + UUID().uuidString, content: c, trigger: nil)
-        UNUserNotificationCenter.current().add(req, withCompletionHandler: nil)
+        UNUserNotificationCenter.current().add(req) { [weak self] err in
+            guard let self = self else { return }
+            DispatchQueue.main.async {
+                if let e = err { self.lastErr = "发送失败：" + e.localizedDescription }
+                else { self.firedCount += 1; self.lastErr = "" }
+                self.pushState()
+            }
+        }
         pushState()
     }
 
     func test() {
-        fire("云联数字钥匙", "这是一条测试通知：能收到说明通知已经通了。")
+        UNUserNotificationCenter.current().getNotificationSettings { s in
+            DispatchQueue.main.async {
+                switch s.authorizationStatus {
+                case .notDetermined:
+                    self.askNotif()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                        self.fire("云联数字钥匙", "这是一条测试通知：能收到说明通知已经通了。")
+                    }
+                case .denied:
+                    self.lastErr = "通知权限被关了，去 设置→智谷车联→通知 打开"
+                    self.pushState()
+                    if let vc = self.topVC() {
+                        let a = UIAlertController(title: "通知权限被关了",
+                                                  message: "系统里「智谷车联」的通知是关闭的，测试通知发不出来。现在去打开？",
+                                                  preferredStyle: .alert)
+                        a.addAction(UIAlertAction(title: "去打开", style: .default) { _ in self.openSettings() })
+                        a.addAction(UIAlertAction(title: "知道了", style: .cancel))
+                        vc.present(a, animated: true)
+                    }
+                default:
+                    self.fire("云联数字钥匙", "这是一条测试通知：能收到说明通知已经通了。")
+                }
+            }
+        }
+    }
+
+    /// 页面上那行小字：授权 / 发了几条 / 上次查车况 / 守护状态
+    func diagLine() -> String {
+        var s = "通知：" + authDesc
+        if firedCount > 0 { s += " · 已发出 \(firedCount) 条" }
+        if lastCheckAt > 0 {
+            let f = DateFormatter(); f.dateFormat = "HH:mm"
+            s += " · 上次查车况 " + f.string(from: Date(timeIntervalSince1970: lastCheckAt))
+        }
+        s += " · 守护 " + ((tick != nil) ? "运行中" : "未运行")
+        if !lastErr.isEmpty { s += " · ⚠ " + lastErr }
+        return s
     }
 
     /// 前台也弹横幅（iOS 默认前台不显示）
@@ -385,6 +456,7 @@ final class KCNotify: NSObject, UNUserNotificationCenterDelegate {
         post(d.string(forKey: "kcBase") ?? "https://www.zxy268.com/wxapp/do", body(tid: tid, ssk: ssk, uid: d.string(forKey: "kcUid") ?? "00000000")) { [weak self] raw in
             guard let self = self else { return }
             self.checking = false
+            self.lastCheckAt = Date().timeIntervalSince1970
             self.evaluate(raw)
         }
     }
