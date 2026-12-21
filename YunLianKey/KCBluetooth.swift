@@ -1122,7 +1122,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         return ok
     }
 
-    /// PKE 的动作必须和按钮走同一条加密通道——明文的 3A 车机不认
+    /// 1.0.1828：手机侧自动开锁/上锁已停用，只保留给手动控车复用；自动感应不再调它
     func pkeFire(_ unlock: Bool) {
         if encLinkOn, encFire(unlock) { return }
         let js = "window.__kcPkeAct ? window.__kcPkeAct(" + (unlock ? "true" : "false") + ") : false"
@@ -1138,68 +1138,13 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
 
     private func pkeFeed(_ rssi: Int) {
         guard pkeWatchTimer != nil else { return }
-        guard rssi < 0 && rssi > -100 else { return }
-        /* 车机主控已经接管（收到过 11/10/3D 回读帧）：距离判定、开锁、上锁全部由车机自己干，
-           手机这一份必须彻底停手——两套并行就是“开锁→上锁→再开锁”来回抢的根因。 */
-        if carPkeReadback {
-            if !pkeCarOwnedLogged {
-                pkeCarOwnedLogged = true
-                pkeLog?("车机已接管无钥匙进入：距离由车机自己判，手机不再插手")
-            }
-            return
-        }
-        /* 1.0.1827：默认“距离只由车机判”，手机一律不参与——不管有没有收到车机回读。
-           以前这里是兜底自判：车机不回 11/10 时，熄屏/后台仍由手机按 RSSI 发开锁上锁，
-           结果就是“手机判一套、车机判一套”互相抢（一靠近开锁→又上锁→再开锁）。
-           保留这条老逻辑，但必须用户在 PKE 页手动打开「手机代判距离（备用）」才生效，默认关。 */
-        if UserDefaults.standard.string(forKey: "kc_pke_phone") != "1" {
-            if !pkeCarOwnedLogged {
-                pkeCarOwnedLogged = true
-                pkeLog?("手机不参与距离判定（默认）：走近/离开全由车机判；车机若一直没回读参数，可在 PKE 页打开「手机代判距离」应急")
-            }
-            return
-        }
-        // 人在车里 / 着车行驶：信号本来就在 -80 上下抖，一律不动作（行驶中来回乱锁就是这里）
-        if carMoving {
-            if !pkePausedLogged {
-                pkePausedLogged = true
-                pkeLog?("车辆在启动/行驶，自动感应先暂停（熄火后再管）")
-            }
-            return
-        }
-        /* App 正开着（用户在看界面）时手机侧不插手：原厂是车机自己判定，
-           手机再判一份就是两套来回抢——开锁、上锁、开锁地反复。
-           熄屏/后台时手机才补判，这时候才真正需要“走远上锁”。 */
-        if UIApplication.shared.applicationState == .active { return }
-        pkePausedLogged = false
-        pkeWin.append(rssi)
-        while pkeWin.count > 5 { pkeWin.removeFirst() }
-        if pkeWin.count < 3 { return }
-        let now = Date()
-        let th = Int(pkeUnlockDbm)
-        let far = th - 10
-        var strong = 0, weak = 0
-        for v in pkeWin { if v >= th { strong += 1 }; if v <= far { weak += 1 } }
-        let gapSec = Double(min(10, max(6, pkeSensLevel)))
-        if weak >= 1 { pkeFarSeen = true }     // 见过远处的弱信号 = 人确实离开过
-        if strong >= 3 { pkeNearSeen = true }  // 见过近处的强信号 = 人确实到过车边
-        if now.timeIntervalSince(pkeLinkAt) < 6 { return }  // 刚连上 6 秒内不判
-        if pkeLocked && pkeFarSeen && strong >= 3
-            && now.timeIntervalSince(pkeActAt) > gapSec
-            && now.timeIntervalSince(pkeUnlockAt) > 30 {
-            pkeLog?("走近了（\(rssi) dBm，\(strong)/\(pkeWin.count) 帧够强）→ 发开锁")
-            pkeFire(true)
-            pkeActAt = now; pkeUnlockAt = now
-            pkeLocked = false
-            pkeFarSeen = false   // 解过锁就把“走远过”这张票用掉，原地不动不会再解第二次
-        } else if !pkeLocked && pkeNearSeen && weak >= 3
-            && now.timeIntervalSince(pkeActAt) > gapSec
-            && now.timeIntervalSince(pkeLockAt) > 30 {
-            pkeLog?("走远了（\(rssi) dBm，\(weak)/\(pkeWin.count) 帧够弱）→ 发上锁")
-            pkeFire(false)
-            pkeActAt = now; pkeLockAt = now
-            pkeLocked = true
-            pkeNearSeen = false
+        /* 1.0.1828：按用户要求，手机侧的距离判定整体去掉。
+           手机只负责：连接车机、把 PKE 参数下发进主控、显示当前信号强度。
+           走近开锁 / 离开上锁 一律由车机主控按自己的 RSSI 判定，手机不再看远近、不再发 39 开锁上锁帧。
+           （以前的 5 帧投票 + pkeFire 全部停用；函数留着只为兼容调用点，不再有任何动作。） */
+        if !pkeCarOwnedLogged {
+            pkeCarOwnedLogged = true
+            pkeLog?("手机只看信号、不判距离：走近/离开由车机自己判，手机不发开锁上锁")
         }
     }
 
