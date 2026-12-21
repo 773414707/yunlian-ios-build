@@ -59,18 +59,12 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
             _ = applyShortcut(item)
         }
         refreshQuickActions()
-        // 上次开着无钥匙进入：冷启动就把感应恢复起来（蓝牙没连时它只是空转，连上就生效）
-        let ud = UserDefaults.standard
-        if ud.string(forKey: "kc_pke") == "1" {
-            let un = ud.integer(forKey: "kc_pke_un")
-            let lk = ud.integer(forKey: "kc_pke_lk")
-            KCBluetooth.shared.startPkeWatch(unlock: un == 0 ? 70 : un, lockLevel: lk == 0 ? 8 : lk)
-        }
-        // PKE 开着：冷启动等网页加载完，自己连回上次那台车机（安卓就是这个行为）
-        if ud.string(forKey: "kc_pke") == "1" {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) {
-                if !KCBluetooth.shared.isConnected { KCBluetooth.shared.autoLinkLast(nil) }
-            }
+        /* 1.0.1829：照原厂 MyApplication → checkAutoConnect 的做法——
+           只要绑过车机，冷启动就自己连回来，不再由“无钥匙进入开关”决定。
+           车机要靠这条蓝牙链路测手机远近，链路不连上，PKE 等于没有（走近不开锁就是这么来的）。
+           手机侧不再启动任何距离感应（startPkeWatch），距离只由车机判。 */
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) {
+            if !KCBluetooth.shared.isConnected { KCBluetooth.shared.autoLinkLast(nil) }
         }
         return true
     }
@@ -210,11 +204,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         /* 图标角标清零：推送报文里只要带了 aps.badge，系统就会把数字一直挂在图标上，
            而 App 自己不清就永远下不去（用户会看到"多了个 1、找不到来源"）。进一次 App 就清掉。 */
         KCNotify.shared.clearBadge()
-        // 回到前台：PKE 开着就把上次的车机连回来（断过的话）
-        if UserDefaults.standard.string(forKey: "kc_pke") == "1" {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                if !KCBluetooth.shared.isConnected { KCBluetooth.shared.autoLinkLast(nil) }
-            }
+        // 回到前台：断过就把上次的车机连回来（车机要靠这条链路测距离，和 PKE 开关无关）
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            if !KCBluetooth.shared.isConnected { KCBluetooth.shared.autoLinkLast(nil) }
         }
         /* 车锁了/开了以后长按菜单第一项要跟着变（开锁↔上锁），每次回到前台重算一次 */
         refreshQuickActions()

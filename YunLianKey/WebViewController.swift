@@ -576,6 +576,16 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
             let on = (body["on"] as? Bool) ?? ((body["on"] as? String) == "1")
             UserDefaults.standard.set(on ? "1" : "0", forKey: "kc_pke_enc")
             KCBluetooth.shared.pkeLog?(on ? "加密链路已打开（控车走 FF12，需要先握手成功）" : "加密链路已关闭，回到明文通道")
+        case "pkeCfg":
+            /* 1.0.1829：网页 PKE 页是唯一界面，保存时把设置写进原生 UserDefaults，
+               再由原生按原厂那套 FF00 11 帧下发一次到车机（车机记住后自己判距离）。
+               以前网页只写 localStorage，原生读 UserDefaults，两份不通——原生一直用默认 btpke=0 把车机关掉。 */
+            let ud = UserDefaults.standard
+            if let on = body["on"] { ud.set(((on as? Bool) ?? ((on as? String) == "1")) ? "1" : "0", forKey: "kc_pke") }
+            if let v = body["un"] as? String, !v.isEmpty { ud.set(v, forKey: "kc_pke_un") }
+            if let v = body["lk"] as? String, !v.isEmpty { ud.set(v, forKey: "kc_pke_lk") }
+            if let v = body["rate"] as? String, !v.isEmpty { ud.set(v, forKey: "kc_pke_rate") }
+            KCBluetooth.shared.pushPkeCfg()
         case "pkeOwner":
             // 1.0.1827：PKE 页新增「手机代判距离（备用）」开关，默认关——关着就是纯车机判距
             let on2 = (body["on"] as? Bool) ?? ((body["on"] as? String) == "1")

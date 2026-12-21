@@ -197,7 +197,8 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             ok(cb, [:])
 
         case "pairnow":
-            pairNow(cb)
+            let pforce = (arg["force"] as? Bool) ?? ((arg["force"] as? String) == "1")
+            pairNow(cb, force: pforce)
 
         case "bond":
             // iOS 没有系统级配对入口，BLE 走应用层加密，按“已配对”回
@@ -572,12 +573,11 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     private func scheduleReconnect(_ pid: String, _ n: Int) {
         guard !manualClose else { return }
         if isConnected { return }
-        /* 原厂是“连一次就稳住”，断了由用户点一下再连；以前这里无限往后排，
-           一晚能刷上百条断连记录、日志完全没法看。现在给到 5 次就收工。 */
-        if n > 5 {
-            bleLog("自动重连已到 5 次，先停下；下次打开 App 或手动点连接会重新开始")
-            return
-        }
+        /* 1.0.1829：照原厂 checkAutoConnect 的做法——一直重试，不再“5 次就收工”。
+           车机要靠这条蓝牙链路测手机远近，链路断了 PKE 就等于没有（人走远回来就不开锁）。
+           间隔封顶 60 秒，日志每 10 次记一行，免得刷屏。 */
+        if n > 0, n % 10 == 0 { bleLog("自动重连第 \(n) 次，继续（60 秒一轮）") }
+        if n > 600 { bleLog("自动重连已 600 次，仍继续等蓝牙可用"); return }
         let delays: [Double] = [1, 5, 15, 30, 60]
         let d = delays[min(n, delays.count - 1)]
         DispatchQueue.main.asyncAfter(deadline: .now() + d) { [weak self] in
@@ -763,6 +763,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         if (h.hasPrefix("FF12") || h.hasPrefix("FF00")), h.count >= 8 {
             let ty3f = String(h.dropFirst(4).prefix(2))
             if ty3f == "3F" {
+                UserDefaults.standard.set("1", forKey: "kc_pair_done")
                 pairSay("车机已确认：这台手机配对成功，记在车机本地了")
             }
         }
@@ -1071,7 +1072,14 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     /// 一次能连发 9 条 3F，车机就反复进配对、反复动作，所以这里兜一层 60 秒。
     private var lastPair3FAt = Date(timeIntervalSince1970: 0)
 
-    func pairNow(_ cb: String) {
+    func pairNow(_ cb: String, force: Bool = false) {
+        /* 1.0.1829：配对成功后记一笔，之后只握手、不再反复让车机发配对请求
+           （用户看到的就是“一开 App 就弹配对框”）。网页上的「手机配对」按钮带 force=1 仍然可以强制重配。 */
+        if !force, UserDefaults.standard.string(forKey: "kc_pair_done") == "1", yzHsDone {
+            pairSay("这台手机已经配对过了，不再重复弹配对框")
+            ok(cb, ["sent": false, "skip": true])
+            return
+        }
         let pairGap = Date().timeIntervalSince(lastPair3FAt)
         if pairGap < 60 {
             ok(cb, ["sent": false, "skip": true])
@@ -1176,10 +1184,17 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     /// payload 6 字节：无钥匙进入开关 / 速率 / 开锁信号 / 关锁灵敏度 / 两个钥匙位。返回 nil 表示已写出去。
     /// 车机里的“近场钥匙”要一直处于启用状态：靠近车机才认手机、手机消失车机才自己落锁。
     /// 安卓每次 pkeArm 都会写 303461；iOS 没有 303 驱动，只能把同一组参数用 FF00 11 写进去。
-    func pushPkeCfg() {
-        /* 关掉开关时也必须下发！以前这里 guard kc_pke == "1" 直接 return，
-           结果用户在 App 里把无钥匙进入关掉，车机压根收不到“关闭”指令，照样靠近就解锁 —— 这就是开关点了没用的根因。 */
+    /* 1.0.1829：照原厂模型——手机里的 PKE 只是“设置”，只在用户改设置时下发一次；车机记住后自己判。
+       以前每次握手成功都用原生默认值(btpke=0)重发一遍，等于把用户刚在网页里打开的车机 PKE 又关掉。 */
+    private var lastPkeSig = ""
+    private var lastPkeAt = Date(timeIntervalSince1970: 0)
+
+    func pushPkeCfg(force: Bool = false) {
         let ud = UserDefaults.standard
+        guard ud.object(forKey: "kc_pke") != nil else {
+            pkeLog?("还没在 App 里设置过无钥匙进入：这次不下发，绝不用默认值去覆盖车机里的设置")
+            return
+        }
         let pkeOn = (ud.string(forKey: "kc_pke") == "1")
         let un = ud.integer(forKey: "kc_pke_un")
         let lk = ud.integer(forKey: "kc_pke_lk")
@@ -1190,10 +1205,18 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         // 安卓 pkePush 发的就是 01 00 xx xx 00 00，这里逐字节照抄。
         // 第一个字节就是 btpke（开关），1=启用、0=彻底关闭无钥匙进入
         let payload: [UInt8] = [pkeOn ? 1 : 0, 0, unV, lkV, 0, 0]
+        // 参数没变就不重复写车机：反复改写会把主控的 PKE 状态机重置，正是在车里来回锁的源头
+        let sig = "\(pkeOn ? 1 : 0)|\(unV)|\(lkV)"
+        if !force, sig == lastPkeSig, Date().timeIntervalSince(lastPkeAt) < 900 {
+            pkeLog?("车机里已经是这组参数（开\(pkeOn ? 1 : 0) 近车\(unV) 离车\(lkV)），不重复下发")
+            return
+        }
         if let e = sendPkeFrame(payload) {
             pkeLog?("无钥匙进入参数没写进车机：" + e)
             return
         }
+        lastPkeSig = sig
+        lastPkeAt = Date()
         pkeLog?(pkeOn ? "已把无钥匙进入参数写进车机（开 \(unV) / 关 \(lkV)），车机应保持启用"
                      : "已把“关闭无钥匙进入”写进车机，靠近不会再自动开锁")
         // 主控接管：安卓这边根本没有“手机判距离”的逻辑，全靠车机模块。
