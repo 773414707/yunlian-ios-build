@@ -2,10 +2,15 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>com.kongche.app.refresh</string>
+		<string>com.kongche.app.check</string>
+	</array>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>zh_CN</string>
 	<key>CFBundleDisplayName</key>
-	<string>云联数字钥匙</string>
+	<string>智谷车联</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIconName</key>
@@ -41,6 +46,8 @@
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 	<key>MinimumOSVersion</key>
 	<string>15.0</string>
 	<key>NSAppTransportSecurity</key>
@@ -60,6 +67,8 @@
 	<string>扫描车机二维码、拍摄卡片车图需要相机权限</string>
 	<key>NSContactsUsageDescription</key>
 	<string>分享钥匙时从通讯录选择联系人</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>用面容 ID 解锁智谷车联，确认是本人再控车。</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>后台记录行驶轨迹、进出电子围栏提醒需要持续定位</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
@@ -102,6 +111,16 @@
 		</dict>
 		<dict>
 			<key>UIApplicationShortcutItemIconFile</key>
+			<string>qk_trunk</string>
+			<key>UIApplicationShortcutItemSubtitle</key>
+			<string>点一下开关尾门</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>尾门</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>kc.quick.trunk</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemIconFile</key>
 			<string>qk_horn</string>
 			<key>UIApplicationShortcutItemSubtitle</key>
 			<string>鸣笛闪灯找车</string>
@@ -114,7 +133,11 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>bluetooth-central</string>
+		<string>fetch</string>
+		<string>processing</string>
 	</array>
+	<key>UIFileSharingEnabled</key>
+	<true/>
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>

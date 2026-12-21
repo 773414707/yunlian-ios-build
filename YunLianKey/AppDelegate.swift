@@ -1,5 +1,6 @@
 import UIKit
 import UserNotifications
+import BackgroundTasks
 
 @main
 class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -7,12 +8,47 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        // 通知授权在网页里点「去打开」时才申请；这里先把委托挂上
+        UNUserNotificationCenter.current().delegate = KCNotify.shared
+        /* 一装一启动就把通知授权问一次：iOS 只给一次机会，不问就等于永远收不到提醒 */
+        KCNotify.shared.bootstrap()
+        /* 远程推送（APNs）：启动后向系统要一次 deviceToken。拿到后网页会把它登记到平台（102101），
+           之后车门没关、电压低、超速这些由服务器直接推，不再靠 App 常驻去轮询。 */
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+            UIApplication.shared.registerForRemoteNotifications()
+        }
+        /* 系统给的后台刷新（BGAppRefreshTask）：不靠 App 常驻，系统隔一段时间给几十秒，
+           我们就在这几十秒里查一次车况、该弹就弹。安卓靠常驻服务，苹果只能靠这条。 */
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: "com.kongche.app.refresh", using: nil) { task in
+            guard let t = task as? BGAppRefreshTask else { task.setTaskCompleted(success: false); return }
+            self.scheduleBgRefresh()
+            let work = DispatchWorkItem { t.setTaskCompleted(success: false) }
+            t.expirationHandler = { work.cancel() }
+            KCNotify.shared.runBackgroundCheck {
+                if work.isCancelled { t.setTaskCompleted(success: false) }
+                else { t.setTaskCompleted(success: true) }
+            }
+        }
+        scheduleBgRefresh()
+        /* 车边实时：App 连着车机蓝牙时会被系统保活，趁这段时间每 6 秒拉一次车况喂给桌面卡片。
+           不在车边时它自己什么都不做。 */
+        KCWidgetRefresher.shared.start()
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification,
+                                               object: nil, queue: .main) { _ in
+            KCWidgetRefresher.shared.start()
+            self.scheduleBgRefresh()
+        }
+        /* 长按桌面图标的快捷项：用户要求“点一下静默执行，直接留在桌面，不许进 App”。
+           这里在还没建界面的最早期把指令原生发出去，然后立刻退到后台 —— 屏幕上不会出现 App 页面。 */
+        if let item = launchOptions?[.shortcutItem] as? UIApplicationShortcutItem,
+           applyShortcutSilent(item) {
+            refreshQuickActions()
+            return true
+        }
         let window = UIWindow(frame: UIScreen.main.bounds)
         window.rootViewController = WebViewController()
         window.makeKeyAndVisible()
         self.window = window
-        // 通知授权在网页里点「去打开」时才申请；这里只把委托挂上，保证前台也能弹横幅
-        UNUserNotificationCenter.current().delegate = KCNotify.shared
         // 关键：从小组件按钮冷启动时，深链是从 launchOptions 里递进来的，不会走 application(_:open:)，
         // 以前就漏在这里，表现为「第一下点没反应、再点一下才行」。
         if let url = launchOptions?[.url] as? URL {
@@ -23,20 +59,37 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
             _ = applyShortcut(item)
         }
         refreshQuickActions()
-        // 上次开着无钥匙进入：冷启动就把感应恢复起来（蓝牙没连时它只是空转，连上就生效）
-        let ud = UserDefaults.standard
-        if ud.string(forKey: "kc_pke") == "1" {
-            let un = ud.integer(forKey: "kc_pke_un")
-            let lk = ud.integer(forKey: "kc_pke_lk")
-            KCBluetooth.shared.startPkeWatch(unlock: un == 0 ? 70 : un, lockLevel: lk == 0 ? 8 : lk)
-        }
-        // PKE 开着：冷启动等网页加载完，自己连回上次那台车机（安卓就是这个行为）
-        if ud.string(forKey: "kc_pke") == "1" {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) {
-                if !KCBluetooth.shared.isConnected { KCBluetooth.shared.autoLinkLast(nil) }
-            }
+        /* 1.0.1829：照原厂 MyApplication → checkAutoConnect 的做法——
+           只要绑过车机，冷启动就自己连回来，不再由“无钥匙进入开关”决定。
+           车机要靠这条蓝牙链路测手机远近，链路不连上，PKE 等于没有（走近不开锁就是这么来的）。
+           手机侧不再启动任何距离感应（startPkeWatch），距离只由车机判。 */
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) {
+            if !KCBluetooth.shared.isConnected { KCBluetooth.shared.autoLinkLast(nil) }
         }
         return true
+    }
+
+    /* ---------- APNs 远程推送（1.0.1822） ---------- */
+
+    /// 系统把设备 Token 交给这里：存下来并立刻交给网页去平台登记
+    func application(_ application: UIApplication,
+                     didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        let hex = deviceToken.map { String(format: "%02x", $0) }.joined()
+        KCNotify.shared.setApnsToken(hex)
+    }
+
+    /// 没拿到 Token（描述文件没开推送 / 用户关了通知 / 模拟器）：记下原因，页面上能看到
+    func application(_ application: UIApplication,
+                     didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        KCNotify.shared.setApnsError(error.localizedDescription)
+    }
+
+    /// 收到远程推送（App 在前台或后台）：落一条提醒记录，并让页面刷新
+    func application(_ application: UIApplication,
+                     didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+                     fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+        KCNotify.shared.receiveRemote(userInfo)
+        completionHandler(.newData)
     }
 
     private func handleDeepLink(_ url: URL, post: Bool) -> Bool {
@@ -65,12 +118,44 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      performActionFor shortcutItem: UIApplicationShortcutItem,
                      completionHandler: @escaping (Bool) -> Void) {
+        /* App 在后台时点长按快捷：同样静默直发 + 马上退回桌面，不给用户看到任何界面 */
+        if applyShortcutSilent(shortcutItem) { completionHandler(true); return }
         completionHandler(applyShortcut(shortcutItem))
+    }
+
+    /// 静默执行快捷项：原生直接调后台（不经过网页、不建界面），发完自己退到后台。
+    /// 只有从没登录过、连票据都没有时才返回 false，交回网页去引导登录。
+    @discardableResult
+    private func applyShortcutSilent(_ item: UIApplicationShortcutItem) -> Bool {
+        let map = ["kc.quick.unlock": "unlock", "kc.quick.lock": "lock",
+                   "kc.quick.engine": "engineOn", "kc.quick.find": "find",
+                   "kc.quick.trunk": "trunk"]
+        guard let key = map[item.type] else { return false }
+        let grp = UserDefaults(suiteName: KCWidgetStore.group)
+        var ssk = UserDefaults.standard.string(forKey: "kcSsk") ?? ""
+        if ssk.isEmpty { ssk = grp?.string(forKey: "ssk") ?? "" }
+        var tid = UserDefaults.standard.string(forKey: "kcTid") ?? ""
+        if tid.isEmpty { tid = grp?.string(forKey: "tid") ?? "" }
+        guard !ssk.isEmpty, !tid.isEmpty else { return false }
+        bgQuick = UIApplication.shared.beginBackgroundTask(withName: "kcQuickSilent") { }
+        KCNotify.shared.sendQuickCmd(key) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self?.leaveApp() }
+        }
+        /* 兜底：网络再慢也不能把用户晾在 App 里。
+           这段时间屏幕上就是启动画面（黑的），用户会觉得"进了个黑屏"，
+           所以压到 0.7 秒，尽量一闪就回到桌面。 */
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in self?.leaveApp() }
+        return true
     }
 
     /// 快捷项 -> 网页路由。冷启动时网页还没好，先存待办，WebViewController 加载完再补跑。
     @discardableResult
     private func applyShortcut(_ item: UIApplicationShortcutItem) -> Bool {
+        /* 老版本留下的“静默控车”标记清掉：不清的话冷启动会被 WebViewController 铺整屏黑、把网页藏起来 */
+        UserDefaults.standard.removeObject(forKey: "kcQuickOnly")
+        /* 长按快捷一律“静默执行”：只闪一下“指令已发出，马上回到桌面”，约 3 秒自动退回桌面，
+           绝不把用户留在 App 里（这是用户明确要求的行为） */
+        UserDefaults.standard.set(true, forKey: "kcQuiet")
         let map = ["kc.quick.unlock": "cmd:unlock",
                    "kc.quick.lock": "cmd:lock",
                    "kc.quick.engine": "cmd:engineOn",
@@ -89,18 +174,11 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                 NotificationCenter.default.post(name: .kcQuickRoute, object: route)
                 return true
             }
-            // 控车快捷项：由原生直接发请求，不加载网页、不显示任何页面，
-            // 请求一发出 0.3 秒就退回桌面（系统那一下拉起动画去不掉，这是 iOS 的硬限制）
-            let k = String(route.dropFirst(4))
-            coverWindow()
-            UserDefaults.standard.set(true, forKey: "kcQuickOnly")
-            bgQuick = UIApplication.shared.beginBackgroundTask(withName: "quickCmd") { [weak self] in
-                self?.endQuick()
-            }
-            KCNotify.shared.sendQuickCmd(k) { [weak self] in self?.endQuick() }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-                self?.leaveApp()
-            }
+            // 走网页执行：网页侧 control() 是双通道（蓝牙已连且握手过优先发本地 303 帧，失败自动转服务器），
+            // 而且会弹「发送中…／已发送／车机没回，稍后再点一次」的提示，点了能看见结果。
+            // 原生静默发云、0.3 秒立刻退回桌面的老做法已停用：失败时用户看不到任何反馈，实测就是“点了没反应”。
+            UserDefaults.standard.set(route, forKey: "kcPendingRoute")
+            NotificationCenter.default.post(name: .kcQuickRoute, object: route)
             return true
         }
         UserDefaults.standard.set(route, forKey: "kcPendingRoute")
@@ -123,12 +201,15 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     func applicationDidBecomeActive(_ application: UIApplication) {
-        // 回到前台：PKE 开着就把上次的车机连回来（断过的话）
-        if UserDefaults.standard.string(forKey: "kc_pke") == "1" {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                if !KCBluetooth.shared.isConnected { KCBluetooth.shared.autoLinkLast(nil) }
-            }
+        /* 图标角标清零：推送报文里只要带了 aps.badge，系统就会把数字一直挂在图标上，
+           而 App 自己不清就永远下不去（用户会看到"多了个 1、找不到来源"）。进一次 App 就清掉。 */
+        KCNotify.shared.clearBadge()
+        // 回到前台：断过就把上次的车机连回来（车机要靠这条链路测距离，和 PKE 开关无关）
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            if !KCBluetooth.shared.isConnected { KCBluetooth.shared.autoLinkLast(nil) }
         }
+        /* 车锁了/开了以后长按菜单第一项要跟着变（开锁↔上锁），每次回到前台重算一次 */
+        refreshQuickActions()
         // 静默控车那一趟已经结束了：撤掉黑幕，App 正常可用
         if UserDefaults.standard.bool(forKey: "kcQuickDone"),
            UserDefaults.standard.bool(forKey: "kcQuickOnly") {
@@ -143,14 +224,16 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         bgQuick = .invalid
     }
 
-    /// 让 App 自己退到后台（用户看到的就是回到桌面）
+    /// 让 App 自己退到桌面（用户看到的就是直接回桌面，没有任何页面、没有任何弹窗）
     private func leaveApp() {
         // 记一笔“这一趟静默控车结束了”，下次用户真正打开 App 时才把界面还回来
         UserDefaults.standard.set(true, forKey: "kcQuickDone")
-        // 用 ObjC selector 字面量：字符串会真进二进制，避免被 Swift 小字符串优化掉
-        let sel = Selector(("suspend"))
-        if UIApplication.shared.responds(to: sel) {
-            UIApplication.shared.perform(sel)
+        endQuick()
+        /* 老写法 UIApplication.shared.perform(Selector("suspend")) 在 iOS 13 之后已被系统移除，
+           调了等于没调 —— 这才是「点了快捷还是停在 App 里」的真正原因。
+           现在改为发完指令直接结束本进程：真机上表现就是立刻回到桌面，干净退出、无提示、无弹窗。 */
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            exit(0)
         }
     }
 
@@ -163,13 +246,40 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     /// iOS 长按菜单最多 4 项，所以开锁/上锁合成一项，按车当前状态自动变成该用的那个：
     /// 车锁着 → 显示「开锁」；车开着 → 显示「上锁」。另外三项固定为启动/寻车/尾门。
     func refreshQuickActions() {
-        // 开锁/上锁/启动/寻车 四项都用 Info.plist 里的静态项（图标是主页那套原厂图标），
-        // 系统上限就是 4 项，这里再塞动态项会把其中一个挤掉，所以动态项清空。
-        UIApplication.shared.shortcutItems = []
+        /* 系统长按菜单只认 4 项，而我们要放 5 个功能：开锁/上锁按车当前状态合成一条，
+           再固定带 启动、寻车、尾门。这样寻车和尾门就不会互相挤掉。 */
+        let grp = UserDefaults(suiteName: KCWidgetStore.group)
+        let locked = (grp?.object(forKey: "locked") as? Bool) ?? true
+        let lockItem = UIApplicationShortcutItem(
+            type: locked ? "kc.quick.unlock" : "kc.quick.lock",
+            localizedTitle: locked ? "开锁" : "上锁",
+            localizedSubtitle: locked ? "点一下直接开锁" : "点一下直接上锁",
+            icon: UIApplicationShortcutIcon(templateImageName: locked ? "qk_unlock" : "qk_lock"))
+        let engItem = UIApplicationShortcutItem(
+            type: "kc.quick.engine", localizedTitle: "启动",
+            localizedSubtitle: "远程启动车辆",
+            icon: UIApplicationShortcutIcon(templateImageName: "qk_start"))
+        let findItem = UIApplicationShortcutItem(
+            type: "kc.quick.find", localizedTitle: "寻车",
+            localizedSubtitle: "鸣笛闪灯找车",
+            icon: UIApplicationShortcutIcon(templateImageName: "qk_horn"))
+        let trunkItem = UIApplicationShortcutItem(
+            type: "kc.quick.trunk", localizedTitle: "尾门",
+            localizedSubtitle: "点一下开关尾门",
+            icon: UIApplicationShortcutIcon(templateImageName: "qk_trunk"))
+        UIApplication.shared.shortcutItems = [lockItem, engItem, findItem, trunkItem]
     }
 
     func applicationWillEnterForeground(_ application: UIApplication) {
         KCNotify.shared.willEnterForeground()
+    }
+
+    /// 排下一次后台刷新（系统自己决定什么时候真给，通常十几分钟到几小时一次）
+    func scheduleBgRefresh() {
+        BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: "com.kongche.app.refresh")
+        let req = BGAppRefreshTaskRequest(identifier: "com.kongche.app.refresh")
+        req.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
+        do { try BGTaskScheduler.shared.submit(req) } catch { }
     }
 }
 
