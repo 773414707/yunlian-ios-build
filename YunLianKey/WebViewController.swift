@@ -576,6 +576,11 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
             let on = (body["on"] as? Bool) ?? ((body["on"] as? String) == "1")
             UserDefaults.standard.set(on ? "1" : "0", forKey: "kc_pke_enc")
             KCBluetooth.shared.pkeLog?(on ? "加密链路已打开（控车走 FF12，需要先握手成功）" : "加密链路已关闭，回到明文通道")
+        case "pkeOwner":
+            // 1.0.1827：PKE 页新增「手机代判距离（备用）」开关，默认关——关着就是纯车机判距
+            let on2 = (body["on"] as? Bool) ?? ((body["on"] as? String) == "1")
+            UserDefaults.standard.set(on2 ? "1" : "0", forKey: "kc_pke_phone")
+            KCBluetooth.shared.pkeLog?(on2 ? "已允许手机代判距离（车机不回读时才会用到）" : "手机代判已关闭：距离只由车机判")
         case "quickDone":
             // 指令已经发出去：闪一下状态就退回桌面
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in

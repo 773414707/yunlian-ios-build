@@ -999,7 +999,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         if isConnected {
             central?.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
         }
-        pkeLog?("自动感应已开：走近 \(Int(abs(pkeUnlockDbm))) dBm 自动开锁，走远 \(Int(abs(pkeLockDbm))) dBm 自动上锁（跟安卓同一套判法）")
+        pkeLog?(UserDefaults.standard.string(forKey: "kc_pke_phone") == "1" ? "自动感应已开（备用手机代判）：走近 \(Int(abs(pkeUnlockDbm))) dBm 开锁，走远 \(Int(abs(pkeLockDbm))) dBm 上锁" : "自动感应已开：参数只下发给车机，距离由车机自己判，手机不插手")
     }
 
     func stopPkeWatch() {
@@ -1148,6 +1148,17 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             }
             return
         }
+        /* 1.0.1827：默认“距离只由车机判”，手机一律不参与——不管有没有收到车机回读。
+           以前这里是兜底自判：车机不回 11/10 时，熄屏/后台仍由手机按 RSSI 发开锁上锁，
+           结果就是“手机判一套、车机判一套”互相抢（一靠近开锁→又上锁→再开锁）。
+           保留这条老逻辑，但必须用户在 PKE 页手动打开「手机代判距离（备用）」才生效，默认关。 */
+        if UserDefaults.standard.string(forKey: "kc_pke_phone") != "1" {
+            if !pkeCarOwnedLogged {
+                pkeCarOwnedLogged = true
+                pkeLog?("手机不参与距离判定（默认）：走近/离开全由车机判；车机若一直没回读参数，可在 PKE 页打开「手机代判距离」应急")
+            }
+            return
+        }
         // 人在车里 / 着车行驶：信号本来就在 -80 上下抖，一律不动作（行驶中来回乱锁就是这里）
         if carMoving {
             if !pkePausedLogged {
@@ -1252,8 +1263,13 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
                 s0.askPkeReadback()
             }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-            self?.runJS("window.__kcPkeBeacon && window.__kcPkeBeacon()")
+        /* 1.0.1827：这一段原来每次连上/握手成功都会让网页发一轮 39 信标（lock→unlock→shake），
+           等于手机自己开关一次门锁，和“车机判距离”对着干（当前 bridge 里没有 pkeBeacon，只报
+           “信标通道没就绪”，属于空转；但一旦补上就是真会动锁）。改成默认不发，要发需显式开启。 */
+        if UserDefaults.standard.string(forKey: "kc_pke_beacon") == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                self?.runJS("window.__kcPkeBeacon && window.__kcPkeBeacon()")
+            }
         }
     }
 
