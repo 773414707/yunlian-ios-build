@@ -196,6 +196,13 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             bleLog("网页 " + (arg["t"] as? String ?? ""))
             ok(cb, [:])
 
+        case "bleLogOn":
+            /* 1.0.1838：网页「蓝牙日志」开关 → 原生真停写（网页存在 localStorage，原生读不到，必须过桥） */
+            let onv = (arg["on"] as? Bool) ?? ((arg["on"] as? String) == "1")
+            bleLog("蓝牙日志开关 → " + (onv ? "开" : "关"))
+            UserDefaults.standard.set(onv ? "1" : "0", forKey: "kc_ble_log")
+            ok(cb, ["on": onv ? "1" : "0"])
+
         case "pairnow":
             let pforce = (arg["force"] as? Bool) ?? ((arg["force"] as? String) == "1")
             pairNow(cb, force: pforce)
@@ -1044,6 +1051,8 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     /// 「文件」App → 我的 iPhone → 智谷车联 → 就能把这个文件导出来。
     /// 原厂 BleYZ01 的收发就是靠这个对齐的（握手 33、配对 3F、PKE 10/11）。
     private func bleLog(_ line: String) {
+        /* 1.0.1838：原厂 bt_mng「蓝牙日志」开关真生效——关掉就不再往 ble.txt 写（默认开，行为不变） */
+        if UserDefaults.standard.string(forKey: "kc_ble_log") == "0" { return }
         let df = DateFormatter()
         df.dateFormat = "HH:mm:ss.SSS"
         let s = df.string(from: Date()) + " " + line + "\n"
