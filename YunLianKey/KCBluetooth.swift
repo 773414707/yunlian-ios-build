@@ -1337,6 +1337,13 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         if code == "303119" {
             sendYzFrame(type: "39", payloadHex: "80000000", plain: false, cb: cb, wait: ["39"]); return
         }
+        if code == "303167" || code == "303168" {
+            /* 1.0.1839：NFC 写卡 / 删卡。照安卓 BleBridge.yzSendFrame("3C"...)：
+               写卡 93 01 + idx、删卡 93 02 + idx，加密帧；车机自己进写卡模式，手机不碰 NFC。 */
+            let idx = String(format: "%02X", numOf(keys["idx"]))
+            sendYzFrame(type: "3C", payloadHex: (code == "303167" ? "9301" : "9302") + idx, plain: false, cb: cb, wait: ["3C"])
+            return
+        }
         fail(cb, "这条不走蓝牙：" + code)
     }
 
