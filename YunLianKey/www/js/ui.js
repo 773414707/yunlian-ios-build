@@ -44,6 +44,13 @@ function updTire(){
  if(!document.getElementById("tp_lf_p"))return;
  var d=tpsData(),ids=["tp_lf_p","tp_rf_p","tp_lb_p","tp_rb_p"],tids=["tp_lf_t","tp_rf_t","tp_lb_t","tp_rb_t"];
  for(var i=0;i<4;i++){var pe=document.getElementById(ids[i]),te=document.getElementById(tids[i]);if(pe)pe.textContent=d.p[i];if(te)te.textContent=d.t[i]}
+ var ae=document.getElementById("tireAge");if(ae){var raw0=tpsSrcStr();var nowT=Date.now();var mins=-1;
+  if(raw0){try{var rec=JSON.parse(localStorage.getItem("kc_tpms_seen")||"null");var first=false;if(!rec||rec.h!==raw0){rec={h:raw0,t:nowT};localStorage.setItem("kc_tpms_seen",JSON.stringify(rec));first=true}mins=first?0:Math.floor((nowT-(rec.t||nowT))/60000);ae.setAttribute("data-first",first?"1":"0")}catch(eR){mins=-1}}
+  if(!raw0){ae.style.color="#8a93a0";ae.textContent="车机还没上报过胎压"}
+  else if(mins<=0){if(ae.getAttribute("data-first")==="1"){ae.style.color="#8a93a0";ae.textContent="胎压数据：本次首次读取（车机上次上报时间未知）"}else{ae.style.color="#1f8a5b";ae.textContent="胎压数据：刚更新（车机实时上报）"}}
+  else if(mins<30){ae.style.color="#8a93a0";ae.textContent="胎压数据：约 "+mins+" 分钟前更新（车机上报）"}
+  else{ae.style.color="#d97316";ae.textContent="胎压数据：已 "+mins+" 分钟没更新，可能已过期（车机未再上报）"}
+ }
  var se=document.getElementById("tireSync");if(se){var ts=tpsTime();if(ts){var dt=new Date(ts*1000);var p2=function(n){return(n<10?"0":"")+n};se.textContent="\u540c\u6b65\u4e8e: "+dt.getFullYear()+"-"+p2(dt.getMonth()+1)+"-"+p2(dt.getDate())+" "+p2(dt.getHours())+":"+p2(dt.getMinutes())+":"+p2(dt.getSeconds())}else{se.textContent="\u540c\u6b65\u4e8e: \u2014"}}
 }
 function viewTire(re){
@@ -53,7 +60,8 @@ function viewTire(re){
  +'<div style="padding:0 12px">'+topbar("\u80ce\u538b\u76d1\u6d4b")+'</div>'
  +'<div style="padding:0 18px;margin-top:2px">'
  +'<div style="font-size:15px;font-weight:700;color:#14161a">\u8f66\u8f86\u80ce\u538b\u76d1\u6d4b</div>'
- +'<div id="tireSync" style="font-size:12px;color:#8a93a0;margin-top:3px">\u540c\u6b65\u4e8e: \u2014</div></div>'
+ +'<div id="tireSync" style="font-size:12px;color:#8a93a0;margin-top:3px">\u540c\u6b65\u4e8e: \u2014</div>'
+ +'<div id="tireAge" style="font-size:12px;color:#8a93a0;margin-top:2px"></div></div>'
  +'<div id="tireMain" style="flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:1% 2px 5%">'
  +'<div id="tireL" style="display:flex;flex-direction:column;justify-content:space-between;flex:0 0 auto">'+tpsCell("lf","right")+tpsCell("lb","right")+'</div>'
  +'<img id="tireCar" src="images/car2/base.png" style="margin:0 3px;object-fit:contain">'
