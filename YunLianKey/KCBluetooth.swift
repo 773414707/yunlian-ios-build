@@ -90,6 +90,12 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             ensureCentral()
             answerPower(cb, tries: 0)
 
+        case "kick":
+            /* 1.0.1845 照安卓 "kick" 移植：网页只喊一声，扫描/直连/续扫全在原生里做。
+               安卓注释写得很清楚——网页和原生两个扫描器同时扫会互相抢广播，命中率掉一半，
+               在 iOS 上就表现为“一直显示正在自动连接、扫描页一个设备都没有”。 */
+            kickNative(cb)
+
         case "startScan":
             guard let c = central else { fail(cb, "蓝牙初始化失败"); return }
             if c.state != .poweredOn { fail(cb, "手机蓝牙没开"); return }
@@ -508,6 +514,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         ]
         found[id] = o
         event("found", o)
+        kickMaybeConnect(id, name: name)
         // PKE 开着且就是这台车机：把广播的 RSSI 也喂进判定（安卓就是这么攒样本的，每秒好几个）
         if pkeWatchTimer != nil, !connId.isEmpty, id == connId { pkeFeed(RSSI.intValue) }
     }
@@ -909,6 +916,71 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         manualClose = true
         reconnectTries = 0
         closeConn()
+    }
+
+    private var kickTimer: Timer?
+    private var kickRound = 0
+
+    /// 照安卓 kickNative：有上次的车机就直接连；连不上/没有就按 6 秒一轮续扫，扫到同名车机立刻连
+    private func kickNative(_ cb: String) {
+        if isConnected { ok(cb, ["linked": 1]); return }
+        guard let c = central else { fail(cb, "蓝牙初始化失败"); return }
+        if c.state != .poweredOn { fail(cb, "手机蓝牙没开"); return }
+        let ud = UserDefaults.standard
+        let lastId = ud.string(forKey: "kc_ble_last_id") ?? ""
+        let target = ud.string(forKey: "kc_ble_last_name") ?? ""
+        if !lastId.isEmpty {
+            connectNative(lastId) { [weak self] err in
+                guard let s = self else { return }
+                if err == nil { s.ok(cb, ["linked": 1]); return }
+                s.kickScanStart(target)
+                s.ok(cb, ["scan": 1])
+            }
+            return
+        }
+        // 没有上次记录：只开扫描，网页的扫描页/自动连接从 found 事件里自己挑
+        kickScanStart(target)
+        ok(cb, ["scan": 1])
+    }
+
+    private func kickScanStart(_ target: String) {
+        guard central?.state == .poweredOn else { return }
+        kickRound = 0
+        kickTimer?.invalidate()
+        kickRoundRun(target)
+    }
+
+    private func kickRoundRun(_ target: String) {
+        guard let c = central, c.state == .poweredOn, !isConnected else {
+            kickTimer?.invalidate(); kickTimer = nil; return
+        }
+        kickRound += 1
+        // 车机广播是低占空比，一轮只扫 6 秒，扫不到就续一轮（安卓也是这个节奏）
+        c.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
+        kickTimer?.invalidate()
+        kickTimer = Timer.scheduledTimer(withTimeInterval: 6.0, repeats: false) { [weak self] _ in
+            guard let s = self else { return }
+            guard !s.isConnected else { s.kickTimer = nil; return }
+            s.stopScan()
+            if s.kickRound >= 10 { s.kickTimer = nil; return }   // 一分钟还没影就先歇着，等下一次 kick
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak s] in
+                guard let s2 = s else { return }
+                s2.kickRoundRun(target)
+            }
+        }
+    }
+
+    /// 扫到车机时：如果这一轮是在等它、名字又对得上，立刻停扫直接连（安卓 oscan 命中即连）
+    private func kickMaybeConnect(_ id: String, name: String) {
+        guard kickTimer != nil, !isConnected else { return }
+        let target = UserDefaults.standard.string(forKey: "kc_ble_last_name") ?? ""
+        if target.isEmpty { return }
+        if name == target {
+            stopScan()
+            kickTimer?.invalidate(); kickTimer = nil
+            bleLog("kick：扫到车机「" + name + "」，直接连")
+            connectNative(id) { _ in }
+        }
     }
 
     /// 冷启动/回前台：像安卓一样自己把上次那台车机连回来（PKE 要靠这一步才“进车就解锁”）

@@ -172,7 +172,10 @@ function kcKick(){try{
   if(cfg("kc_ble_off","0")==="1")return;
   if(window.__btUserAt&&Date.now()-window.__btUserAt<10000)return;
   var st={};try{st=ble.getState()||{}}catch(eK){}if(st&&st.connected)return;
-  wx.openBluetoothAdapter({success:function(){try{Promise.resolve(autoConnect({silent:true,onlyLast:true})).catch(function(){})}catch(eA){}try{window.__ble("kick",{})}catch(eB){}},fail:function(){}});
+  /* 1.0.1845 照安卓：连通/扫描整条链路交给原生一条 kick 去做，
+     网页不再自己开扫描器（两边同时扫会抢广播，谁都不好连、扫描页还空着）。 */
+  var native_kick=function(){try{Promise.resolve(window.__ble("kick",{})).catch(function(){})}catch(eB){}};
+  wx.openBluetoothAdapter({success:native_kick,fail:native_kick});
 }catch(e){}}
 try{setInterval(kcKick,15000)}catch(eI){}
 document.addEventListener("visibilitychange",function(){if(!document.hidden)setTimeout(kcKick,800)});
