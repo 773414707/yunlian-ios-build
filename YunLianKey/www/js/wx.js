@@ -357,18 +357,41 @@
 
     // ---------- 蓝牙 ----------
     openBluetoothAdapter: function (o) {
+      /* 1.0.1844：系统蓝牙明明是开的、权限也是绿的，原生却可能还停在旧状态（授权刚变好/后台回来没回调）。
+         这时直接判"没开"会让开关再也打不开、也扫不到任何设备。改成先重建一次蓝牙栈再问，绝大部分一次就好。 */
+      var askReset = function () {
+        return ble('reset').then(function (r2) {
+          if (r2 && r2.enabled) { o.success && o.success({}); return true; }
+          o.fail && o.fail({ errMsg: '蓝牙没打开' + (r2 && r2.st ? '：' + r2.st : '') });
+          return true;
+        }).catch(function () { return false; });
+      };
       ble('open').then(function (r) {
-        if (!r.enabled) { o.fail && o.fail({ errMsg: '蓝牙没打开，请到手机设置里开蓝牙' }); return; }
-        o.success && o.success({});
-      }).catch(function (e) { o.fail && o.fail({ errMsg: e.message || '蓝牙不可用' }); });
+        if (r && r.enabled) { o.success && o.success({}); return; }
+        askReset().then(function (done) {
+          if (done) return;
+          o.fail && o.fail({ errMsg: '蓝牙没打开' + (r && r.st ? '：' + r.st : '，请到手机设置里开蓝牙') });
+        });
+      }).catch(function (e) {
+        askReset().then(function (done) {
+          if (!done) o.fail && o.fail({ errMsg: e.message || '蓝牙不可用' });
+        });
+      });
     },
     closeBluetoothAdapter: function (o) { o && o.success && o.success({}); },
     getBluetoothAdapterState: function (o) {
-      ble('open').then(function (r) { o.success && o.success({ available: !!r.available, discovering: false }); })
+      ble('open').then(function (r) { o.success && o.success({ available: !!r.available, enabled: !!r.enabled, st: r.st || '', discovering: false }); })
         .catch(function () { o.fail && o.fail({ errMsg: '蓝牙不可用' }); });
     },
     startBluetoothDevicesDiscovery: function (o) {
       ble('startScan', { allowDuplicatesKey: false }).then(function () { o.success && o.success({}); })
+        .catch(function (e) {
+          // 1.0.1844：扫不动多半还是蓝牙栈停住了，重建一次再扫，别让用户看到“一个设备都没有”
+          return ble('reset').then(function (r2) {
+            if (!r2 || !r2.enabled) throw e;
+            return ble('startScan', { allowDuplicatesKey: false }).then(function () { o.success && o.success({}); });
+          });
+        })
         .catch(function (e) { o.fail && o.fail({ errMsg: e.message || '扫描失败' }); });
     },
     stopBluetoothDevicesDiscovery: function (o) {

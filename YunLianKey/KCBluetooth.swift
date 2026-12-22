@@ -78,6 +78,18 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             // 刚初始化时系统状态还没回来，先等一拍再答，免得网页误判“蓝牙没开”
             answerPower(cb, tries: 0)
 
+        case "reset":
+            // 系统里蓝牙明明是开的、权限也是绿的，网页却一直判“没开”：
+            // 多半是 central 还停在旧状态（授权刚变好、系统收回过内存、或从后台回来没回调）。
+            // 这里把蓝牙栈整个重建一次再答状态，等于给蓝牙做一次重新握手。
+            bleLog("reset：重建 CBCentralManager")
+            closeConn()
+            central?.delegate = nil
+            central = nil
+            wasPoweredOn = false
+            ensureCentral()
+            answerPower(cb, tries: 0)
+
         case "startScan":
             guard let c = central else { fail(cb, "蓝牙初始化失败"); return }
             if c.state != .poweredOn { fail(cb, "手机蓝牙没开"); return }
@@ -286,7 +298,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             }
             return
         }
-        ok(cb, ["bt": c.state == .poweredOn, "auth": true, "authLoc": true, "loc": true])
+        ok(cb, ["bt": c.state == .poweredOn, "auth": (CBManager.authorization == .allowedAlways), "authLoc": true, "loc": true, "st": stateText(c.state)])
     }
 
     private func answerPower(_ cb: String, tries: Int) {
@@ -297,7 +309,21 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             }
             return
         }
-        ok(cb, ["available": c.state != .unsupported, "enabled": c.state == .poweredOn])
+        ok(cb, ["available": c.state != .unsupported, "enabled": c.state == .poweredOn,
+                "st": stateText(c.state), "auth": (CBManager.authorization == .allowedAlways)])
+    }
+
+    /// 把 CoreBluetooth 的状态翻成一句人话，弹窗和日志里直接显示，省得再猜
+    private func stateText(_ st: CBManagerState) -> String {
+        switch st {
+        case .poweredOn: return "已开启"
+        case .poweredOff: return "系统蓝牙是关的"
+        case .unauthorized: return "App 没拿到蓝牙权限"
+        case .unsupported: return "这台设备不支持蓝牙"
+        case .resetting: return "蓝牙正在重置"
+        case .unknown: return "系统还没回状态"
+        @unknown default: return "未知"
+        }
     }
 
     // MARK: - 工具
