@@ -70,7 +70,12 @@
     return new Promise(function (res, rej) {
       if (!window.AndroidBle) { rej(new Error('当前不是 APK 环境，蓝牙用不了')); return; }
       var id = 'c' + (++SEQ);
-      WAIT[id] = { success: res, fail: rej };
+      try{if(window.__kcD&&/^(connect|disconnect|reset|open|startScan|stopScan|services|chars|notify|write|yzStart|yzExec|status|kick)$/.test(String(action)))window.__kcD('▸'+action)}catch(eD0){}
+      WAIT[id] = { success: function (v) {
+          try{if(window.__kcD&&/^(connect|disconnect|reset|open|services|chars|notify)$/.test(String(action)))window.__kcD('✔'+action)}catch(eD1){}
+          res(v) }, fail: function (e) {
+          try{if(window.__kcD)window.__kcD('✘'+action+' '+((e&&(e.message||e.errMsg))||''))}catch(eD2){}
+          rej(e) } };
       try { window.AndroidBle.call(action, JSON.stringify(arg || {}), id); }
       catch (e) { delete WAIT[id]; rej(e); }
     });
@@ -357,18 +362,44 @@
 
     // ---------- 蓝牙 ----------
     openBluetoothAdapter: function (o) {
+      /* 1.0.1844：系统蓝牙明明是开的、权限也是绿的，原生却可能还停在旧状态（授权刚变好/后台回来没回调）。
+         这时直接判"没开"会让开关再也打不开、也扫不到任何设备。改成先重建一次蓝牙栈再问，绝大部分一次就好。 */
+      var askReset = function () {
+        /* 1.0.1853：reset 会 closeConn，把刚连上的车机一起断掉（表现为"连上了 1 秒又掉"）。
+           已经连着的时候绝不去重建蓝牙栈。 */
+        if (wx.__connected) { o.success && o.success({}); return Promise.resolve(true); }
+        return ble('reset').then(function (r2) {
+          if (r2 && r2.enabled) { o.success && o.success({}); return true; }
+          o.fail && o.fail({ errMsg: '蓝牙没打开' + (r2 && r2.st ? '：' + r2.st : '') });
+          return true;
+        }).catch(function () { return false; });
+      };
       ble('open').then(function (r) {
-        if (!r.enabled) { o.fail && o.fail({ errMsg: '蓝牙没打开，请到手机设置里开蓝牙' }); return; }
-        o.success && o.success({});
-      }).catch(function (e) { o.fail && o.fail({ errMsg: e.message || '蓝牙不可用' }); });
+        if (r && r.enabled) { o.success && o.success({}); return; }
+        askReset().then(function (done) {
+          if (done) return;
+          o.fail && o.fail({ errMsg: '蓝牙没打开' + (r && r.st ? '：' + r.st : '，请到手机设置里开蓝牙') });
+        });
+      }).catch(function (e) {
+        askReset().then(function (done) {
+          if (!done) o.fail && o.fail({ errMsg: e.message || '蓝牙不可用' });
+        });
+      });
     },
     closeBluetoothAdapter: function (o) { o && o.success && o.success({}); },
     getBluetoothAdapterState: function (o) {
-      ble('open').then(function (r) { o.success && o.success({ available: !!r.available, discovering: false }); })
+      ble('open').then(function (r) { o.success && o.success({ available: !!r.available, enabled: !!r.enabled, st: r.st || '', discovering: false }); })
         .catch(function () { o.fail && o.fail({ errMsg: '蓝牙不可用' }); });
     },
     startBluetoothDevicesDiscovery: function (o) {
       ble('startScan', { allowDuplicatesKey: false }).then(function () { o.success && o.success({}); })
+        .catch(function (e) {
+          // 1.0.1844：扫不动多半还是蓝牙栈停住了，重建一次再扫，别让用户看到“一个设备都没有”
+          return ble('reset').then(function (r2) {
+            if (!r2 || !r2.enabled) throw e;
+            return ble('startScan', { allowDuplicatesKey: false }).then(function () { o.success && o.success({}); });
+          });
+        })
         .catch(function (e) { o.fail && o.fail({ errMsg: e.message || '扫描失败' }); });
     },
     stopBluetoothDevicesDiscovery: function (o) {
@@ -503,4 +534,296 @@
   window.wx = wx;
   window.__hex2ab = hex2ab;
   window.__ab2hex = ab2hex;
+})();
+
+/* ===== 1.0.1877 iOS 蓝牙对齐安卓：让网页知道「原生链路已连、已握手」，303 控车走本地蓝牙 =====
+   安卓那边 yzStart/yzState/hsNow 都是原生实现的，iOS 壳里没有这三个动作，
+   所以 bundle.js 永远判「state.native=false」，exec303 一律拒绝 → 蓝牙控车全落到服务器，
+   表现出来就是「蓝牙用不了」。这里用 iOS 原生已有的 bondState / yzExec 两条通道把状态补齐，不动 Swift。 */
+(function () {
+  'use strict';
+  if (!window.AndroidBle) return;
+  var st = { connected: false, hs: false, at: 0, probing: false, since: 0, connAt: Date.now(), tries: 0, lastHsAt: 0 };
+  function dbg(t) { try { if (window.__kcD) window.__kcD('▸' + t); } catch (e) {} }
+
+
+  /* 1.0.1885：判断"连没连上"以网页自己的 ble 状态为准（界面显示的就是它）。
+     之前只看原生 bondState，原生那边 conn 判断和网页不一致，导致界面明明"已连接"，
+     兜底还在判"没连上"反复开扫描。 */
+  function jsLinked() {
+    try { var b = window.ble; if (b && b.getState) { var q = b.getState() || {}; return !!(q.connected || q.conn); } } catch (e) {}
+    return false;
+  }
+  function probe() {
+    if (st.probing) return;
+    st.probing = true;
+    var p = window.__bondState ? window.__bondState('') : Promise.reject(new Error('no bondState'));
+    Promise.resolve(p).then(function (r) {
+      var c = jsLinked() || !!(r && (Number(r.state) === 12 || r.connected));
+      if (c && !st.connected) { st.since = Date.now(); st.connAt = Date.now(); }
+      st.connected = c;
+      if (!c) {
+        st.hs = false; st.since = 0;
+        /* 1.0.1887：网页还挂着"已连接"、原生 bondState 却说没连 —— 用 readRSSI 复核一次，
+           真断了就立刻重建（以前只有 write 失败才触发，纯控车场景里写帧一失败就卡住不动）。 */
+        if (jsLinked() && Date.now() - (window.__kcDropAt || 0) > 8000) {
+          window.__kcDropAt = Date.now();
+          Promise.resolve().then(function () { return window.__ble('rssi', {}); }).then(function () {
+            st.connected = true; st.probing = false;
+          }, function (e) {
+            var m2 = String((e && (e.message || e.errMsg)) || '');
+            if (!/还没连上车机|蓝牙还没连上车机/.test(m2)) { st.probing = false; return; }
+            dbg('对账：原生说没连、复核也失败 → 重建');
+            st.connected = false; st.hs = false;
+            try { if (window.ble && window.ble.disconnect) window.ble.disconnect(); } catch (eDD) {}
+            setTimeout(function () { try { window.__ble('reset', {}); } catch (eR2) {} }, 150);
+            setTimeout(function () { try { window.__ble('kick', {}); } catch (eK3) {} }, 900);
+            st.probing = false;
+          });
+          return;
+        }
+        st.probing = false; return;
+      }
+      /* 1.0.1881：不再往车机发探测帧（每发一帧车机都会亮灯回应，还会刷出「4 秒没回应」）。
+         原生连上 0.5 秒后自己会做 33 握手，这里只按时序认：「连上满 2.5 秒」即认为原生通道可用；
+         真没握上手，yzExec 会回「还没就绪」，下面把它降级回未就绪再等 6 秒。 */
+      if (!st.hs && st.since && (Date.now() - st.since) >= 2500) {
+        st.hs = true; dbg('蓝牙链路就绪（原生已接管）');
+      }
+      st.probing = false;
+    }).catch(function () { st.probing = false; });
+  }
+
+  // yzExec 回「还没就绪」＝握手其实没完成，降级并给 6 秒冷却，别一直报就绪
+  try {
+    var _yz = window.__yzExec;
+    window.__yzExec = function (trcd, keys) {
+      return Promise.resolve(_yz ? _yz(trcd, keys) : null).catch(function (e) {
+        var m = String((e && (e.message || e.errMsg)) || '');
+        if (/还没就绪|正在和车机握手/.test(m)) { st.hs = false; st.since = Date.now(); }
+        throw e;
+      });
+    };
+  } catch (eZ) {}
+
+  // 原生链路状态：bundle.js 的 syncLinkFromNative() 读的就是这个，带 hs=1 才会用本地蓝牙控车
+  try {
+    window.AndroidBle.linkInfo = function () {
+      try {
+        return JSON.stringify({ ok: true, platform: 'ios', bonded: 0,
+          connected: st.connected ? 1 : 0, hs: st.hs ? 1 : 0 });
+      } catch (e) { return '{"ok":true,"platform":"ios","bonded":0}'; }
+    };
+  } catch (e) {}
+
+  // iOS 原生自己会在连上 0.5 秒后做 33 握手，不需要网页催
+  window.__yzState = function () {
+    probe();
+    return Promise.resolve({ hs: st.hs ? 1 : 0, connected: st.connected ? 1 : 0, rand: '' });
+  };
+  window.__yzHsNow = function () { probe(); return Promise.resolve({}); };
+  window.__yzKeep = function () { probe(); return Promise.resolve({}); };
+  // 蓝牙总开关：iOS 不能程序化开关系统蓝牙，关的时候断链路，开的时候提示去系统设置
+  window.__btSwitch = function (on) {
+    if (on) return Promise.resolve({ on: '1' });
+    st.connected = false; st.hs = false;
+    return Promise.resolve(window.__unpairDevice ? window.__unpairDevice('') : null)
+      .then(function () { return { on: '0' }; }, function () { return { on: '0' }; });
+  };
+
+  // 事件里也能拿到连接变化，省得只靠轮询
+  try {
+    if (window.__onBleEvent) window.__onBleEvent(function (type, d) {
+      if (type === 'state') {
+        var was = st.connected;
+        st.connected = !!(d && d.connected);
+        if (!st.connected) { st.hs = false; }
+        if (was !== st.connected) { st.tries = 0; st.lastHsAt = 0; }
+      }
+      if (type === 'adapter' && d && d.enabled === false) { st.connected = false; st.hs = false; st.tries = 0; }
+    });
+  } catch (e) {}
+
+
+  /* 网页还会用到这几个桥，iOS 原生没有对应动作：给等价/安全实现，页面不再报「未知操作」 */
+  window.__bondedList = function () {
+    return Promise.resolve({ list: st.connected ? [{ deviceId: '', name: '车机（应用内直连）', bonded: 1 }] : [] });
+  };
+  window.__yzStart = function () { probe(); return Promise.resolve({ ok: 1, hs: st.hs ? 1 : 0 }); };
+  window.__yzSwap = function (trcd, keys) {
+    return Promise.resolve(window.__yzExec ? window.__yzExec(trcd, keys || {}) : null);
+  };
+  window.__openUrl = function (u) { try { window.open(String(u || ''), '_blank'); } catch (e) {} return Promise.resolve({}); };
+
+  /* 1.0.1881：安卓原生的 target（登记目标车机 + 配对密钥）和 shakeCfg（摇一摇参数）iOS 没有对应 case，
+     以前每秒刷一条「未知操作 target」。这里等价落一下：target 把密钥交给原生的 setkey（原生真的用它做 33 握手），
+     其余只记下来，不再报未知操作。 */
+  try {
+    var _bleOrig = window.__ble;
+    window.__ble = function (action, arg) {
+      var a = String(action || '');
+      if (a === 'target') {
+        var k = String((arg && arg.key) || '').toUpperCase().replace(/[^0-9A-F]/g, '');
+        window.__kcBleTarget = arg || {};
+        if (k.length >= 32 && typeof _bleOrig === 'function') {
+          try { _bleOrig('setkey', { key: k }); } catch (eT0) {}
+        }
+        return Promise.resolve({ ok: 1, taken: 1 });
+      }
+      if (a === 'shakeCfg') { window.__kcShakeCfg = arg || {}; return Promise.resolve({ ok: 1 }); }
+      return _bleOrig.apply(null, arguments);
+    };
+  } catch (eB) {}
+
+  /* 1.0.1882：系统配对后 iOS 会给同一台车机换一个新的蓝牙标识，原生那边还拿着旧标识去连，
+     结果就是「一直在 kick、connected 一直是 false、点连接也没反应」。
+     这里在网页侧兜底：连不上时自己开一次扫描，拿扫描到的【新标识】直接 connect，逐个试。 */
+  var rescue = { running: false, at: 0, scanAt: 0, tried: {} };
+  function advOf(d) { try { return (d && (d.advertisServiceUUIDs || d.advertisServiceUUID) || []).join ? (d.advertisServiceUUIDs || []).join(',').toUpperCase() : String(d && d.advertisServiceUUIDs || '').toUpperCase(); } catch (e) { return ''; } }
+  function nameOf(d) { return String((d && (d.name || d.localName)) || '').toUpperCase(); }
+  function wantName() { try { var m = JSON.parse(wx.getStorageSync('kc_devmeta') || '{}') || {}; return String(m.bt_name || '').toUpperCase(); } catch (e) { return ''; } }
+  function isCar(d) { var a = advOf(d), n = nameOf(d), w = wantName(); if (/FFE0|FFE1/.test(a)) return true; if (w && n && n.indexOf(w.slice(0, 6)) >= 0) return true; return /YZ|KONGCHE|KONG CHE|智谷|车机|KC/i.test(n); }
+  function rescueTick() {
+    if (rescue.running || st.connected || jsLinked()) return;
+    if (window.__kcBleRescue === 0) return;
+    /* 1.0.1884：以前三个循环同时在管连接（原生 kick、网页 autoConnect、这里），
+       互相 stopScan/connect，链路就被反复踢断 —— 看着"通是通了，但反反复复"。
+       现在这里退成最后一道：断开满 25 秒还连不上才动，且别人正在连时不插嘴。 */
+    if (Date.now() - (st.connAt || 0) < 25000) return;
+    if (window.__kcConnecting || window.__kcFindBusy) return;
+    if (window.__kcRescueAt && Date.now() - window.__kcRescueAt < 20000) return;
+    window.__kcRescueAt = Date.now();
+    if (Date.now() - rescue.at < 12000) return;
+    rescue.at = Date.now();
+    rescue.running = true;
+    dbg('没连上，网页侧重扫找车');
+    Promise.resolve().then(function () {
+      return window.__ble('devices', {});
+    }).then(function (r) {
+      var list = (r && r.list) || [];
+      var cars = list.filter(function (d) { try { return isCar(d); } catch (e) { return false; } });
+      cars.sort(function (a, b) { return (Number(b.RSSI) || -999) - (Number(a.RSSI) || -999); });
+      if (!cars.length) {
+        if (Date.now() - rescue.scanAt > 15000) {
+          rescue.scanAt = Date.now();
+          try { window.__ble('stopScan', {}); } catch (e1) {}
+          try { window.__ble('startScan', { allowDuplicatesKey: true }); dbg('网页侧开扫描'); } catch (e2) {}
+        }
+        rescue.running = false; return;
+      }
+      var cand = null;
+      for (var i = 0; i < cars.length; i++) {
+        var id = String(cars[i].deviceId || '');
+        if (!id) continue;
+        if (rescue.tried[id]) continue;
+        cand = cars[i]; break;
+      }
+      if (!cand) { rescue.running = false; return; }
+      var cid = String(cand.deviceId || '');
+      rescue.tried[cid] = 1;
+      dbg('网页侧直连 ' + (cand.name || cand.localName || '') + ' / ' + cid.slice(0, 8));
+      try { window.__ble('connect', { deviceId: cid }); } catch (eC) {}
+      rescue.running = false;
+    }).catch(function () { rescue.running = false; });
+  }
+
+  /* 1.0.1883：日志里「connected=true 但 write 一直回『还没连上车机』」＝原生链路其实已经断了，
+     网页还挂着"已连接"，于是每秒往一条断链上写。这里一旦看到这类失败：
+     立刻把状态改回未连接、把原生蓝牙栈重建一次、再重新找车，别让它在断链上空转。 */
+  var recover = { at: 0, running: false };
+  try {
+    var _bleW = window.__ble;
+    window.__ble = function (action, arg) {
+      var a = String(action || '');
+      var p = _bleW.apply(null, arguments);
+      if (a === 'write' || a === 'notify' || a === 'chars' || a === 'services' || a === 'yzExec' || a === 'rssi') {
+        try {
+          p = Promise.resolve(p).catch(function (e) {
+            var m = String((e && (e.message || e.errMsg)) || '');
+            if (/还没连上车机|蓝牙还没连上车机/.test(m)) {
+              /* 1.0.1886：原生 conn 空了就是真断了。网页那边可能还挂着"已连接"（很会骗人），
+                 这里以原生为准：先把网页状态清掉，再重建一次蓝牙栈、重新连。 */
+              st.connected = false; st.hs = false; st.since = 0;
+              try { if (window.ble && window.ble.disconnect) window.ble.disconnect(); } catch (eDC) {}
+              if (!recover.running && !window.__kcConnecting && Date.now() - recover.at > 8000) {
+                recover.running = true; recover.at = Date.now();
+                dbg('链路断了，重建蓝牙栈再连');
+                try { if (window.ble && window.ble.disconnect) window.ble.disconnect(); } catch (eD) {}
+                setTimeout(function () { try { window.__ble('reset', {}); } catch (eR) {} }, 150);
+                setTimeout(function () {
+                  recover.running = false;
+                  try { window.__ble('kick', {}); } catch (eK) {}
+                }, 900);
+                /* 重置后 6 秒还没连上，再补一脚，别干等着用户手动点连接 */
+                setTimeout(function () {
+                  if (jsLinked()) return;
+                  try { window.__ble('kick', {}); } catch (eK2) {}
+                }, 6000);
+              }
+            }
+            throw e;
+          });
+        } catch (e0) {}
+      }
+      return p;
+    };
+  } catch (eW) {}
+
+  /* 1.0.1884：iOS 没有 logtail / logexport / logpath 这几个原生动作（安卓才有日志文件），
+     诊断页每 2 秒问一次会一直刷「未知操作」。这里直接回一个空的，不再刷屏。 */
+  try {
+    var _bleQ = window.__ble;
+    window.__ble = function (action, arg) {
+      var a = String(action || '');
+      if (a === 'logtail' || a === 'logexport' || a === 'logpath') return Promise.resolve({ lines: [], path: '', unsupported: 1 });
+      return _bleQ.apply(null, arguments);
+    };
+  } catch (eQ) {}
+  setInterval(rescueTick, 6000);
+  setInterval(probe, 2000);
+  setTimeout(probe, 600);
+})();
+
+/* ================= 1.0.1892 看门狗：页面说笑着、原生其实断了 → 退避重连 =================
+   日志里「connected=true、链路就绪」之后只剩 yzExec 一直回「蓝牙还没连上车机」，
+   而 1883/1887 那些钩子挂在 window.__ble 上，bundle.js 的 KCBle.exec303 走的是另一条引用，
+   钩子根本没跑到 → 卡在断链上空转。这里改成独立轮询原生 yzState().linked，谁调用都不影响。 */
+(function () {
+  if (!window.__ble || !window.__yzState) return;
+  var streak = 0, busy = false, lastAt = 0, tries = 0;
+  var BACK = [2500, 6000, 15000, 30000];
+  function jsConn() {
+    try { var q = window.ble && window.ble.getState ? window.ble.getState() : {}; return !!(q && (q.connected || q.conn)); } catch (e) { return false; }
+  }
+  function drop() {
+    if (busy) return;
+    if (Date.now() - lastAt < 5000) return;
+    busy = true; lastAt = Date.now();
+    var wait = BACK[Math.min(tries, BACK.length - 1)]; tries++;
+    try { window.__kcD && window.__kcD('看门狗：原生没连、页面还挂着已连接 → 重建（第 ' + tries + ' 次，' + Math.round(wait / 1000) + ' 秒后重连）'); } catch (e0) {}
+    streak = 0;
+    try { if (window.ble && window.ble.disconnect) window.ble.disconnect(); } catch (e1) {}
+    setTimeout(function () { try { window.__ble('reset', {}); } catch (e2) {} }, 200);
+    setTimeout(function () {
+      busy = false;
+      try { window.__ble('kick', {}); } catch (e3) {}
+    }, wait);
+  }
+  setInterval(function () {
+    if (busy) return;
+    if (!jsConn()) { streak = 0; tries = 0; return; }
+    Promise.resolve(window.__yzState()).then(function (s) {
+      if (busy) return;
+      if (s && (s.linked || Number(s.hs))) { streak = 0; tries = 0; return; }
+      streak++;
+      if (streak >= 2) drop();
+    }).catch(function () {});
+  }, 2500);
+  /* 连上以后把退避清零，免得下次小抖动就等 30 秒 */
+  setInterval(function () {
+    if (busy) return;
+    Promise.resolve(window.__yzState()).then(function (s) {
+      if (s && s.linked && !busy) { tries = 0; }
+    }).catch(function () {});
+  }, 8000);
 })();

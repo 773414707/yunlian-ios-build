@@ -52,6 +52,8 @@ enum KCWidgetStore {
         if let v = obj["ssk"] as? String, !v.isEmpty { d.set(v, forKey: "ssk") }
         if let v = obj["uid"] as? String, !v.isEmpty { d.set(v, forKey: "uid") }
         if let v = obj["tid"] as? String, !v.isEmpty { d.set(v, forKey: "tid") }
+        // 安卓通道票据：后台对 APP 通道校验更严，有了它控车指令才不会回 SE0002
+        if let v = obj["sskA"] as? String, !v.isEmpty { d.set(v, forKey: "sskA") }
     }
 
     // MARK: - 自定义车模

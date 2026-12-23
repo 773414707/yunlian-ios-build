@@ -54,6 +54,12 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
                                                name: .kcQuickRoute, object: nil)
         loadIndex()
         KCNotify.shared.attach(webView)
+        // 指纹 / 人脸：把真实可用性发给网页，安全设置里那个开关才不是永远灰的
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.publishBio() }
+        // 页面可能被重建/晚加载，前两分钟每 4 秒补推一次真实可用性，保证安全设置页不是永远灰的
+        for i in 1...30 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6 + Double(i) * 4) { [weak self] in self?.publishBio() }
+        }
         // 1.0.1760：页面起来后把提醒记录 / 定时状态推给网页，别等用户点进去才有数据
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
             KCNotify.shared.syncToWeb()
@@ -281,6 +287,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         setWash: function(on, ts){ post('setWash', String(on) + '|' + String(ts)); },
         diag: function(j){ post('diag', j); },
         diagInfo: function(){ return st.diagInfo || ''; },
+        diagLine: function(){ return st.diagLine || ''; },
         alertJson: function(limit){ return st.alerts || '{"rows":[]}'; },
         alertClear: function(){ post('alertClear'); },
         tripJson: function(){ return st.trip || '{"rows":[]}'; },
@@ -291,6 +298,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         getTimerLast: function(){ return st.timerLast || ''; },
         exactAlarmOk: function(){ return true; },
         askExactAlarm: function(){ },
+        openSettings: function(){ post('openSettings'); },
         timerTest: function(i){ post('timerTest', String(i)); },
         setHbBit: function(b, bit){ post('setHbBit', String(b) + '|' + String(bit)); }
       };
@@ -355,9 +363,9 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
       // 生物识别桥：iOS 侧尚未接 Face ID，明确告诉网页不可用
       if (!window.AndroidBio) {
         window.AndroidBio = {
-          available: function(){ return false; },
-          verify: function(){
-            try { window.webkit.messageHandlers.kcUi.postMessage({ m:'bioVerify', a:'' }); } catch(e){}
+          available: function(){ return !!window.__kcBioOk; },
+          verify: function(reason){
+            try { window.webkit.messageHandlers.kcUi.postMessage({ m:'bioVerify', a:String(reason||'') }); } catch(e){}
           }
         };
       }
@@ -532,7 +540,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         case "pinWidget":
             // iPhone 没有“一键上图”这回事，只能走系统的添加小组件流程
             let a = UIAlertController(title: "添加桌面卡片",
-                                      message: "回到桌面，长按空白处 → 点左上角「+」→ 搜索「云联数字钥匙」→ 选尺寸 → 添加。",
+                                      message: "回到桌面，长按空白处 → 点左上角「+」→ 搜索「智谷车联」→ 选尺寸 → 添加。",
                                       preferredStyle: .alert)
             a.addAction(UIAlertAction(title: "知道了", style: .default, handler: nil))
             present(a, animated: true, completion: nil)
@@ -547,8 +555,18 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
             a2.addAction(UIAlertAction(title: "知道了", style: .default, handler: nil))
             present(a2, animated: true, completion: nil)
         case "bioVerify":
-            // 未接 Face ID，直接告诉网页验证没通过，别卡在等待
-            webView.evaluateJavaScript("window.__bioDone&&window.__bioDone(false,'ios')", completionHandler: nil)
+            let why = body["a"] as? String ?? ""
+            KCBio.shared.verify(why) { [weak self] ok, msg in
+                guard let self = self else { return }
+                let flag = ok ? "true" : "false"
+                let lit = self.jsLiteral(msg)
+                let js = "window.__biocb&&window.__biocb(\(flag),\(lit));" +
+                         "window.__bioDone&&window.__bioDone(\(flag),\(lit));"
+                self.webView.evaluateJavaScript(js, completionHandler: nil)
+                self.publishBio()
+            }
+        case "bioInfo":
+            publishBio()
         case "diag":
             KCBluetooth.shared.lastDiag = body["a"] as? String ?? ""
         case "pkeReport":
@@ -558,6 +576,21 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
             let on = (body["on"] as? Bool) ?? ((body["on"] as? String) == "1")
             UserDefaults.standard.set(on ? "1" : "0", forKey: "kc_pke_enc")
             KCBluetooth.shared.pkeLog?(on ? "加密链路已打开（控车走 FF12，需要先握手成功）" : "加密链路已关闭，回到明文通道")
+        case "pkeCfg":
+            /* 1.0.1829：网页 PKE 页是唯一界面，保存时把设置写进原生 UserDefaults，
+               再由原生按原厂那套 FF00 11 帧下发一次到车机（车机记住后自己判距离）。
+               以前网页只写 localStorage，原生读 UserDefaults，两份不通——原生一直用默认 btpke=0 把车机关掉。 */
+            let ud = UserDefaults.standard
+            if let on = body["on"] { ud.set(((on as? Bool) ?? ((on as? String) == "1")) ? "1" : "0", forKey: "kc_pke") }
+            if let v = body["un"] as? String, !v.isEmpty { ud.set(v, forKey: "kc_pke_un") }
+            if let v = body["lk"] as? String, !v.isEmpty { ud.set(v, forKey: "kc_pke_lk") }
+            if let v = body["rate"] as? String, !v.isEmpty { ud.set(v, forKey: "kc_pke_rate") }
+            KCBluetooth.shared.pushPkeCfg()
+        case "pkeOwner":
+            // 1.0.1827：PKE 页新增「手机代判距离（备用）」开关，默认关——关着就是纯车机判距
+            let on2 = (body["on"] as? Bool) ?? ((body["on"] as? String) == "1")
+            UserDefaults.standard.set(on2 ? "1" : "0", forKey: "kc_pke_phone")
+            KCBluetooth.shared.pkeLog?(on2 ? "已允许手机代判距离（车机不回读时才会用到）" : "手机代判已关闭：距离只由车机判")
         case "quickDone":
             // 指令已经发出去：闪一下状态就退回桌面
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
@@ -565,6 +598,22 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
             }
         default:
             break
+        }
+    }
+
+    /// 把「这台手机能不能用人脸/指纹」推给网页
+    func publishBio() {
+        let i = KCBio.shared.info()
+        let ok = (i["ok"] as? Bool ?? false) || (i["pass"] as? Bool ?? false)
+        let why = (i["why"] as? String ?? "").replacingOccurrences(of: "'", with: "")
+        let js = "window.__kcBioOk = \(ok ? "true" : "false");" +
+                 "window.__kcBioType = '\(i["type"] as? String ?? "none")';" +
+                 "window.__kcBioWhy = '\(why)';" +
+                 "window.__kcBioPass = \((i["pass"] as? Bool ?? false) ? "true" : "false");" +
+                 "window.__kcBioDiag = '类型:\(i["type"] as? String ?? "none") 密码:\((i["pass"] as? Bool ?? false) ? "1" : "0") \(i["ok"] as? Bool ?? false ? "生物可用" : "生物不可用")';" +
+                 "window.__kcBioRefresh && window.__kcBioRefresh();"
+        DispatchQueue.main.async { [weak self] in
+            self?.webView.evaluateJavaScript(js, completionHandler: nil)
         }
     }
 

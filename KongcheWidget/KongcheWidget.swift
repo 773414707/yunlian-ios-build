@@ -27,22 +27,29 @@ struct CarData {
     var everSynced: Bool = false
     var armCmd: String = ""
     var armAt: Double = 0
+    var msg: String = ""
+    var msgAt: Double = 0
 
     /// 待确认态：安卓点第一下会把这句橙色提示顶到状态行上，第二下才真发
     /// 注意窗口必须和 KCWArm.window 用同一个值：这里以前硬编码 10 秒，
     /// 所以即使别处改成 3 秒，这句“再点一下启动车辆”和红框仍然挂 10 秒不消失 —— 这就是一直红的根因。
     var armedTip: String? {
-        /* 卡片上不再画「再点一下…」这种常驻提示：iOS 小组件没法保证到点重画，
-           一旦画上去就会残留（用户看到的就是红框和文字一直挂着）。
-           防误触的二次确认逻辑还在（3 秒内点第二下才执行），只是不在卡片上停留显示。 */
-        return nil
         guard !armCmd.isEmpty, armAt > 0 else { return nil }
-        guard Date().timeIntervalSince1970 - armAt <= KCWArm.flashWindow else { return nil }
+        guard Date().timeIntervalSince1970 - armAt <= KCWArm.window(for: armCmd) else { return nil }
+        /* 只有"要连点两下"的三个动作才出提示；开锁/上锁一点就执行，不能顶着"再点一下启动车辆" */
         switch armCmd {
         case "trunk": return "再点一下开尾门"
         case "stop": return "再点一下熄火"
-        default: return "再点一下启动车辆"
+        case "start": return "再点一下启动"
+        default: return nil
         }
+    }
+
+    /// 指令回执（照安卓“XX指令已发出 · 等车机回”），3 秒后自己收
+    var sendTip: String? {
+        guard !msg.isEmpty, msgAt > 0 else { return nil }
+        guard Date().timeIntervalSince1970 - msgAt <= 3 else { return nil }
+        return msg
     }
 
     /// 安卓 Widgets.build 的状态优先级，照搬：
@@ -100,6 +107,8 @@ func loadCarData() -> CarData {
     /* 卡片上的红框和“再点一下…”提示，只看“刚按下”这一笔（flash），窗口很短。
        逻辑上的待确认（3 秒内点第二下执行）另存在 armCmd，卡片不展示它 ——
        这样红框由这次点击自己收回，不会因为 iOS 不能自刷新而一直挂着。 */
+    d.msg = ud.string(forKey: "msg") ?? ""
+    d.msgAt = ud.double(forKey: "msgAt")
     let fc = ud.string(forKey: "flashCmd") ?? ""
     let fa = ud.double(forKey: "flashAt")
     if !fc.isEmpty, fa > 0 {
@@ -220,9 +229,12 @@ struct Provider: TimelineProvider {
             /* 按下高亮（开锁/锁车）单独存一套，窗口同样是 3 秒；
                以前这里只认 armAt，普通点击的高亮算不出过点，卡片就一直是红的 —— 高亮不消失的根因。 */
             let flashAt = ud?.double(forKey: "flashAt") ?? 0
-            let win = KCWArm.window
-            let armed = !armCmd.isEmpty && armAt > 0 && now - armAt <= win
-            let flashing = flashAt > 0 && now - flashAt <= win
+            let flashCmd = ud?.string(forKey: "flashCmd") ?? ""
+            let win = KCWArm.window(for: armCmd.isEmpty ? "start" : armCmd)
+            let armWin = KCWArm.window(for: armCmd.isEmpty ? "start" : armCmd)
+            let flashWin = KCWArm.window(for: flashCmd.isEmpty ? "start" : flashCmd)
+            let armed = !armCmd.isEmpty && armAt > 0 && now - armAt <= armWin
+            let flashing = flashAt > 0 && now - flashAt <= flashWin
             let justTapped = tapAt > 0 && now - tapAt <= 20
             // 刚换过车模：立刻按本地状态画，别在网络上等 6 秒，否则看着像"没换"
             let photoAt = ud?.double(forKey: "carPhotoAt") ?? 0
@@ -235,18 +247,33 @@ struct Provider: TimelineProvider {
                而不是只等一次 reload —— 小组件改本地状态不会自己刷新，多给一条到点的画面才稳。 */
             var entries: [Entry] = [entry]
             var next: Date
-            if armed {
-                let exp = armAt + win + 0.2
-                entries.append(Entry(date: Date(timeIntervalSince1970: exp), car: entry.car))
-                next = Date(timeIntervalSince1970: exp)
-            } else if flashing {
-                let exp = flashAt + win + 0.2
-                entries.append(Entry(date: Date(timeIntervalSince1970: exp), car: entry.car))
+            let msgAt = ud?.double(forKey: "msgAt") ?? 0
+            let msgFresh = msgAt > 0 && now - msgAt <= 3
+            if armed || flashing || msgFresh {
+                let base = armed ? armAt : (flashing ? flashAt : msgAt)
+                let exp = base + (armed ? armWin : (flashing ? flashWin : 3)) + 0.2
+                var cleared = entry.car
+                cleared.armCmd = ""
+                cleared.armAt = 0
+                cleared.msg = ""
+                cleared.msgAt = 0
+                entries.append(Entry(date: Date(timeIntervalSince1970: exp), car: cleared))
                 next = Date(timeIntervalSince1970: exp)
             } else {
-                next = Calendar.current.date(byAdding: .minute, value: 5, to: Date())
-                    ?? Date().addingTimeInterval(300)
+                /* 安卓是秒级推送；iOS 小组件只能靠系统按时间线重画，最快给到 1 分钟一次，
+                   系统会按使用频率节流（实测多在 1~15 分钟之间）。仍比原来的 5 分钟快。 */
+                next = Date().addingTimeInterval(60)
             }
+            /* “按下”只在约半秒内是压暗态：补一帧同数据的画面，让按钮自己弹回来。
+               没有这一帧，系统要等下一条时间线才重画，按下去就一直暗着。 */
+            if flashAt > 0, now - flashAt >= 0, now - flashAt <= 3 {
+                let pd = Date(timeIntervalSince1970: flashAt + KCWArm.pressWindow + 0.1)
+                if pd > Date(), !entries.contains(where: { abs($0.date.timeIntervalSince(pd)) < 0.3 }) {
+                    entries.append(Entry(date: pd, car: entry.car))
+                }
+                if next > pd { next = pd }
+            }
+            entries.sort { $0.date < $1.date }
             completion(Timeline(entries: entries, policy: .after(next)))
         }
     }
@@ -340,14 +367,25 @@ struct CardView: View {
 
     private var stateColor: Color { car.stateBad ? skin.warn : skin.ok }
     private var armColor: Color { Color(hex: 0xE2502B) }   // 安卓待确认橙红
-    private var statusText: String { car.armedTip ?? car.stateText }
-    private var statusColor: Color { car.armedTip != nil ? armColor : stateColor }
+    private var statusText: String { car.armedTip ?? car.sendTip ?? car.stateText }
+    private var statusColor: Color { car.armedTip != nil ? armColor : (car.sendTip != nil ? skin.ok : stateColor) }
 
     /// 哪个按钮处于"等你点第二下"的状态
     /// 刚按下（3 秒内）就点亮这个按钮，作为点击视觉反馈
     private func isFlash(_ cmd: String) -> Bool {
-        /* 同上：卡片不显示常驻高亮/红框，点下去的反馈交给系统按钮本身的按下效果 */
-        return false
+        /* 红框/高亮只在 3 秒待确认窗口里亮，时间线里有到点的那一帧负责收回，不会常驻 */
+        return isArmed(cmd)
+    }
+
+    /// 刚按下（0.55 秒内）：按钮压暗 + 略缩小，模拟按下去的反馈
+    private func isPress(_ cmd: String) -> Bool {
+        guard !car.armCmd.isEmpty, car.armAt > 0 else { return false }
+        guard Date().timeIntervalSince1970 - car.armAt <= KCWArm.pressWindow else { return false }
+        switch cmd {
+        case "trunk": return car.armCmd == "trunk"
+        case "start", "stop": return car.armCmd == "start" || car.armCmd == "stop"
+        default: return car.armCmd == cmd
+        }
     }
 
     private func isArmed(_ cmd: String) -> Bool {
@@ -355,7 +393,7 @@ struct CardView: View {
         switch cmd {
         case "trunk": return car.armCmd == "trunk"
         case "start", "stop": return car.armCmd == "start" || car.armCmd == "stop"
-        default: return false
+        default: return false   // 开锁/上锁不进入待确认，按钮也不标红
         }
     }
 
@@ -363,7 +401,7 @@ struct CardView: View {
         ZStack {
             // 空白区域垫一个"什么都不做"的按钮：点空白没有任何反应，也不会把 App 拉起来
             if #available(iOSApplicationExtension 17.0, *) {
-                Button(intent: KCNoopIntent()) {
+                Button(intent: KCRefreshIntent()) {
                     Color.clear
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .contentShape(Rectangle())
@@ -443,15 +481,18 @@ struct CardView: View {
             .frame(maxHeight: .infinity)
             .padding(.top, 2)
 
-            /* 按钮按安卓卡片做：一排圆角文字块（开锁/上锁/尾门/启动），不再用图标+虚线，
-               也不再有任何红框或选中态——点下去只有系统自己的按下反馈。 */
-            HStack(spacing: 6) {
-                textBlock("开锁", "unlock")
-                textBlock("上锁", "lock")
-                textBlock("尾门", "trunk")
-                textBlock(car.evOn ? "熄火" : "启动", "start")
+            /* 与 1.0.1200 卡片一致：图标按钮 + 虚线分隔（开锁 / 上锁 / 尾门 / 启动）。
+               点一下只是高亮一瞬，不再常驻红框，也不会一直挂着“再点一下”。 */
+            HStack(spacing: 0) {
+                iconButton(icons.0, "unlock")
+                DashedDivider(skin: skin)
+                iconButton(icons.1, "lock")
+                DashedDivider(skin: skin)
+                iconButton(icons.2, "trunk")
+                DashedDivider(skin: skin)
+                iconButton(icons.3, "start")
             }
-            .frame(height: 34)
+            .frame(height: 32)
             .padding(.top, 2)
         }
     }
@@ -509,11 +550,11 @@ struct CardView: View {
             .frame(minHeight: 21)
 
             HStack(spacing: 0) {
-                textButton("解锁", "unlock")
+                iconButton(icons.0, "unlock")
                 DashedDivider(skin: skin)
-                textButton("锁车", "lock")
+                iconButton(icons.1, "lock")
             }
-            .frame(height: 28)
+            .frame(height: 26)
         }
     }
 
@@ -522,7 +563,11 @@ struct CardView: View {
     @ViewBuilder
     private func iconButton(_ img: String, _ cmd: String) -> some View {
         if #available(iOS 17.0, *) {
-            let art = iconArt(img).modifier(ArmMark(on: isArmed(cmd) || isFlash(cmd), color: armColor))
+            let art = iconArt(img)
+                .modifier(ArmMark(on: isArmed(cmd) || isFlash(cmd), color: armColor))
+                .scaleEffect(isPress(cmd) ? 0.86 : 1)
+                .brightness(isPress(cmd) ? -0.14 : 0)
+                .opacity(isPress(cmd) ? 0.72 : 1)
             switch cmd {
             case "unlock":
                 Button(intent: KCUnlockIntent()) { art }.buttonStyle(.plain)
@@ -549,7 +594,11 @@ struct CardView: View {
     @ViewBuilder
     private func textButton(_ title: String, _ cmd: String) -> some View {
         if #available(iOS 17.0, *) {
-            let art = textArt(title).modifier(ArmMark(on: isArmed(cmd) || isFlash(cmd), color: armColor))
+            let art = textArt(title)
+                .modifier(ArmMark(on: isArmed(cmd) || isFlash(cmd), color: armColor))
+                .scaleEffect(isPress(cmd) ? 0.88 : 1)
+                .brightness(isPress(cmd) ? -0.12 : 0)
+                .opacity(isPress(cmd) ? 0.76 : 1)
             switch cmd {
             case "unlock":
                 Button(intent: KCUnlockIntent()) { art }.buttonStyle(.plain)
@@ -577,6 +626,9 @@ struct CardView: View {
                     .fill(Color(red: 0.85, green: 0.90, blue: 0.98))
             )
             .contentShape(Rectangle())
+            .scaleEffect(isPress(cmd) ? 0.9 : 1)
+            .brightness(isPress(cmd) ? -0.1 : 0)
+            .opacity(isPress(cmd) ? 0.78 : 1)
         if #available(iOS 17.0, *) {
             switch cmd {
             case "unlock": Button(intent: KCUnlockIntent()) { art }.buttonStyle(.plain)
@@ -670,12 +722,12 @@ struct ArmMark: ViewModifier {
         if on {
             content
                 .background(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(color.opacity(0.16))
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(color.opacity(0.13))
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(color, lineWidth: 1.3)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(color.opacity(0.85), lineWidth: 1.2)
                 )
         } else {
             content

@@ -78,6 +78,24 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             // 刚初始化时系统状态还没回来，先等一拍再答，免得网页误判“蓝牙没开”
             answerPower(cb, tries: 0)
 
+        case "reset":
+            // 系统里蓝牙明明是开的、权限也是绿的，网页却一直判“没开”：
+            // 多半是 central 还停在旧状态（授权刚变好、系统收回过内存、或从后台回来没回调）。
+            // 这里把蓝牙栈整个重建一次再答状态，等于给蓝牙做一次重新握手。
+            bleLog("reset：重建 CBCentralManager")
+            closeConn()
+            central?.delegate = nil
+            central = nil
+            wasPoweredOn = false
+            ensureCentral()
+            answerPower(cb, tries: 0)
+
+        case "kick":
+            /* 1.0.1845 照安卓 "kick" 移植：网页只喊一声，扫描/直连/续扫全在原生里做。
+               安卓注释写得很清楚——网页和原生两个扫描器同时扫会互相抢广播，命中率掉一半，
+               在 iOS 上就表现为“一直显示正在自动连接、扫描页一个设备都没有”。 */
+            kickNative(cb)
+
         case "startScan":
             guard let c = central else { fail(cb, "蓝牙初始化失败"); return }
             if c.state != .poweredOn { fail(cb, "手机蓝牙没开"); return }
@@ -196,8 +214,24 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             bleLog("网页 " + (arg["t"] as? String ?? ""))
             ok(cb, [:])
 
+        case "bleLogOn":
+            /* 1.0.1838：网页「蓝牙日志」开关 → 原生真停写（网页存在 localStorage，原生读不到，必须过桥） */
+            let onv = (arg["on"] as? Bool) ?? ((arg["on"] as? String) == "1")
+            bleLog("蓝牙日志开关 → " + (onv ? "开" : "关"))
+            UserDefaults.standard.set(onv ? "1" : "0", forKey: "kc_ble_log")
+            ok(cb, ["on": onv ? "1" : "0"])
+
         case "pairnow":
-            pairNow(cb)
+            let pforce = (arg["force"] as? Bool) ?? ((arg["force"] as? String) == "1")
+            pairNow(cb, force: pforce)
+
+        case "yzExec":
+            // 原厂 303xxx 走本地蓝牙（网页 window.__yzExec → 这里）
+            let trcd = String((arg["trcd"] as? String) ?? "")
+            var ks: [String: Any] = [:]
+            if let k0 = arg["keys"] as? [String: Any] { ks = k0 }
+            else if let k1 = arg["keys"] as? [String] { for (i, v) in k1.enumerated() { ks[String(i)] = v } }
+            yzExec(trcd: trcd, keys: ks, cb: cb)
 
         case "bond":
             // iOS 没有系统级配对入口，BLE 走应用层加密，按“已配对”回
@@ -227,6 +261,35 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             share(arg["text"] as? String ?? "", subject: arg["subject"] as? String ?? "")
             ok(cb, [:])
 
+        // 语音播报：iOS 用系统 AVSpeechSynthesizer，网页那边问 voiceinfo / 试听 / 说一句都走这里
+        case "voiceinfo":
+            ok(cb, KCvoice.shared.info())
+
+        case "voicelist":
+            ok(cb, ["list": KCvoice.shared.list()])
+
+        case "voicesel":
+            KCvoice.shared.select(arg["id"] as? String ?? "")
+            ok(cb, KCvoice.shared.info())
+
+        case "voiceset":
+            KCvoice.shared.rt = (arg["rt"] as? String ?? "0") == "1"
+            KCvoice.shared.ck = (arg["ck"] as? String ?? "1") == "1"
+            ok(cb, [:])
+
+        case "voicepitch":
+            KCvoice.shared.pitch = Float(Double(arg["p"] as? String ?? "1") ?? 1)
+            KCvoice.shared.rate = Float(Double(arg["r"] as? String ?? "1") ?? 1)
+            ok(cb, [:])
+
+        case "voicetest":
+            KCvoice.shared.sayForced("语音已就绪，开锁成功")
+            ok(cb, KCvoice.shared.info())
+
+        case "say":
+            KCvoice.shared.say(arg["text"] as? String ?? "")
+            ok(cb, [:])
+
         default:
             fail(cb, "未知操作 " + action)
         }
@@ -241,7 +304,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             }
             return
         }
-        ok(cb, ["bt": c.state == .poweredOn, "auth": true, "authLoc": true, "loc": true])
+        ok(cb, ["bt": c.state == .poweredOn, "auth": (CBManager.authorization == .allowedAlways), "authLoc": true, "loc": true, "st": stateText(c.state)])
     }
 
     private func answerPower(_ cb: String, tries: Int) {
@@ -252,7 +315,21 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             }
             return
         }
-        ok(cb, ["available": c.state != .unsupported, "enabled": c.state == .poweredOn])
+        ok(cb, ["available": c.state != .unsupported, "enabled": c.state == .poweredOn,
+                "st": stateText(c.state), "auth": (CBManager.authorization == .allowedAlways)])
+    }
+
+    /// 把 CoreBluetooth 的状态翻成一句人话，弹窗和日志里直接显示，省得再猜
+    private func stateText(_ st: CBManagerState) -> String {
+        switch st {
+        case .poweredOn: return "已开启"
+        case .poweredOff: return "系统蓝牙是关的"
+        case .unauthorized: return "App 没拿到蓝牙权限"
+        case .unsupported: return "这台设备不支持蓝牙"
+        case .resetting: return "蓝牙正在重置"
+        case .unknown: return "系统还没回状态"
+        @unknown default: return "未知"
+        }
     }
 
     // MARK: - 工具
@@ -437,6 +514,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         ]
         found[id] = o
         event("found", o)
+        kickMaybeConnect(id, name: name)
         // PKE 开着且就是这台车机：把广播的 RSSI 也喂进判定（安卓就是这么攒样本的，每秒好几个）
         if pkeWatchTimer != nil, !connId.isEmpty, id == connId { pkeFeed(RSSI.intValue) }
     }
@@ -543,12 +621,11 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     private func scheduleReconnect(_ pid: String, _ n: Int) {
         guard !manualClose else { return }
         if isConnected { return }
-        /* 原厂是“连一次就稳住”，断了由用户点一下再连；以前这里无限往后排，
-           一晚能刷上百条断连记录、日志完全没法看。现在给到 5 次就收工。 */
-        if n > 5 {
-            bleLog("自动重连已到 5 次，先停下；下次打开 App 或手动点连接会重新开始")
-            return
-        }
+        /* 1.0.1829：照原厂 checkAutoConnect 的做法——一直重试，不再“5 次就收工”。
+           车机要靠这条蓝牙链路测手机远近，链路断了 PKE 就等于没有（人走远回来就不开锁）。
+           间隔封顶 60 秒，日志每 10 次记一行，免得刷屏。 */
+        if n > 0, n % 10 == 0 { bleLog("自动重连第 \(n) 次，继续（60 秒一轮）") }
+        if n > 600 { bleLog("自动重连已 600 次，仍继续等蓝牙可用"); return }
         let delays: [Double] = [1, 5, 15, 30, 60]
         let d = delays[min(n, delays.count - 1)]
         DispatchQueue.main.asyncAfter(deadline: .now() + d) { [weak self] in
@@ -734,6 +811,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         if (h.hasPrefix("FF12") || h.hasPrefix("FF00")), h.count >= 8 {
             let ty3f = String(h.dropFirst(4).prefix(2))
             if ty3f == "3F" {
+                UserDefaults.standard.set("1", forKey: "kc_pair_done")
                 pairSay("车机已确认：这台手机配对成功，记在车机本地了")
             }
         }
@@ -753,6 +831,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
                 }
             }
         }
+        yzDispatch303(h)
         if let cb = onNotifyFrame { DispatchQueue.main.async { cb(h) } }
         // 锁屏时系统靠车机上报唤醒 App，这里顺手判一次远近（每秒最多一次）
         if pkeWatchOn, Date().timeIntervalSince(lastPkePoll) > 1.0 {
@@ -839,6 +918,71 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         closeConn()
     }
 
+    private var kickTimer: Timer?
+    private var kickRound = 0
+
+    /// 照安卓 kickNative：有上次的车机就直接连；连不上/没有就按 6 秒一轮续扫，扫到同名车机立刻连
+    private func kickNative(_ cb: String) {
+        if isConnected { ok(cb, ["linked": 1]); return }
+        guard let c = central else { fail(cb, "蓝牙初始化失败"); return }
+        if c.state != .poweredOn { fail(cb, "手机蓝牙没开"); return }
+        let ud = UserDefaults.standard
+        let lastId = ud.string(forKey: "kc_ble_last_id") ?? ""
+        let target = ud.string(forKey: "kc_ble_last_name") ?? ""
+        if !lastId.isEmpty {
+            connectNative(lastId) { [weak self] err in
+                guard let s = self else { return }
+                if err == nil { s.ok(cb, ["linked": 1]); return }
+                s.kickScanStart(target)
+                s.ok(cb, ["scan": 1])
+            }
+            return
+        }
+        // 没有上次记录：只开扫描，网页的扫描页/自动连接从 found 事件里自己挑
+        kickScanStart(target)
+        ok(cb, ["scan": 1])
+    }
+
+    private func kickScanStart(_ target: String) {
+        guard central?.state == .poweredOn else { return }
+        kickRound = 0
+        kickTimer?.invalidate()
+        kickRoundRun(target)
+    }
+
+    private func kickRoundRun(_ target: String) {
+        guard let c = central, c.state == .poweredOn, !isConnected else {
+            kickTimer?.invalidate(); kickTimer = nil; return
+        }
+        kickRound += 1
+        // 车机广播是低占空比，一轮只扫 6 秒，扫不到就续一轮（安卓也是这个节奏）
+        c.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
+        kickTimer?.invalidate()
+        kickTimer = Timer.scheduledTimer(withTimeInterval: 6.0, repeats: false) { [weak self] _ in
+            guard let s = self else { return }
+            guard !s.isConnected else { s.kickTimer = nil; return }
+            s.stopScan()
+            if s.kickRound >= 10 { s.kickTimer = nil; return }   // 一分钟还没影就先歇着，等下一次 kick
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak s] in
+                guard let s2 = s else { return }
+                s2.kickRoundRun(target)
+            }
+        }
+    }
+
+    /// 扫到车机时：如果这一轮是在等它、名字又对得上，立刻停扫直接连（安卓 oscan 命中即连）
+    private func kickMaybeConnect(_ id: String, name: String) {
+        guard kickTimer != nil, !isConnected else { return }
+        let target = UserDefaults.standard.string(forKey: "kc_ble_last_name") ?? ""
+        if target.isEmpty { return }
+        if name == target {
+            stopScan()
+            kickTimer?.invalidate(); kickTimer = nil
+            bleLog("kick：扫到车机「" + name + "」，直接连")
+            connectNative(id) { _ in }
+        }
+    }
+
     /// 冷启动/回前台：像安卓一样自己把上次那台车机连回来（PKE 要靠这一步才“进车就解锁”）
     func autoLinkLast(_ done: ((String?) -> Void)? = nil) {
         if isConnected { done?(nil); return }
@@ -911,6 +1055,8 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     private var carPkeArmed = false
     /// 主控把参数回读回来了（真正确认写进去了）
     private var carPkeReadback = false
+    /// 只打一次“车机已接管”的日志
+    private var pkeCarOwnedLogged = false
     private var pkeNearSince: Date?
     private var pkeFarSince: Date?
     /// 安卓 pkeFeed 的五个状态量，1:1 搬过来
@@ -959,6 +1105,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         carMoveTimer = cm
         pkeWatchTimer = t
         pkeSensLevel = lv
+        pkeCarOwnedLogged = false
         pkeWin.removeAll()
         pkeLinkAt = Date()
         pkeActAt = Date(timeIntervalSince1970: 0)
@@ -967,7 +1114,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         if isConnected {
             central?.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
         }
-        pkeLog?("自动感应已开：走近 \(Int(abs(pkeUnlockDbm))) dBm 自动开锁，走远 \(Int(abs(pkeLockDbm))) dBm 自动上锁（跟安卓同一套判法）")
+        pkeLog?(UserDefaults.standard.string(forKey: "kc_pke_phone") == "1" ? "自动感应已开（备用手机代判）：走近 \(Int(abs(pkeUnlockDbm))) dBm 开锁，走远 \(Int(abs(pkeLockDbm))) dBm 上锁" : "自动感应已开：参数只下发给车机，距离由车机自己判，手机不插手")
     }
 
     func stopPkeWatch() {
@@ -999,9 +1146,11 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     }
 
     /// 蓝牙收发日志：每条 TX/RX 原样落盘到 Documents/ble.txt。
-    /// 「文件」App → 我的 iPhone → 云联数字钥匙 → 就能把这个文件导出来。
+    /// 「文件」App → 我的 iPhone → 智谷车联 → 就能把这个文件导出来。
     /// 原厂 BleYZ01 的收发就是靠这个对齐的（握手 33、配对 3F、PKE 10/11）。
     private func bleLog(_ line: String) {
+        /* 1.0.1838：原厂 bt_mng「蓝牙日志」开关真生效——关掉就不再往 ble.txt 写（默认开，行为不变） */
+        if UserDefaults.standard.string(forKey: "kc_ble_log") == "0" { return }
         let df = DateFormatter()
         df.dateFormat = "HH:mm:ss.SSS"
         let s = df.string(from: Date()) + " " + line + "\n"
@@ -1039,7 +1188,14 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     /// 一次能连发 9 条 3F，车机就反复进配对、反复动作，所以这里兜一层 60 秒。
     private var lastPair3FAt = Date(timeIntervalSince1970: 0)
 
-    func pairNow(_ cb: String) {
+    func pairNow(_ cb: String, force: Bool = false) {
+        /* 1.0.1829：配对成功后记一笔，之后只握手、不再反复让车机发配对请求
+           （用户看到的就是“一开 App 就弹配对框”）。网页上的「手机配对」按钮带 force=1 仍然可以强制重配。 */
+        if !force, UserDefaults.standard.string(forKey: "kc_pair_done") == "1", yzHsDone {
+            pairSay("这台手机已经配对过了，不再重复弹配对框")
+            ok(cb, ["sent": false, "skip": true])
+            return
+        }
         let pairGap = Date().timeIntervalSince(lastPair3FAt)
         if pairGap < 60 {
             ok(cb, ["sent": false, "skip": true])
@@ -1090,7 +1246,7 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         return ok
     }
 
-    /// PKE 的动作必须和按钮走同一条加密通道——明文的 3A 车机不认
+    /// 1.0.1828：手机侧自动开锁/上锁已停用，只保留给手动控车复用；自动感应不再调它
     func pkeFire(_ unlock: Bool) {
         if encLinkOn, encFire(unlock) { return }
         let js = "window.__kcPkeAct ? window.__kcPkeAct(" + (unlock ? "true" : "false") + ") : false"
@@ -1106,48 +1262,13 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
 
     private func pkeFeed(_ rssi: Int) {
         guard pkeWatchTimer != nil else { return }
-        guard rssi < 0 && rssi > -100 else { return }
-        // 人在车里 / 着车行驶：信号本来就在 -80 上下抖，一律不动作（行驶中来回乱锁就是这里）
-        if carMoving {
-            if !pkePausedLogged {
-                pkePausedLogged = true
-                pkeLog?("车辆在启动/行驶，自动感应先暂停（熄火后再管）")
-            }
-            return
-        }
-        /* App 正开着（用户在看界面）时手机侧不插手：原厂是车机自己判定，
-           手机再判一份就是两套来回抢——开锁、上锁、开锁地反复。
-           熄屏/后台时手机才补判，这时候才真正需要“走远上锁”。 */
-        if UIApplication.shared.applicationState == .active { return }
-        pkePausedLogged = false
-        pkeWin.append(rssi)
-        while pkeWin.count > 5 { pkeWin.removeFirst() }
-        if pkeWin.count < 3 { return }
-        let now = Date()
-        let th = Int(pkeUnlockDbm)
-        let far = th - 10
-        var strong = 0, weak = 0
-        for v in pkeWin { if v >= th { strong += 1 }; if v <= far { weak += 1 } }
-        let gapSec = Double(min(10, max(6, pkeSensLevel)))
-        if weak >= 1 { pkeFarSeen = true }     // 见过远处的弱信号 = 人确实离开过
-        if strong >= 3 { pkeNearSeen = true }  // 见过近处的强信号 = 人确实到过车边
-        if now.timeIntervalSince(pkeLinkAt) < 6 { return }  // 刚连上 6 秒内不判
-        if pkeLocked && pkeFarSeen && strong >= 3
-            && now.timeIntervalSince(pkeActAt) > gapSec
-            && now.timeIntervalSince(pkeUnlockAt) > 30 {
-            pkeLog?("走近了（\(rssi) dBm，\(strong)/\(pkeWin.count) 帧够强）→ 发开锁")
-            pkeFire(true)
-            pkeActAt = now; pkeUnlockAt = now
-            pkeLocked = false
-            pkeFarSeen = false   // 解过锁就把“走远过”这张票用掉，原地不动不会再解第二次
-        } else if !pkeLocked && pkeNearSeen && weak >= 3
-            && now.timeIntervalSince(pkeActAt) > gapSec
-            && now.timeIntervalSince(pkeLockAt) > 30 {
-            pkeLog?("走远了（\(rssi) dBm，\(weak)/\(pkeWin.count) 帧够弱）→ 发上锁")
-            pkeFire(false)
-            pkeActAt = now; pkeLockAt = now
-            pkeLocked = true
-            pkeNearSeen = false
+        /* 1.0.1828：按用户要求，手机侧的距离判定整体去掉。
+           手机只负责：连接车机、把 PKE 参数下发进主控、显示当前信号强度。
+           走近开锁 / 离开上锁 一律由车机主控按自己的 RSSI 判定，手机不再看远近、不再发 39 开锁上锁帧。
+           （以前的 5 帧投票 + pkeFire 全部停用；函数留着只为兼容调用点，不再有任何动作。） */
+        if !pkeCarOwnedLogged {
+            pkeCarOwnedLogged = true
+            pkeLog?("手机只看信号、不判距离：走近/离开由车机自己判，手机不发开锁上锁")
         }
     }
 
@@ -1179,10 +1300,17 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
     /// payload 6 字节：无钥匙进入开关 / 速率 / 开锁信号 / 关锁灵敏度 / 两个钥匙位。返回 nil 表示已写出去。
     /// 车机里的“近场钥匙”要一直处于启用状态：靠近车机才认手机、手机消失车机才自己落锁。
     /// 安卓每次 pkeArm 都会写 303461；iOS 没有 303 驱动，只能把同一组参数用 FF00 11 写进去。
-    func pushPkeCfg() {
-        /* 关掉开关时也必须下发！以前这里 guard kc_pke == "1" 直接 return，
-           结果用户在 App 里把无钥匙进入关掉，车机压根收不到“关闭”指令，照样靠近就解锁 —— 这就是开关点了没用的根因。 */
+    /* 1.0.1829：照原厂模型——手机里的 PKE 只是“设置”，只在用户改设置时下发一次；车机记住后自己判。
+       以前每次握手成功都用原生默认值(btpke=0)重发一遍，等于把用户刚在网页里打开的车机 PKE 又关掉。 */
+    private var lastPkeSig = ""
+    private var lastPkeAt = Date(timeIntervalSince1970: 0)
+
+    func pushPkeCfg(force: Bool = false) {
         let ud = UserDefaults.standard
+        guard ud.object(forKey: "kc_pke") != nil else {
+            pkeLog?("还没在 App 里设置过无钥匙进入：这次不下发，绝不用默认值去覆盖车机里的设置")
+            return
+        }
         let pkeOn = (ud.string(forKey: "kc_pke") == "1")
         let un = ud.integer(forKey: "kc_pke_un")
         let lk = ud.integer(forKey: "kc_pke_lk")
@@ -1193,10 +1321,18 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         // 安卓 pkePush 发的就是 01 00 xx xx 00 00，这里逐字节照抄。
         // 第一个字节就是 btpke（开关），1=启用、0=彻底关闭无钥匙进入
         let payload: [UInt8] = [pkeOn ? 1 : 0, 0, unV, lkV, 0, 0]
+        // 参数没变就不重复写车机：反复改写会把主控的 PKE 状态机重置，正是在车里来回锁的源头
+        let sig = "\(pkeOn ? 1 : 0)|\(unV)|\(lkV)"
+        if !force, sig == lastPkeSig, Date().timeIntervalSince(lastPkeAt) < 900 {
+            pkeLog?("车机里已经是这组参数（开\(pkeOn ? 1 : 0) 近车\(unV) 离车\(lkV)），不重复下发")
+            return
+        }
         if let e = sendPkeFrame(payload) {
             pkeLog?("无钥匙进入参数没写进车机：" + e)
             return
         }
+        lastPkeSig = sig
+        lastPkeAt = Date()
         pkeLog?(pkeOn ? "已把无钥匙进入参数写进车机（开 \(unV) / 关 \(lkV)），车机应保持启用"
                      : "已把“关闭无钥匙进入”写进车机，靠近不会再自动开锁")
         // 主控接管：安卓这边根本没有“手机判距离”的逻辑，全靠车机模块。
@@ -1211,8 +1347,13 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
                 s0.askPkeReadback()
             }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-            self?.runJS("window.__kcPkeBeacon && window.__kcPkeBeacon()")
+        /* 1.0.1827：这一段原来每次连上/握手成功都会让网页发一轮 39 信标（lock→unlock→shake），
+           等于手机自己开关一次门锁，和“车机判距离”对着干（当前 bridge 里没有 pkeBeacon，只报
+           “信标通道没就绪”，属于空转；但一旦补上就是真会动锁）。改成默认不发，要发需显式开启。 */
+        if UserDefaults.standard.string(forKey: "kc_pke_beacon") == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                self?.runJS("window.__kcPkeBeacon && window.__kcPkeBeacon()")
+            }
         }
     }
 
@@ -1238,6 +1379,163 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         bytes.append(sum)
         enqueuePke(bytes, ch)
         return nil
+    }
+
+
+    // MARK: - 303 指令通道（照安卓 BleBridge.yzTrcd 移植，1.0.1837）
+    // 原厂 iOS 的 303xxx 全走本地蓝牙：组 FF00/FF12 帧 → 写 FFE1 → 车机回同类型帧。
+    // 以前 iOS 缺这一段，网页 exec303 全部落到网络通道（要车机 4G 在线），
+    // 所以「读信号强度 / 蓝牙主机设置」这类必须在 iOS 上永远是空的。这里补上。
+
+    private struct YzPending { let token: String; let cb: String; let types: [String]; let at: Date }
+    private var yzPending: [YzPending] = []
+
+    /// 网页 window.__yzExec → 原生 __ble('yzExec') 的落点
+    func yzExec(trcd: String, keys: [String: Any], cb: String) {
+        let code = trcd.uppercased()
+        guard let p0 = conn, p0.state == .connected, writableChar(p0) != nil else {
+            fail(cb, "蓝牙还没连上车机"); return
+        }
+        guard yzHsDone, yzRandKeyHex.count >= 32 else {
+            yzHandshakeStart()
+            fail(cb, "蓝牙通道还没就绪（正在和车机握手，稍后重试）"); return
+        }
+        if let pl = yzPayload303(code, keys) {
+            sendYzFrame(type: "3A", payloadHex: pl, plain: false, cb: cb, wait: ["3A"])
+            return
+        }
+        if code == "303461" {
+            // 原厂 BleYZ01：查询 type 10 / 0x00，设置 type 11 / 6 个参数，都是明文 FF00
+            if numOf(keys["operator"]) == 1 {
+                let p3 = String(format: "%02X%02X%02X%02X%02X%02X",
+                                numOf(keys["btpke"]), numOf(keys["btpkerate"]),
+                                numOf(keys["rssi_unlock"]), numOf(keys["rssi_lock"]),
+                                numOf(keys["key_303130"]), numOf(keys["key_powdey"]))
+                sendYzFrame(type: "11", payloadHex: p3, plain: true, cb: cb, wait: ["11", "10"])
+            } else {
+                sendYzFrame(type: "10", payloadHex: "00", plain: true, cb: cb, wait: ["11", "10"])
+            }
+            return
+        }
+        if code == "303463" {
+            // 原厂 BleYZ01: getCmd("34","FFFF")，默认明文
+            sendYzFrame(type: "34", payloadHex: "FFFF", plain: true, cb: cb, wait: ["34"])
+            return
+        }
+        if code == "303457" {
+            sendYzFrame(type: "3F", payloadHex: "010000", plain: false, cb: cb, wait: ["3F"])
+            return
+        }
+        if code == "303112" || code == "303113" {
+            sendYzFrame(type: "39", payloadHex: "00010000", plain: false, cb: cb, wait: ["39"]); return
+        }
+        if code == "303117" || code == "303118" {
+            sendYzFrame(type: "39", payloadHex: "01000000", plain: false, cb: cb, wait: ["39"]); return
+        }
+        if code == "303119" {
+            sendYzFrame(type: "39", payloadHex: "80000000", plain: false, cb: cb, wait: ["39"]); return
+        }
+        if code == "303167" || code == "303168" {
+            /* 1.0.1839：NFC 写卡 / 删卡。照安卓 BleBridge.yzSendFrame("3C"...)：
+               写卡 93 01 + idx、删卡 93 02 + idx，加密帧；车机自己进写卡模式，手机不碰 NFC。 */
+            let idx = String(format: "%02X", numOf(keys["idx"]))
+            sendYzFrame(type: "3C", payloadHex: (code == "303167" ? "9301" : "9302") + idx, plain: false, cb: cb, wait: ["3C"])
+            return
+        }
+        fail(cb, "这条不走蓝牙：" + code)
+    }
+
+    /// 303xxx → 3A 载荷，逐条照安卓 yzPayload（原厂 BleYZ01.getCmd）抄
+    private func yzPayload303(_ code: String, _ k: [String: Any]) -> String? {
+        let lockMode = String(numOf(k["mode"]))
+        switch code {
+        case "303130": return "08000000"
+        case "303131": return "00080000"
+        case "303124": return "00002000"
+        case "303125": return "00020000"
+        case "303126": return "00030000"
+        case "303127": return "00070000"
+        case "303120": return "020000" + startCfg(k)
+        case "303121": return "030000" + startCfg(k)
+        case "303122": return "070000" + startCfg(k)
+        case "303101": return "00000100"
+        case "303103": return "00004000"
+        case "303110": return lockMode == "1" ? "00800000" : "00010000"
+        case "303111": return "00050000"
+        case "303115": return lockMode == "1" ? "80000000" : "01000000"
+        case "303116": return "05000000"
+        case "303119": return "80000000"
+        case "303132": return "00040000"
+        case "303133": return "04000000"
+        default: return nil
+        }
+    }
+
+    /// 303120/121/122 远程启动：保管时间 + 点火时间（defs.xml 默认 1E / 08）
+    private func startCfg(_ k: [String: Any]) -> String {
+        var hold = String(format: "%02X", numOf(k["303413"]))
+        if hold == "00" { hold = "1E" }
+        let ign = String(format: "%02X", numOf(k["303410"]) == 0 ? 0x08 : numOf(k["303410"]))
+        return hold + ign
+    }
+
+    private func numOf(_ v: Any?) -> Int {
+        if let n = v as? Int { return n & 0xFF }
+        if let n = v as? NSNumber { return n.intValue & 0xFF }
+        if let s = v as? String { return (Int(s.trimmingCharacters(in: .whitespaces)) ?? 0) & 0xFF }
+        if let b = v as? Bool { return b ? 1 : 0 }
+        return 0
+    }
+
+    /// 组一帧 303：明文 FF00，握手后密文 FF12；序号和 PKE 帧共用一个计数器
+    private func yzFrameHex303(type: String, payloadHex: String, plain: Bool) -> String? {
+        pkeSeq = pkeSeq &+ 1
+        let seqHex = String(format: "%02X", pkeSeq)
+        let t30 = pad30Hex(payloadHex)
+        let head = plain ? "FF00" : (yzHsDone ? "FF12" : "FF11")
+        let plainFrame = head + type.uppercased() + seqHex + t30
+        let sumHex = String(format: "%02X", yzSum(plainFrame))
+        if plain { return plainFrame + sumHex }
+        guard let enc = aesECB(true, keyHex: yzRandKeyHex, dataHex: seqHex + t30), enc.count == 32 else { return nil }
+        return head + type.uppercased() + enc + sumHex
+    }
+
+    private func sendYzFrame(type: String, payloadHex: String, plain: Bool, cb: String, wait: [String]) {
+        guard let p0 = conn, p0.state == .connected else { fail(cb, "蓝牙还没连上车机"); return }
+        guard let ch = writableChar(p0) else { fail(cb, "没找到车机的写入通道，断开重连一次"); return }
+        guard let f = yzFrameHex303(type: type, payloadHex: payloadHex, plain: plain) else {
+            fail(cb, "组帧失败（加密没成）"); return
+        }
+        let token = UUID().uuidString
+        yzPending.append(YzPending(token: token, cb: cb, types: wait.map { $0.uppercased() }, at: Date()))
+        enqueuePke(hexBytes(f), ch)
+        bleLog("TX303 " + f)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
+            guard let s0 = self else { return }
+            if let i = s0.yzPending.firstIndex(where: { $0.token == token }) {
+                s0.yzPending.remove(at: i)
+                s0.fail(cb, "车机没回应这条指令（4 秒）")
+            }
+        }
+    }
+
+    /// 车机回包 → 认领正在等的那条 303
+    private func yzDispatch303(_ h: String) {
+        guard !yzPending.isEmpty, h.count >= 10 else { return }
+        let up = h.uppercased()
+        guard up.hasPrefix("FF00") || up.hasPrefix("FF12") || up.hasPrefix("FF11") else { return }
+        let ty = String(up.dropFirst(4).prefix(2))
+        guard let i = yzPending.firstIndex(where: { $0.types.contains(ty) }) else { return }
+        let e = yzPending.remove(at: i)
+        var body = String(up.dropFirst(6).dropLast(2))
+        if up.hasPrefix("FF12"), body.count >= 32 {
+            let seqHex = String(body.prefix(2))
+            if let pl = aesECB(false, keyHex: yzRandKeyHex, dataHex: String(body.dropFirst(2))), !pl.isEmpty {
+                body = seqHex + pl
+            }
+        }
+        bleLog("RX303 " + ty + " " + body)
+        ok(e.cb, ["type": ty, "raw": up, "body": body, "via": "ble"])
     }
 
     // MARK: - 车机 33 握手（AES-ECB，照原厂 BleYZ01 / 安卓 BleBridge 逐字节一致）
