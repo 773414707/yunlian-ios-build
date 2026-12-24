@@ -64,8 +64,8 @@ targets:
         PRODUCT_NAME: KongcheWidget
         INFOPLIST_FILE: KongcheWidget/Info.plist
         CODE_SIGN_ENTITLEMENTS: KongcheWidget/KongcheWidget.entitlements
-        MARKETING_VERSION: "1.0.1845"
-        CURRENT_PROJECT_VERSION: "1845"
+        MARKETING_VERSION: "1.0.1965"
+        CURRENT_PROJECT_VERSION: "1965"
         DEVELOPMENT_TEAM: UMACBN562C
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: "Apple Distribution: han wei"
