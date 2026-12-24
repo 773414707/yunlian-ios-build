@@ -126,6 +126,23 @@
   window.__wxMiniCard = function (title, desc, path, url) {
     return ble('wxminicard', { title: title || '', desc: desc || '', path: path || '', url: url || '' });
   };
+  /* 1.0.1965：问一句原生到底有没有微信能力。
+     老包（1964 及以前）没有 wxready，会走 catch → 标成「发不了卡片」，
+     分享面板自动显示成文字模式，不会出现点了没反应的按钮。 */
+  window.__wxReady = null;
+  window.__wxProbe = function () {
+    return ble('wxready', {}).then(function (v) {
+      var o = (typeof v === 'string') ? (function () { try { return JSON.parse(v); } catch (e) { return {}; } })() : (v || {});
+      window.__wxReady = o;
+      window.__noMiniCard = (o && o.registered) ? 0 : 1;
+      return o;
+    }).catch(function (e) {
+      window.__noMiniCard = 1;   // 原生没这个 action：按发不了卡片处理
+      window.__wxReady = { registered: false, err: (e && (e.message || e.errMsg)) || '' };
+      return window.__wxReady;
+    });
+  };
+  setTimeout(function () { try { window.__wxProbe(); } catch (e) {} }, 900);
   /** 蓝牙状态 / 授权 / 定位状态 / 定位授权（原厂蓝牙扫描页那几行） */
   window.__bleStatus = function () { return ble('status', {}); };
 
