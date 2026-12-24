@@ -77,11 +77,8 @@ final class KCWeChat: NSObject, WXApiDelegate {
         req.message = msg
         req.scene = 0   // WXSceneSession：发给微信好友（聊天界面）
 
-        WXApi.send(req) { ok in
-            DispatchQueue.main.async {
-                completion(ok, ok ? "" : "微信没接住，请确认手机已安装微信并登录")
-            }
-        }
+        let sent = WXApi.send(req)
+        completion(sent, sent ? "" : "微信没接住，请确认手机已安装微信并登录")
     }
 
     // MARK: - 分享链接（发到微信是链接卡片，不是纯文字）
@@ -109,9 +106,8 @@ final class KCWeChat: NSObject, WXApiDelegate {
             req.text = title.isEmpty ? desc : title + "\n" + desc
         }
         req.scene = 0
-        WXApi.send(req) { ok in
-            DispatchQueue.main.async { completion(ok, ok ? "" : "微信没接住") }
-        }
+        let sent = WXApi.send(req)
+        completion(sent, sent ? "" : "微信没接住")
     }
 
     // MARK: - 回调（微信处理完回到 App）
