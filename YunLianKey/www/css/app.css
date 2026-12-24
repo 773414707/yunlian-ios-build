@@ -2800,3 +2800,172 @@ body.kc-glassdark #hGrid .hm-card .hm-pw { background: rgba(255,255,255,.12); co
 .dkx-row .pke-in::-webkit-outer-spin-button,.dkx-row .pke-in::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 /* 1.0.1894：安卓「蓝牙设置」里的数值是纯文本，不是灰色胶囊 */
 #pkSigRow .dkx-v,#pkSens .dkx-v{background:none!important;padding:0!important;min-width:0!important;color:var(--txt,#2b3445)!important;font-size:16px;font-weight:400}
+
+
+/* ===== 1.0.1958 照安卓 1.0.1941 同步：空调页车内气流 ===== */
+html.ac-tf .ac-page .nav-c,html.ac-tf .ac-page .ac-minibar,html.ac-tf .ac-page .ac-panel{opacity:0!important;pointer-events:none!important}
+html.ac-tf .ac-page .ac-ps{opacity:0!important}
+html.ac-tf .ac-flow{opacity:0!important}
+@keyframes acPanelUp{0%{transform:translate3d(0,105%,0);opacity:.5}100%{transform:translate3d(0,0,0);opacity:1}}
+.ac-flow{opacity:0!important}
+.ac-page .ac-panel{z-index:10}
+.ac-page .nav-c{z-index:11}
+.ac-page .ac-minibar{z-index:10}
+.ac-page .ac-ps{z-index:10}
+.ac-flow{position:fixed;pointer-events:none;z-index:3;overflow:hidden;opacity:0;transition:opacity .6s ease;--fc:150,200,255}
+.ac-flow[data-on="1"]{opacity:1}
+.ac-flow[data-c="cold"]{--fc:40,138,255}
+.ac-flow[data-c="hot"]{--fc:255,66,46}
+.ac-flow[data-c="warm"]{--fc:150,200,255}
+.ac-flow i{position:absolute;display:block;transform:rotate(var(--r,0deg))}.ac-flow i>b{display:block;width:100%;height:100%;border-radius:50%;opacity:0;transform-origin:50% 100%;background:radial-gradient(ellipse 44% 50% at 50% 50%,rgba(var(--fc),.56) 0%,rgba(var(--fc),.21) 46%,rgba(var(--fc),0) 100%);will-change:transform,opacity;animation:acFlowUp 2.2s linear infinite}
+.ac-flow i:nth-child(1){left:1%;top:32%;width:17%;height:58%;animation-delay:0s}
+.ac-flow i:nth-child(2){left:19%;top:27%;width:14%;height:64%;animation-delay:.45s}
+.ac-flow i:nth-child(3){left:39%;top:33%;width:15%;height:60%;animation-delay:.9s}
+.ac-flow i:nth-child(4){left:62%;top:27%;width:14%;height:64%;animation-delay:1.35s}
+.ac-flow i:nth-child(5){left:81%;top:32%;width:17%;height:58%;animation-delay:1.8s}
+.ac-flow i:nth-child(6){left:38%;top:58%;width:24%;height:40%;animation-delay:2.25s}
+
+.ac-flow i:nth-child(1){left:1%;top:52%;width:12%;height:60%;--r:16deg}.ac-flow i:nth-child(1)>b{animation-delay:0s}
+.ac-flow i:nth-child(2){left:11%;top:46%;width:11%;height:66%;--r:12deg}.ac-flow i:nth-child(2)>b{animation-delay:.24s}
+.ac-flow i:nth-child(3){left:22%;top:50%;width:11%;height:62%;--r:8deg}.ac-flow i:nth-child(3)>b{animation-delay:.48s}
+.ac-flow i:nth-child(4){left:33%;top:44%;width:12%;height:68%;--r:3deg}.ac-flow i:nth-child(4)>b{animation-delay:.72s}
+.ac-flow i:nth-child(5){left:44%;top:48%;width:11%;height:64%;--r:0deg}.ac-flow i:nth-child(5)>b{animation-delay:.96s}
+.ac-flow i:nth-child(6){left:55%;top:44%;width:12%;height:68%;--r:-3deg}.ac-flow i:nth-child(6)>b{animation-delay:1.2s}
+.ac-flow i:nth-child(7){left:66%;top:50%;width:11%;height:62%;--r:-8deg}.ac-flow i:nth-child(7)>b{animation-delay:1.44s}
+.ac-flow i:nth-child(8){left:77%;top:46%;width:11%;height:66%;--r:-12deg}.ac-flow i:nth-child(8)>b{animation-delay:1.68s}
+.ac-flow i:nth-child(9){left:87%;top:52%;width:12%;height:60%;--r:-16deg}.ac-flow i:nth-child(9)>b{animation-delay:1.92s}
+.ac-flow i:nth-child(10){left:37%;top:66%;width:26%;height:44%;--r:0deg}.ac-flow i:nth-child(10)>b{animation-delay:2.16s}
+.ac-flow:before{content:"";position:absolute;left:0;top:0;width:100%;height:100%;background:radial-gradient(ellipse 62% 46% at 50% 62%,rgba(var(--fc),.155) 0%,rgba(var(--fc),.055) 46%,rgba(var(--fc),0) 78%);opacity:.6;animation:acBreath 6s ease-in-out infinite}
+@keyframes acBreath{0%,100%{opacity:.5}50%{opacity:1}}
+@keyframes acFlowUp{0%{transform:translate3d(0,34%,0) scale(.72,.40);opacity:0} 12%{opacity:.95} 34%{transform:translate3d(4%,-2%,0) scale(.95,.95);opacity:.85} 68%{transform:translate3d(6%,-34%,0) scale(1.0,1.35);opacity:.45} 100%{transform:translate3d(-3%,-62%,0) scale(1.06,1.62);opacity:0}}
+
+/* ===== 1.0.1960 照安卓 1.0.1949 同步：空调页整页改版 + 折叠小条 + 前挡除雾 ===== */
+/* ===== 空调页改版：车模铺满全屏 + 悬浮半透明面板（仅本页，不动其它页面） ===== */
+.ac-page { position: fixed; left:0; top:0; right:0; bottom:0; display:flex; flex-direction:column;
+  overflow:hidden; background:#e9f0fb; padding:0; min-height:0; }
+.ac-page .nav-c { position:relative; z-index:3; background:transparent; border-bottom:0;
+  background-image:linear-gradient(180deg, rgba(255,255,255,.88), rgba(255,255,255,0)); }
+.ac-page .ac-stage { position:absolute; left:0; top:0; right:0; bottom:0; height:auto; max-height:none;
+  margin:0; z-index:0; }
+.ac-page .ac-stage img { width:100%; height:100%; object-fit:cover; object-position:50% 42%;
+  transform:scale(1.04); opacity:1; filter:none; -webkit-mask-image:none; mask-image:none; }
+.ac-page .ac-stage::after { background: linear-gradient(180deg, rgba(233,240,251,.34) 0%, rgba(233,240,251,0) 24%,
+  rgba(233,240,251,0) 50%, rgba(233,240,251,.50) 76%, rgba(233,240,251,.88) 100%); }
+.ac-page .ac-panel { position:absolute; left:10px; right:10px; bottom:calc(8px + env(safe-area-inset-bottom));
+  z-index:4; margin:0; border-radius:20px; padding:15px 15px 13px;
+  background:rgba(255,255,255,.84); border:1px solid rgba(255,255,255,.62);
+  box-shadow:0 10px 30px rgba(20,30,50,.16), inset 0 1px 0 rgba(255,255,255,.7);
+  max-height:72%; overflow-y:auto; -webkit-overflow-scrolling:touch; }
+body[data-t="night"] .ac-page { background:#0f1520; }
+body[data-t="night"] .ac-page .nav-c { background-image:linear-gradient(180deg, rgba(15,21,32,.88), rgba(15,21,32,0)); }
+body[data-t="night"] .ac-page .ac-stage img { opacity:.88; }
+body[data-t="night"] .ac-page .ac-stage::after { background: linear-gradient(180deg, rgba(16,22,32,.40) 0%, rgba(16,22,32,0) 24%,
+  rgba(16,22,32,0) 50%, rgba(16,22,32,.60) 76%, rgba(16,22,32,.92) 100%); }
+body[data-t="night"] .ac-page .ac-panel { background:rgba(24,30,42,.84); border-color:rgba(255,255,255,.10);
+  box-shadow:0 10px 30px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.06); }
+@keyframes acPanelUp{0%{transform:translate3d(0,105%,0);opacity:.5}100%{transform:translate3d(0,0,0);opacity:1}}
+.ac-page .ac-panel{background:rgba(255,255,255,.84);transition:transform .78s cubic-bezier(.32,.06,.2,1),opacity .42s cubic-bezier(.12,.72,.3,1)}
+.ac-page.ac-mini .ac-panel{transform:translate3d(0,calc(100% + 60px),0);opacity:0;pointer-events:none;transition:transform .78s cubic-bezier(.32,.06,.2,1),opacity .66s cubic-bezier(.4,.2,.3,1)}
+.ac-page .ac-ph{position:relative}
+.ac-page .ac-fold{position:absolute;left:50%;top:50%;margin:-16px 0 0 -16px;width:32px;height:32px;border-radius:50%;
+  padding:0;border:1px solid rgba(60,80,110,.12);background:rgba(236,241,248,.92);color:#5a6b85;
+  display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(20,30,50,.08);
+  -webkit-tap-highlight-color:transparent;z-index:2}
+.ac-page .ac-fold:active{background:rgba(220,228,240,.96)}
+html.ac-tf .ac-page .nav-c,html.ac-tf .ac-page .ac-minibar,html.ac-tf .ac-page .ac-panel{opacity:0!important;pointer-events:none!important}
+html.ac-tf .ac-page .ac-ps{opacity:0!important}
+html.ac-tf .ac-flow{opacity:0!important}
+.ac-page .ac-panel{z-index:10}
+.ac-page .nav-c{z-index:11}
+.ac-page .ac-minibar{z-index:10}
+.ac-page .ac-ps{z-index:10}
+.ac-flow{position:fixed;pointer-events:none;z-index:3;overflow:hidden;opacity:0;transition:opacity .6s ease;--fc:150,200,255}
+.ac-flow[data-on="1"]{opacity:1}.ac-flow[data-on="0"]{opacity:0}
+.ac-flow[data-c="cold"]{--fc:40,138,255}
+.ac-flow[data-c="hot"]{--fc:255,66,46}
+.ac-flow[data-c="warm"]{--fc:150,200,255}
+.ac-flow i{position:absolute;display:block;transform:rotate(var(--r,0deg))}.ac-flow i>b{display:block;width:100%;height:100%;border-radius:50%;opacity:0;transform-origin:50% 100%;background:radial-gradient(ellipse 44% 50% at 50% 50%,rgba(var(--fc),.56) 0%,rgba(var(--fc),.21) 46%,rgba(var(--fc),0) 100%);will-change:transform,opacity;animation:acFlowUp 2.2s linear infinite}
+.ac-flow i:nth-child(1){left:1%;top:32%;width:17%;height:58%;animation-delay:0s}
+.ac-flow i:nth-child(2){left:19%;top:27%;width:14%;height:64%;animation-delay:.45s}
+.ac-flow i:nth-child(3){left:39%;top:33%;width:15%;height:60%;animation-delay:.9s}
+.ac-flow i:nth-child(4){left:62%;top:27%;width:14%;height:64%;animation-delay:1.35s}
+.ac-flow i:nth-child(5){left:81%;top:32%;width:17%;height:58%;animation-delay:1.8s}
+.ac-flow i:nth-child(6){left:38%;top:58%;width:24%;height:40%;animation-delay:2.25s}
+
+.ac-flow i:nth-child(1){left:1%;top:52%;width:12%;height:60%;--r:16deg}.ac-flow i:nth-child(1)>b{animation-delay:0s}
+.ac-flow i:nth-child(2){left:11%;top:46%;width:11%;height:66%;--r:12deg}.ac-flow i:nth-child(2)>b{animation-delay:.24s}
+.ac-flow i:nth-child(3){left:22%;top:50%;width:11%;height:62%;--r:8deg}.ac-flow i:nth-child(3)>b{animation-delay:.48s}
+.ac-flow i:nth-child(4){left:33%;top:44%;width:12%;height:68%;--r:3deg}.ac-flow i:nth-child(4)>b{animation-delay:.72s}
+.ac-flow i:nth-child(5){left:44%;top:48%;width:11%;height:64%;--r:0deg}.ac-flow i:nth-child(5)>b{animation-delay:.96s}
+.ac-flow i:nth-child(6){left:55%;top:44%;width:12%;height:68%;--r:-3deg}.ac-flow i:nth-child(6)>b{animation-delay:1.2s}
+.ac-flow i:nth-child(7){left:66%;top:50%;width:11%;height:62%;--r:-8deg}.ac-flow i:nth-child(7)>b{animation-delay:1.44s}
+.ac-flow i:nth-child(8){left:77%;top:46%;width:11%;height:66%;--r:-12deg}.ac-flow i:nth-child(8)>b{animation-delay:1.68s}
+.ac-flow i:nth-child(9){left:87%;top:52%;width:12%;height:60%;--r:-16deg}.ac-flow i:nth-child(9)>b{animation-delay:1.92s}
+.ac-flow i:nth-child(10){left:37%;top:66%;width:26%;height:44%;--r:0deg}.ac-flow i:nth-child(10)>b{animation-delay:2.16s}
+.ac-flow:before{content:"";position:absolute;left:0;top:0;width:100%;height:100%;background:radial-gradient(ellipse 62% 46% at 50% 62%,rgba(var(--fc),.155) 0%,rgba(var(--fc),.055) 46%,rgba(var(--fc),0) 78%);opacity:.6;animation:acBreath 6s ease-in-out infinite}
+@keyframes acBreath{0%,100%{opacity:.5}50%{opacity:1}}
+@keyframes acFlowUp{0%{transform:translate3d(0,34%,0) scale(.72,.40);opacity:0} 12%{opacity:.95} 34%{transform:translate3d(4%,-2%,0) scale(.95,.95);opacity:.85} 68%{transform:translate3d(6%,-34%,0) scale(1.0,1.35);opacity:.45} 100%{transform:translate3d(-3%,-62%,0) scale(1.06,1.62);opacity:0}}
+.ac-page .ac-ps{position:absolute;left:50%;top:calc(12.4% + env(safe-area-inset-top,0px));transform:translateX(-50%);margin:0;z-index:2;padding:6px 15px;border-radius:999px;background:rgba(255,255,255,.84);color:#2f3a4d;font-size:13.5px;line-height:1.25;letter-spacing:.2px;white-space:nowrap;box-shadow:0 3px 14px rgba(30,45,70,.13),0 0 0 1px rgba(255,255,255,.55) inset;-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+.ac-page .ac-minibar{display:flex;position:absolute;left:10px;right:10px;bottom:calc(8px + env(safe-area-inset-bottom));
+  z-index:6;align-items:center;gap:10px;padding:9px 12px 9px 9px;border-radius:20px;
+  background:rgba(255,255,255,.9);border:1px solid rgba(255,255,255,.7);
+  box-shadow:0 8px 26px rgba(20,30,50,.18);color:var(--txt);min-height:58px;
+  opacity:0;transform:translate3d(0,26px,0);pointer-events:none;
+  transition:opacity .42s cubic-bezier(.12,.72,.3,1),transform .62s cubic-bezier(.32,.06,.2,1);
+  -webkit-tap-highlight-color:transparent}
+.ac-page.ac-mini .ac-minibar{opacity:1;transform:none;pointer-events:auto;transition:opacity .3s cubic-bezier(.12,.72,.3,1) .14s,transform .56s cubic-bezier(.32,.06,.2,1) .04s}
+.ac-page .ac-minibar .ac-pw{height:40px;min-width:40px;flex:0 0 auto;border-radius:999px;padding:0 14px 0 10px;
+  border:1px solid rgba(60,80,110,.14);background:rgba(240,244,250,.96);color:#3b4a63;
+  display:flex;align-items:center;gap:7px;-webkit-tap-highlight-color:transparent}
+.ac-page .ac-minibar .ac-pw img{width:20px;height:20px;display:block;opacity:.72}
+.ac-page .ac-minibar .ac-pw u{text-decoration:none;font-size:14px;font-weight:600;color:#3b4a63;white-space:nowrap}
+.ac-page .ac-minibar .ac-pw.on{width:40px;flex:0 0 40px;padding:0;justify-content:center;
+  background:var(--pri);border-color:var(--pri);box-shadow:0 4px 12px rgba(40,110,220,.32)}
+.ac-page .ac-minibar .ac-pw.on img{opacity:1;filter:brightness(0) invert(1)}
+.ac-page .ac-minibar .ac-pw:active{transform:scale(.95)}
+.ac-page .ac-minibar .ac-mt{font-size:21px;font-weight:700;line-height:1}
+.ac-page .ac-minibar .ac-mf{font-size:13px;color:var(--sub);flex:1}
+.ac-page .ac-minibar .ac-offt{font-size:14px;color:var(--sub);flex:1}
+.ac-page .ac-minibar [hidden]{display:none!important}
+.ac-page .ac-minibar .ac-up{width:34px;height:34px;flex:0 0 34px;border-radius:50%;padding:0;border:0;
+  background:rgba(236,241,248,.9);color:#5a6b85;display:flex;align-items:center;justify-content:center;
+  -webkit-tap-highlight-color:transparent}
+.ac-page .ac-minibar .ac-up:active{background:rgba(220,228,240,.96)}
+body[data-t="night"] .ac-page .ac-panel{background:rgba(24,30,42,.84)}
+body[data-t="night"] .ac-page .ac-fold{background:rgba(44,54,72,.9);border-color:rgba(255,255,255,.12);color:#cfd8e6}
+body[data-t="night"] .ac-page .ac-minibar{background:rgba(24,30,42,.9);border-color:rgba(255,255,255,.12);color:#e6ecf5}
+body[data-t="night"] .ac-page .ac-minibar .ac-pw{background:rgba(44,54,72,.9);border-color:rgba(255,255,255,.14)}
+body[data-t="night"] .ac-page .ac-minibar .ac-pw u{color:#cfd8e6}
+body[data-t="night"] .ac-page .ac-minibar .ac-up{background:rgba(44,54,72,.9);color:#cfd8e6}
+.ac-page .ac-panel .ac-row { padding:12px 4px 8px; }
+.ac-page .ac-panel .ac-row.sm { padding:2px 4px 10px; }
+.ac-page .ac-panel .ac-acts { margin-top:10px; }
+.ac-page .ac-panel .aca { padding:6px 0 10px; }
+.ac-page .ac-panel .ac-num { font-size:42px; }
+.ac-page .ac-panel .ac-note { margin-top:6px; }
+
+/* ===== 1.0.1948 前挡除雾（中性灰，不抢视觉） ===== */
+.ac-page .ac-defog{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:11px;padding:9px 12px;border-radius:12px;
+  background:rgba(48,62,86,.035);border:1px solid rgba(48,62,86,.10);color:#5a6779;
+  -webkit-tap-highlight-color:transparent;transition:background .2s}
+.ac-page .ac-defog:active{background:rgba(48,62,86,.075)}
+.ac-page .ac-defog-ic{width:22px;height:22px;display:flex;align-items:center;justify-content:center;opacity:.8}
+.ac-page .ac-defog-t{flex:0 0 auto;font-size:13.5px;color:#3f4c62;font-weight:500;letter-spacing:.2px;transition:color .25s}
+.ac-page .ac-defog.on{background:rgba(46,116,229,.10);border-color:rgba(46,116,229,.24)}
+.ac-page .ac-defog.on .ac-defog-t{color:#2E74E5}
+.ac-page .ac-defog.on .ac-defog-ic{opacity:1;color:#2E74E5}
+body[data-t="night"] .ac-page .ac-defog{background:rgba(255,255,255,.05);border-color:rgba(255,255,255,.09)}
+body[data-t="night"] .ac-page .ac-defog-t{color:#ccd5e2}
+body[data-t="night"] .ac-page .ac-defog.on{background:rgba(70,140,255,.16);border-color:rgba(96,162,255,.30)}
+body[data-t="night"] .ac-page .ac-defog.on .ac-defog-t{color:#7fb0ff}
+body[data-t="night"] .ac-page .ac-defog.on .ac-defog-ic{color:#7fb0ff}
+
+/* ===== 1.0.1962 空调页布局兜底（压掉旧 flex 布局残留，确保与安卓一致） ===== */
+.ac-page.ac-page{position:fixed!important;left:0!important;top:0!important;right:0!important;bottom:0!important;
+  display:flex!important;flex-direction:column!important;overflow:hidden!important;padding:0!important;min-height:0!important;background:#e9f0fb}
+.ac-page.ac-page .ac-stage{position:absolute!important;left:0!important;top:0!important;right:0!important;bottom:0!important;
+  flex:none!important;height:auto!important;min-height:0!important;max-height:none!important;margin:0!important;z-index:0}
+.ac-page.ac-page .ac-stage>img{width:100%!important;height:100%!important;object-fit:cover!important;display:block}
+.ac-page.ac-page .ac-panel{position:absolute!important;left:10px!important;right:10px!important;bottom:8px!important;
+  margin:0!important;flex:none!important;z-index:4}
+.ac-page.ac-page .ac-defog{display:flex!important;opacity:1!important;pointer-events:auto!important}

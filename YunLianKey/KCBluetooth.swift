@@ -258,8 +258,30 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             ok(cb, [:])
 
         case "share":
-            share(arg["text"] as? String ?? "", subject: arg["subject"] as? String ?? "")
-            ok(cb, [:])
+            share(arg["text"] as? String ?? "", subject: arg["subject"] as? String ?? "",
+                  url: arg["url"] as? String ?? "",
+                  scene: Int(arg["wxscene"] as? String ?? "0") ?? 0,
+                  cb: cb)
+            return
+
+        // 1.0.1965：真·微信小程序卡片。以前这里是 default 分支回的「未知操作 wxminicard」，
+        // 所以苹果端只能退化成发纯文字。现在走微信 SDK 的 WXMiniProgramObject，和安卓一致。
+        case "wxminicard":
+            KCWeChat.shared.shareMiniProgram(title: arg["title"] as? String ?? "",
+                                             desc: arg["desc"] as? String ?? "",
+                                             path: arg["path"] as? String ?? "",
+                                             webpageUrl: arg["url"] as? String ?? "") { [weak self] sent, why in
+                guard let s = self else { return }
+                if sent { s.ok(cb, ["sent": true]) } else { s.fail(cb, why) }
+            }
+            return
+
+        // 诊断用：网页/自检里问一句「微信这套接好没有」
+        case "wxready":
+            ok(cb, ["registered": KCWeChat.shared.registered,
+                    "installed": KCWeChat.shared.installed(),
+                    "appid": KCWeChat.appId,
+                    "mini": KCWeChat.miniUserName])
 
         // 语音播报：iOS 用系统 AVSpeechSynthesizer，网页那边问 voiceinfo / 试听 / 说一句都走这里
         case "voiceinfo":
@@ -386,13 +408,56 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
         waitTicks = 0
     }
 
-    private func share(_ text: String, subject: String) {
-        guard !text.isEmpty, let vc = KCBluetooth.topVC() else { return }
-        let items: [Any] = subject.isEmpty ? [text] : [text, subject]
+    private func share(_ text: String, subject: String, url: String = "", scene: Int = 0, cb: String = "") {
+        guard !text.isEmpty || !url.isEmpty else {
+            if !cb.isEmpty { fail(cb, "没有要分享的内容") }
+            return
+        }
+        guard let vc = KCBluetooth.topVC() else {
+            if !cb.isEmpty { fail(cb, "界面还没准备好") }
+            return
+        }
+
+        /* 1.0.1965：带链接的一律先走微信 SDK（发出去是链接/小程序卡片，不是纯文字气泡）。
+           微信没装、或者 SDK 没接住，再退回系统分享，保证任何情况下都发得出去。 */
+        let hasUrl = url.hasPrefix("http://") || url.hasPrefix("https://")
+        if hasUrl && KCWeChat.shared.installed() {
+            KCWeChat.shared.shareLink(title: subject.isEmpty ? "智谷车联" : subject,
+                                      desc: text, url: url) { [weak self] sent, why in
+                guard let s = self else { return }
+                if sent {
+                    if !cb.isEmpty { s.ok(cb, ["wx": 1]) }
+                    return
+                }
+                if !cb.isEmpty { s.ok(cb, ["wx": 0, "why": why]) }
+                s.systemShare(text: text, subject: subject, url: hasUrl ? url : "") { }
+            }
+            return
+        }
+
+        systemShare(text: text, subject: subject, url: hasUrl ? url : "") { [weak self] done in
+            guard let s = self, !cb.isEmpty else { return }
+            if done { s.ok(cb, ["wx": 0]) }
+        }
+    }
+
+    /// 系统分享面板：URL 作为链接项传进去，微信收到的是可点的链接而不是纯文本
+    private func systemShare(text: String, subject: String, url: String,
+                             completion: @escaping (Bool) -> Void) {
+        guard let vc = KCBluetooth.topVC() else { completion(false); return }
+        var items: [Any] = []
+        if !text.isEmpty { items.append(text) }
+        if !subject.isEmpty { items.append(subject) }
+        // 有链接就把 NSURL 放进去：微信对 NSURL 才会渲染成链接卡片
+        if !url.isEmpty, let u = URL(string: url) { items.append(u) }
+        guard !items.isEmpty else { completion(false); return }
         let a = UIActivityViewController(activityItems: items, applicationActivities: nil)
         if let pop = a.popoverPresentationController {
             pop.sourceView = vc.view
             pop.sourceRect = CGRect(x: vc.view.bounds.midX, y: vc.view.bounds.maxY - 40, width: 1, height: 1)
+        }
+        a.completionWithItemsHandler = { _, done, _, _ in
+            DispatchQueue.main.async { completion(done) }
         }
         vc.present(a, animated: true)
     }

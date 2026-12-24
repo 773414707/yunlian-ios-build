@@ -1,0 +1,55 @@
+workflows:
+  ios-unsigned:
+    name: 智谷车联 iOS（免证书编译，出 .app 后本地重签）
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+      vars:
+        SCHEME: YunLianKey
+        BUNDLE_ID: com.kongche.app
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: main
+          include: true
+    scripts:
+      - name: 装 XcodeGen
+        script: |
+          brew install xcodegen || brew upgrade xcodegen || true
+          xcodegen --version
+      - name: 生成 Xcode 工程
+        script: |
+          cd "$CM_BUILD_DIR"
+          xcodegen generate --spec project.yml
+          ls -d *.xcodeproj
+      - name: 编译（不签名）
+        script: |
+          set -o pipefail
+          cd "$CM_BUILD_DIR"
+          xcodebuild build \
+            -project YunLianKey.xcodeproj \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/dd \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            ENABLE_BITCODE=NO \
+            ONLY_ACTIVE_ARCH=NO \
+            | tee build/xcodebuild.log | xcpretty || (tail -n 120 build/xcodebuild.log; exit 1)
+      - name: 收出 .app 与 dSYM
+        script: |
+          cd "$CM_BUILD_DIR"
+          APP=$(find build/dd/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
+          echo "APP=$APP"
+          mkdir -p out/Payload
+          cp -R "$APP" out/Payload/
+          cd out && zip -qry "YunLianKey-unsigned.app.zip" Payload
+          ls -lh YunLianKey-unsigned.app.zip
+    artifacts:
+      - out/YunLianKey-unsigned.app.zip
+      - build/xcodebuild.log

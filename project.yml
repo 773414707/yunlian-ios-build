@@ -29,13 +29,18 @@ targets:
     dependencies:
       - target: KongcheWidget
         embed: true
+      # 1.0.1965：微信开放平台 SDK（静态 xcframework，只链接不内嵌）
+      - framework: Vendor/WechatOpenSDK.xcframework
+        embed: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.kongche.app
         PRODUCT_NAME: YunLianKey
         INFOPLIST_FILE: YunLianKey/Info.plist
-        MARKETING_VERSION: "1.0.1936"
-        CURRENT_PROJECT_VERSION: "1936"
+        OTHER_LDFLAGS: "$(inherited) -ObjC -lz -lsqlite3 -lc++"
+        LIBRARY_SEARCH_PATHS: "$(inherited)"
+        MARKETING_VERSION: "1.0.1965"
+        CURRENT_PROJECT_VERSION: "1965"
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_ENTITLEMENTS: YunLianKey/YunLianKey.entitlements
         DEVELOPMENT_TEAM: UMACBN562C
@@ -59,8 +64,8 @@ targets:
         PRODUCT_NAME: KongcheWidget
         INFOPLIST_FILE: KongcheWidget/Info.plist
         CODE_SIGN_ENTITLEMENTS: KongcheWidget/KongcheWidget.entitlements
-        MARKETING_VERSION: "1.0.1936"
-        CURRENT_PROJECT_VERSION: "1936"
+        MARKETING_VERSION: "1.0.1845"
+        CURRENT_PROJECT_VERSION: "1845"
         DEVELOPMENT_TEAM: UMACBN562C
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: "Apple Distribution: han wei"

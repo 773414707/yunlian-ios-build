@@ -811,6 +811,9 @@
   }
   setInterval(function () {
     if (busy) return;
+    /* 1.0.1937：配对窗口里绝不重建链路 —— 车机收到 303457 会重启蓝牙、要在这条链路上弹系统配对，
+       原来这个看门狗 5 秒没看到 hs 就 disconnect+reset，正好把配对窗口打断。 */
+    if (window.__kcPairing) { streak = 0; return; }
     if (!jsConn()) { streak = 0; tries = 0; return; }
     Promise.resolve(window.__yzState()).then(function (s) {
       if (busy) return;
@@ -826,4 +829,23 @@
       if (s && s.linked && !busy) { tries = 0; }
     }).catch(function () {});
   }, 8000);
+})();
+
+/* ===== 1.0.1952 用户主动断开总闸 =====
+   用户点「断开连接」后，App 必须真的和本地系统蓝牙一起断，并且断开期间不许任何循环再连回来。
+   之前的问题：点断开只调了 wx 层 disconnect（没到原生 cancelPeripheralConnection），
+   而且自愈/巡检还在不停 __ble("kick")，1 秒后又连上 → 系统层一直占着车机 → 车机不广播 → 再也扫不到。
+   这里把"用户断开"做成硬状态：拦截 kick/connect/startScan，谁调都不连；用户点连接或扫描时解除。 */
+(function(){
+  if(window.__kcNoAutoHook)return;window.__kcNoAutoHook=1;
+  var orig=window.__ble;
+  if(typeof orig!=="function")return;
+  window.__ble=function(a,arg){
+    var k=String(a||"");
+    if(window.__kcNoAuto&&(k==="kick"||k==="connect"||k==="startScan")){
+      try{window.__kcD&&window.__kcD("用户已断开：拦掉自动 "+k)}catch(e){}
+      return Promise.resolve({ok:0,skipped:"user-disc"});
+    }
+    return orig.apply(null,arguments);
+  };
 })();

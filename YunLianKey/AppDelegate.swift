@@ -10,6 +10,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         // 通知授权在网页里点「去打开」时才申请；这里先把委托挂上
         UNUserNotificationCenter.current().delegate = KCNotify.shared
+        /* 1.0.1965：注册微信开放平台移动应用（智谷车联 wx019386dc1a829f9b）。
+           必须在最早期注册，网页点「发到微信」时 SDK 才是就绪状态。 */
+        KCWeChat.shared.register()
         /* 一装一启动就把通知授权问一次：iOS 只给一次机会，不问就等于永远收不到提醒 */
         KCNotify.shared.bootstrap()
         /* 远程推送（APNs）：启动后向系统要一次 deviceToken。拿到后网页会把它登记到平台（102101），
@@ -111,7 +114,17 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     /// 那种情况下 host 不是 cmd，这里什么都不做，绝不会误发控车指令。
     func application(_ app: UIApplication, open url: URL,
                      options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
+        // 微信 SDK 从微信带回来的回调（wx019386dc1a829f9b://...）
+        if KCWeChat.shared.handleOpen(url) { return true }
         handleDeepLink(url, post: true)
+    }
+
+    /// Universal Link 回调：微信分享完成/取消后从这里回到 App
+    func application(_ application: UIApplication,
+                     continue userActivity: NSUserActivity,
+                     restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void) -> Bool {
+        if KCWeChat.shared.handleUniversalLink(userActivity) { return true }
+        return false
     }
 
     /// 长按桌面图标弹出的快捷项（开锁/上锁、启动、寻车、尾门）
