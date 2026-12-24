@@ -312,6 +312,35 @@ final class KCBluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegat
             KCvoice.shared.say(arg["text"] as? String ?? "")
             ok(cb, [:])
 
+        // 语音播报：iOS 用系统 AVSpeechSynthesizer，网页那边问 voiceinfo / 试听 / 说一句都走这里
+        case "voiceinfo":
+            ok(cb, KCvoice.shared.info())
+
+        case "voicelist":
+            ok(cb, ["list": KCvoice.shared.list()])
+
+        case "voicesel":
+            KCvoice.shared.select(arg["id"] as? String ?? "")
+            ok(cb, KCvoice.shared.info())
+
+        case "voiceset":
+            KCvoice.shared.rt = (arg["rt"] as? String ?? "0") == "1"
+            KCvoice.shared.ck = (arg["ck"] as? String ?? "1") == "1"
+            ok(cb, [:])
+
+        case "voicepitch":
+            KCvoice.shared.pitch = Float(Double(arg["p"] as? String ?? "1") ?? 1)
+            KCvoice.shared.rate = Float(Double(arg["r"] as? String ?? "1") ?? 1)
+            ok(cb, [:])
+
+        case "voicetest":
+            KCvoice.shared.sayForced("语音已就绪，开锁成功")
+            ok(cb, KCvoice.shared.info())
+
+        case "say":
+            KCvoice.shared.say(arg["text"] as? String ?? "")
+            ok(cb, [:])
+
         default:
             fail(cb, "未知操作 " + action)
         }
