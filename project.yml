@@ -39,10 +39,11 @@ targets:
         INFOPLIST_FILE: YunLianKey/Info.plist
         OTHER_LDFLAGS: "$(inherited) -ObjC -lz -lsqlite3 -lc++"
         LIBRARY_SEARCH_PATHS: "$(inherited)"
-        MARKETING_VERSION: "1.0.1965"
-        CURRENT_PROJECT_VERSION: "1965"
+        MARKETING_VERSION: "1.0.1982"
+        CURRENT_PROJECT_VERSION: "1983"
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_ENTITLEMENTS: YunLianKey/YunLianKey.entitlements
+        SWIFT_OBJC_BRIDGING_HEADER: YunLianKey/YunLianKey-Bridging-Header.h
         DEVELOPMENT_TEAM: UMACBN562C
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: "Apple Distribution: han wei"
@@ -64,8 +65,8 @@ targets:
         PRODUCT_NAME: KongcheWidget
         INFOPLIST_FILE: KongcheWidget/Info.plist
         CODE_SIGN_ENTITLEMENTS: KongcheWidget/KongcheWidget.entitlements
-        MARKETING_VERSION: "1.0.1965"
-        CURRENT_PROJECT_VERSION: "1965"
+        MARKETING_VERSION: "1.0.1982"
+        CURRENT_PROJECT_VERSION: "1983"
         DEVELOPMENT_TEAM: UMACBN562C
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: "Apple Distribution: han wei"

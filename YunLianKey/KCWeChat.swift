@@ -22,12 +22,39 @@ final class KCWeChat: NSObject, WXApiDelegate {
 
     private(set) var registered = false
 
-    /// 冷启动就注册一次。返回 true 表示微信 SDK 接受了 appid + universalLink
+    /// Universal Link 是否真的注册成功（决定发卡片走 UL 还是走 Scheme 兜底）
+    private(set) var ulReady = false
+
+    /// 冷启动就注册一次。
+    /// 1.0.1983：先用官方 UL 注册；UL 没配好（苹果后台没开 Associated Domains / 域名下没 AASA）
+    /// 时自动退回老接口「只登记 appid」，发送端再强制走 URL Scheme —— 等价于安卓"填了 AppID 就能发。
     @discardableResult
     func register() -> Bool {
-        let ok = WXApi.registerApp(Self.appId, universalLink: Self.universalLink)
-        registered = ok
-        return ok
+        ulReady = WXApi.registerApp(Self.appId, universalLink: Self.universalLink)
+        registered = true
+        if !ulReady {
+            let legacy = KCWXLegacy.registerAppIDOnly(Self.appId)
+            NSLog("[KCWeChat] universalLink 注册失败，退回 appid 注册：%@", legacy ? "OK" : "FAIL")
+        }
+        return ulReady
+    }
+
+    /// 统一发送出口：UL 可用走官方接口，否则强制 Scheme
+    private func dispatch(_ req: BaseReq, completion: @escaping (Bool, String) -> Void, failText: String) {
+        if ulReady {
+            WXApi.sendReq(req) { ok in
+                if ok { completion(true, "") }
+                else { self.dispatchScheme(req, completion: completion, failText: failText) }
+            }
+        } else {
+            dispatchScheme(req, completion: completion, failText: failText)
+        }
+    }
+
+    private func dispatchScheme(_ req: BaseReq, completion: @escaping (Bool, String) -> Void, failText: String) {
+        KCWXLegacy.sendForceScheme(req) { ok in
+            completion(ok, ok ? "" : failText)
+        }
     }
 
     func installed() -> Bool {
@@ -77,8 +104,10 @@ final class KCWeChat: NSObject, WXApiDelegate {
         req.message = msg
         req.scene = 0   // WXSceneSession：发给微信好友（聊天界面）
 
-        let sent = WXApi.send(req)
-        completion(sent, sent ? "" : "微信没接住，请确认手机已安装微信并登录")
+        // 1.0.1983 修正：Vendor 头文件里没有 +send:，只有 sendReq:completion:；
+        // 之前写 WXApi.send(req) 调用的是不存在的方法，一按就 unrecognized selector 闪退。
+        dispatch(req, completion: completion,
+                 failText: "微信没接住：请确认微信已安装并登录；卡片发不出说明 Universal Link 还没配好（苹果后台 Associated Domains + 域名下 AASA）")
     }
 
     // MARK: - 分享链接（发到微信是链接卡片，不是纯文字）
@@ -106,8 +135,7 @@ final class KCWeChat: NSObject, WXApiDelegate {
             req.text = title.isEmpty ? desc : title + "\n" + desc
         }
         req.scene = 0
-        let sent = WXApi.send(req)
-        completion(sent, sent ? "" : "微信没接住")
+        dispatch(req, completion: completion, failText: "微信没接住")
     }
 
     // MARK: - 回调（微信处理完回到 App）
